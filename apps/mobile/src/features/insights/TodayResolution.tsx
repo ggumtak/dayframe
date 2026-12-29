@@ -1,19 +1,35 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type Href, router } from 'expo-router';
+import { memo, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
-import { Button, Icon, Row, Sheet, Txt } from '@/components/ui';
+import { Button, Icon, Loading, Row, Sheet, Txt } from '@/components/ui';
 import { loadEditDrafts, useEditDraft } from '@/features/diary/editDrafts';
 import { EDIT_RESUMED, NEW_RESOLUTION, NEW_RESUMED } from '@/features/diary/editDraftsModel';
 import { useWritingInput } from '@/features/diary/useWritingInput';
 import { useSubmitShortcut } from '@/features/keyboard';
+import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { useLogicalTodayKey } from '@/lib/clock';
+import { Temporal } from '@/lib/dates';
+import { haptic } from '@/lib/haptics';
 import { showToast } from '@/lib/toast';
 import { CARD_GAP, CARD_INSET, fontFamily, radius, space, type, useTheme } from '@/theme';
 
-import { activeResolution, MAX_INSIGHT_CHARS, sortInsights } from './model';
-import { type DraftMode, type ResolutionTarget, sameSelection } from './resolutionDraft';
-import { clearResolution, insights, replaceTodayResolution, resolutionSelection, saveInsightText, setResolution } from './store';
+import { dayLines } from '../../../../../packages/shared/resolutionLines';
 
-const PICK_TITLE = '하루의 다짐 정하기';
+import * as copy from './copy';
+import { dailyResolution, dayBefore, eveningDone } from './daily';
+import { DraftsUnread } from './DraftsUnread';
+import { activeResolution, type Insight, type ResolutionSelection, sortInsights } from './model';
+import { type DraftMode, type ResolutionTarget, sameSelection } from './resolutionDraft';
+import { saying } from './saying';
+import { clearResolution, insights, replaceTodayResolution, resolutionLines, resolutionSelection, saveInsightText, setResolution } from './store';
+import { Suggestion } from './Suggestion';
+import { overLength, TooLong } from './TooLong';
+import { chosenOn, useEvening } from './useDaily';
+import { Settled, useSaving } from './useSaving';
+import { noteKey } from './writingDraftsModel';
+
+const PICK_TITLE = '하루의 다짐 정하기', CHANGE_TITLE = '다른 다짐으로 바꾸기';
 
 type Panel = { mode: 'actions' | DraftMode; target: ResolutionTarget };
 
@@ -22,7 +38,6 @@ export const TodayResolution = memo(function TodayResolution() {
   const list = insights.useValue();
   const selection = resolutionSelection.useValue();
   const item = activeResolution(list, selection);
-  const { colors } = useTheme();
   useEffect(loadEditDrafts, []);
   const [panel, setPanel] = useState<Panel | null>(null);
   const close = () => setPanel(null);
@@ -31,27 +46,20 @@ export const TodayResolution = memo(function TodayResolution() {
     close();
     if (undo) showToast('하루의 다짐 표시를 해제했어요.', { actionLabel: '실행 취소', onAction: () => { undo(); } });
   };
+  const go = (href: Href) => { close(); router.push(href); };
   if (panel?.mode === 'actions' && !sameSelection(list, selection, panel.target)) close();
   if (!item && !panel) return null;
   return (
     <>
-      {item && selection ? (
-        <Pressable accessibilityRole="button" accessibilityLabel={`하루의 다짐: ${item.text}`}
-          onPress={() => setPanel({ mode: 'actions', target: { item, selection } })}
-          style={({ pressed }) => [styles.card, { borderColor: colors.border, backgroundColor: pressed ? colors.surfaceMuted : colors.surface }]}>
-          <View style={styles.heading}>
-            <Txt variant="small" tone="muted">하루의 다짐</Txt>
-            <Icon name="edit-2" size={14} color={colors.textMuted} />
-          </View>
-          <Txt variant="taskTitle" numberOfLines={3}>{item.text}</Txt>
-        </Pressable>
-      ) : null}
+      {item && selection ? <ActiveCard item={item} selection={selection} onPress={() => setPanel({ mode: 'actions', target: { item, selection } })} /> : null}
       <Sheet visible={panel !== null} onClose={close}
-        title={panel?.mode === 'replace' ? '다른 다짐으로 바꾸기' : panel?.mode === 'edit' ? '다짐 수정' : '하루의 다짐'}>
+        title={panel?.mode === 'replace' ? CHANGE_TITLE : panel?.mode === 'edit' ? '다짐 수정' : '하루의 다짐'}>
         {panel?.mode === 'actions' ? (
           <>
+            <EveningRow onPress={() => go('/resolution/evening')} />
+            <Row icon="sun" label={copy.openSunday} onPress={() => go('/resolution/sunday')} />
             <Row icon="edit-2" label="수정" onPress={() => setPanel({ ...panel, mode: 'edit' })} />
-            <Row icon="repeat" label="다른 다짐으로 바꾸기" onPress={() => setPanel({ ...panel, mode: 'replace' })} />
+            <Row icon="repeat" label={CHANGE_TITLE} onPress={() => setPanel({ ...panel, mode: 'replace' })} />
             <Row icon="eye-off" label="표시 해제" onPress={() => hide(panel.target)} />
           </>
         ) : panel ? (
@@ -62,6 +70,67 @@ export const TodayResolution = memo(function TodayResolution() {
   );
 });
 
+/** Apart from the rest, so that the evenings written are read only while a 다짐 stands on 할 일. */
+function ActiveCard({ item, selection, onPress }: { item: Insight; selection: ResolutionSelection; onPress: () => void }) {
+  const { colors } = useTheme();
+  const { dayStartHour } = usePersonalPrefs();
+  const today = useLogicalTodayKey(dayStartHour);
+  const day = dayBefore(today), written = resolutionLines.useValue()[day];
+  const yesterday = dailyResolution(today)?.yesterday;
+  // The very line that is shown: another one of that day may be waiting unsaved.
+  const line = dayLines(written).find(row => row.resolutionId === item.id)?.id;
+  return (
+    <View style={[styles.card, { borderColor: colors.border, backgroundColor: colors.surface }]}>
+      <Pressable accessibilityRole="button" accessibilityLabel={`하루의 다짐: ${item.text}`} onPress={onPress}
+        style={({ pressed }) => [styles.saying, pressed && { backgroundColor: colors.surfaceMuted }]}>
+        <View style={styles.heading}>
+          <Txt variant="small" tone="muted">하루의 다짐</Txt>
+          <Icon name="edit-2" size={14} color={colors.textMuted} />
+        </View>
+        <Txt variant="taskTitle" numberOfLines={3} style={saying}>{item.text}</Txt>
+      </Pressable>
+      {yesterday ? (
+        <CardLine label={`${copy.yesterday}: ${yesterday}`} onPress={() => router.push({ pathname: '/resolution/evening', params: { day, line } })}>
+          <Txt variant="small" tone="faint">{copy.yesterday}</Txt>
+          <Txt variant="small" tone="muted" numberOfLines={2} style={styles.fill}>{yesterday}</Txt>
+        </CardLine>
+      ) : null}
+      <NextStep today={today} chosen={chosenOn(selection, today, dayStartHour)} dayStartHour={dayStartHour} />
+    </View>
+  );
+}
+
+function EveningRow({ onPress }: { onPress: () => void }) {
+  const today = useLogicalTodayKey(usePersonalPrefs().dayStartHour);
+  resolutionLines.useValue();
+  return <Row icon="edit-3" label={eveningDone(today) ? copy.editEvening : copy.openEvening} onPress={onPress} />;
+}
+
+function CardLine({ label, onPress, children }: { label: string; onPress: () => void; children: ReactNode }) {
+  const { colors } = useTheme();
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={() => { haptic.tap(); onPress(); }}
+      style={({ pressed }) => [styles.line, { borderTopColor: colors.border }, pressed && { backgroundColor: colors.surfaceMuted }]}>
+      {children}
+    </Pressable>
+  );
+}
+
+/** On Sunday 이번 주의 말 until it is done, and in the evening 오늘의 한 줄 until it is written. Otherwise nothing. */
+function NextStep({ today, chosen, dayStartHour }: { today: string; chosen: boolean; dayStartHour: number }) {
+  const { colors } = useTheme();
+  const evening = useEvening(dayStartHour);
+  const sunday = !chosen && Temporal.PlainDate.from(today).dayOfWeek === 7;
+  if (!sunday && (!evening || eveningDone(today))) return null;
+  const label = sunday ? copy.openSunday : copy.openEvening;
+  return (
+    <CardLine label={label} onPress={() => router.push(sunday ? '/resolution/sunday' : '/resolution/evening')}>
+      <Txt variant="smallStrong" style={[styles.fill, { color: colors.accentText }]}>{label}</Txt>
+      <Icon name="chevron-right" size={16} color={colors.textMuted} />
+    </CardLine>
+  );
+}
+
 /** The 할 일 ⋯ menu's row. Shown only while no 다짐 is active, once the stored ones are read. */
 export function ResolutionRow({ onPress }: { onPress: () => void }) {
   const list = insights.useValue();
@@ -71,27 +140,32 @@ export function ResolutionRow({ onPress }: { onPress: () => void }) {
   return <Row icon="sun" label={PICK_TITLE} onPress={onPress} />;
 }
 
-/** Writes or picks the 하루의 다짐 while none is active, in the same sheet the card uses to replace one. */
-export function ResolutionPicker({ onExited }: { onExited: () => void }) {
-  const [target] = useState<ResolutionTarget>(() => ({ selection: resolutionSelection.get() }));
+/** Writes or picks the 하루의 다짐 in the same sheet the card uses to replace one. `current`: the one to replace. */
+export function ResolutionPicker({ current, onExited }: { current?: ResolutionTarget; onExited: () => void }) {
+  const [target] = useState<ResolutionTarget>(() => current ?? { selection: resolutionSelection.get() });
   const [visible, setVisible] = useState(true);
   const close = () => setVisible(false);
   return (
-    <Sheet visible={visible} onClose={close} onExited={onExited} title={PICK_TITLE}>
+    <Sheet visible={visible} onClose={close} onExited={onExited} title={current ? CHANGE_TITLE : PICK_TITLE}>
       <ResolutionPanel mode="replace" target={target} close={close} />
     </Sheet>
   );
 }
 
 function ResolutionPanel({ mode, target, close }: { mode: DraftMode; target: ResolutionTarget; close: () => void }) {
-  const same = sameSelection(insights.useValue(), resolutionSelection.useValue(), target);
+  const list = insights.useValue();
+  const same = sameSelection(list, resolutionSelection.useValue(), target);
+  const suggest = !target.item && !list.some(item => item.kind === 'resolve' && item.text.trim() === copy.suggestion);
   return (
     <ScrollView style={styles.scroll} keyboardShouldPersistTaps="handled">
-      <ResolutionEditor mode={mode} target={target} close={close} />
+      <Settled key={targetOf(mode, target)} target={targetOf(mode, target)} wait={<Loading />}><ResolutionEditor mode={mode} target={target} close={close} /></Settled>
+      {suggest && same ? <View style={styles.suggestion}><Suggestion target={target} onChosen={close} /></View> : null}
       {mode === 'replace' && same ? <ResolutionChoices current={target} close={close} /> : null}
     </ScrollView>
   );
 }
+
+const targetOf = (mode: DraftMode, { item }: ResolutionTarget) => mode === 'edit' && item ? noteKey(item.id) : NEW_RESOLUTION;
 
 function ResolutionEditor({ mode, target, close }: { mode: DraftMode; target: ResolutionTarget; close: () => void }) {
   const { colors } = useTheme();
@@ -101,14 +175,16 @@ function ResolutionEditor({ mode, target, close }: { mode: DraftMode; target: Re
   const current = original ? list.find(row => row.id === original.id && row.kind === 'resolve') : undefined;
   const selectionChanged = !sameSelection(list, resolutionSelection.useValue(), target);
   const opening = useRef(original);
-  const draft = useRef(original?.text ?? '');
   const { inputProps, replaceText, typedText } = useWritingInput(original?.text ?? '');
   const [change, setChange] = useState<'clean' | 'empty' | 'dirty'>('clean');
+  const [long, setLong] = useState(0);
+  const { saving, run, shown } = useSaving(targetOf(mode, target));
+  const canSave = change === 'dirty' && !long && !saving;
   // The same draft as in the 깨달음 list: leaving without 저장 keeps it. A new text waits here for the next time too.
-  const { open: openEdit, typed: typedEdit, finish: finishEdit, from: editFrom, resumed } = useEditDraft((text) => {
-    draft.current = text;
+  const { open: openEdit, typed: typedEdit, submit: submitEdit, finish: finishEdit, ready, resumed } = useEditDraft((text) => {
     replaceText(text);
     setChange(text.trim() === (opening.current?.text ?? '').trim() ? 'clean' : 'dirty');
+    setLong(overLength(text));
   });
   useLayoutEffect(() => { if (!original) openEdit(NEW_RESOLUTION, ''); }, [original, openEdit]);
 
@@ -123,17 +199,21 @@ function ResolutionEditor({ mode, target, close }: { mode: DraftMode; target: Re
     openEdit(`insight:${saved.id}`, saved.text);
   }, [original, current, change, openEdit]);
 
-  const submit = () => {
-    const opened = opening.current, from = editFrom();
-    if (from === null) return;
-    const separate = opened ? saveInsightText({ ...opened, text: from }, draft.current) : replaceTodayResolution(target, draft.current);
+  const submit = async () => {
+    if (!canSave) return;
+    const opened = opening.current, edit = submitEdit();
+    if (!edit) return;
+    let separate = false;
+    if (!await run(async () => {
+      separate = opened ? await saveInsightText({ ...opened, text: edit.from }, edit.text) : await replaceTodayResolution(target, edit.text);
+      finishEdit(edit);
+    })) return;
     if (separate) {
       showToast('작성한 글을 깨달음에 새 다짐으로 따로 저장했어요.', { why: 'unseen' });
     }
-    finishEdit();
-    close();
+    if (shown.current) close();
   };
-  useSubmitShortcut(submit, { canSubmit: change === 'dirty' });
+  useSubmitShortcut(() => void submit(), { canSubmit: canSave });
 
   return (
     <View style={styles.editor}>
@@ -144,21 +224,23 @@ function ResolutionEditor({ mode, target, close }: { mode: DraftMode; target: Re
           ? '하루의 다짐이 바뀌었어요. 원래 글을 수정해요.'
           : '하루의 다짐이 바뀌었어요. 작성한 글은 깨달음에 따로 저장할 수 있어요.'}</Txt>
       ) : null}
-      <TextInput {...inputProps} multiline maxLength={MAX_INSIGHT_CHARS} textAlignVertical="top"
+      <TextInput {...inputProps} multiline editable={ready && !saving} textAlignVertical="top"
         accessibilityLabel="다짐 입력" placeholder="앞으로 지킬 다짐" placeholderTextColor={colors.textFaint}
         onChangeText={text => {
-          draft.current = text;
           typedEdit(text);
           typedText(text);
           const unchanged = text.trim() === (opening.current?.text ?? '').trim();
           setChange(unchanged ? 'clean' : text.trim() ? 'dirty' : 'empty');
+          setLong(overLength(text));
         }}
         style={[styles.input, { backgroundColor: colors.surfaceMuted, color: colors.text }]} />
+      <TooLong length={long} />
+      <DraftsUnread />
       {resumed ? <Txt variant="small" tone="muted">{editing ? EDIT_RESUMED : NEW_RESUMED}</Txt> : null}
       <View style={styles.actions}>
         <Button label="취소" kind="secondary" onPress={() => { finishEdit(); close(); }} />
         <Button label={editing ? '저장' : selectionChanged ? '따로 저장' : '새 다짐으로 표시'} kind="primary"
-          disabled={change !== 'dirty'} onPress={submit} style={{ flexGrow: 1 }} />
+          disabled={!canSave} onPress={() => void submit()} style={{ flexGrow: 1 }} />
       </View>
     </View>
   );
@@ -184,9 +266,15 @@ function ResolutionChoices({ current, close }: { current: ResolutionTarget; clos
 
 const styles = StyleSheet.create({
   card: {
-    marginHorizontal: CARD_INSET, marginBottom: CARD_GAP, paddingHorizontal: space.md, paddingVertical: space.sm,
-    borderRadius: radius.card, borderWidth: StyleSheet.hairlineWidth, gap: space.xs,
+    marginHorizontal: CARD_INSET, marginBottom: CARD_GAP, borderRadius: radius.card, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden',
   },
+  saying: { paddingHorizontal: space.md, paddingVertical: space.sm, gap: space.xs },
+  line: {
+    flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 44, paddingHorizontal: space.md, paddingVertical: space.sm,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  fill: { flex: 1 },
+  suggestion: { paddingHorizontal: space.md, paddingTop: space.lg },
   heading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   scroll: { flexGrow: 0, flexShrink: 1 },
   editor: { gap: space.sm, paddingHorizontal: space.md },

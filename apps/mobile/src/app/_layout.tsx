@@ -35,6 +35,8 @@ import { PlanningActiveBanner, usePlanningBannerShown } from '@/features/plannin
 import { PlanningBridge } from '@/features/planning/PlanningBridge';
 import { FAB_SIZE, hasQuickAddFab, QuickAddProvider, useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { BackgroundSync } from '@/features/reminders/BackgroundSync';
+import { noteTextFocus } from '@/features/voice/useVoice';
+import { ResolutionBridge } from '@/features/widget/ResolutionBridge';
 import { purgeRetiredRecords } from '@/features/sync/purgeRetired';
 import { AutoUpdate } from '@/features/update/AutoUpdate';
 import { UpdateProvider } from '@/features/update/useUpdate';
@@ -44,6 +46,7 @@ import { noteTyped, noteUse } from '@/lib/inUse';
 import { LayoutProvider, TopChromeInsetContext, useLayout } from '@/lib/layoutContext';
 import { keepPhonesPortrait } from '@/lib/orientation';
 import { runSelfCheck } from '@/lib/selfCheck';
+import { reopenSingular } from '@/lib/singularRoute';
 import { space, ThemeProvider, useTheme } from '@/theme';
 
 import { HardwareKeyScope } from '../../modules/hardware-keys';
@@ -69,12 +72,16 @@ function Routes({ signedIn }: { signedIn: boolean }) {
     [colors.background],
   );
   return (
-    <Stack screenOptions={screenOptions}>
+    <Stack screenOptions={screenOptions} UNSTABLE_router={reopenSingular}>
       <Stack.Protected guard={signedIn}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="morning-plan" />
         <Stack.Screen name="settings/planning" />
         <Stack.Screen name="bucket-list" />
+        <Stack.Screen name="resolution/evening" dangerouslySingular />
+        <Stack.Screen name="resolution/sunday" />
+        {/* One at a time: two would keep the same draft. */}
+        <Stack.Screen name="resolution/capture" dangerouslySingular />
         <Stack.Screen name="reading" />
         <Stack.Screen name="note" />
         <Stack.Screen name="deleted-notes" />
@@ -88,6 +95,7 @@ function Routes({ signedIn }: { signedIn: boolean }) {
         <Stack.Screen name="settings/account" options={{ title: '계정' }} />
         <Stack.Screen name="appearance" options={{ title: '화면 테마 · 표시' }} />
         <Stack.Screen name="tab-bar" options={{ title: '아래 탭 · 시작 화면' }} />
+        <Stack.Screen name="resolution/lock-screen" options={{ title: '잠금화면 다짐' }} />
         <Stack.Screen name="settings/today" options={{ title: '할 일 · 시간 기준' }} />
         <Stack.Screen name="settings/gestures" options={{ title: '빠른 추가 · 밀기 동작' }} />
         <Stack.Screen name="settings/focus" options={{ title: '집중 타이머 · 소리 · 알림' }} />
@@ -134,6 +142,7 @@ function SignedInShell() {
       <FocusLiveNotificationBridge />
       <RoutineReconcile />
       <PlanningBridge />
+      <ResolutionBridge />
       <MeditationTopBar />
       <PlanningActiveBanner belowTopBar={topBarVisible} />
       <View style={{ flex: 1 }}>
@@ -256,8 +265,8 @@ const handleTouchStart = ({ nativeEvent }: GestureResponderEvent) => {
   cancelBackExitOnTouch(nativeEvent.pageX, Dimensions.get('window').width);
 };
 
-// A text box's change event bubbles up to here, though the types know `onChange` only on the box itself.
-const typing = { onChange: noteTyped } as object;
+// The events of a text box bubble up to here, though the types know them only on the box itself.
+const typing = { onChange: noteTyped, onFocus: noteTextFocus } as object;
 
 export default function RootLayout() {
   return (

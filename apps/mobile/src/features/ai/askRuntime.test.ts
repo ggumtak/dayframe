@@ -6,25 +6,31 @@ async function withRuntime(run: (runtime: typeof import('./askRuntime.ts')) => P
   const stubs = new Map([
     ['expo-router', 'export const router = {};'],
     ['@/data/client', 'export const claimedAccountId = () => globalThis.askOwner ?? "me";'],
-    ['@/lib/localStore', 'export function registerAccountStoreReset() {}'],
+    ['@/lib/localStore', 'export function registerAccountStoreReset() {} export function createLocalStore({ initial }) { let now = initial; return { get: () => now, set: next => { now = typeof next === "function" ? next(now) : next; } }; }'],
+    ['@/features/sync/records', 'export const askChatKey = "chat";'],
+    ['@/lib/ids', 'let id = 0; export const uuid = () => "id-" + ++id;'],
     ['@/lib/toast', 'export function showToast() { throw new Error("unexpected toast"); }'],
     ['./errors', 'export const AI_ERROR_TEXT = {}; export class AiError extends Error {}'],
     ['./routes', 'export const AI_ROUTES = {};'],
   ]);
   const hooks = registerHooks({ resolve(specifier, context, next) {
     const stub = stubs.get(specifier);
-    return stub ? { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(stub) } : next(specifier, context);
+    return stub ? { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(stub) } : next(/^\.\/ask\w+$/.test(specifier) ? specifier + '.ts' : specifier, context);
   } });
   try {
-    await run(await import('./askRuntime.ts'));
+    const runtime = await import('./askRuntime.ts');
+    runtime.resetAllAskRuntimes();
+    await run(runtime);
   } finally { hooks.deregister(); }
 }
+
+const ask = (text: string, previewOnly = false) => ({ text, previewOnly });
 
 test('program turns never hit chat persistence or retry history and clear on account reset', () => withRuntime(async runtime => {
   let persisted = false;
   const roomId = 'private';
   await runtime.runAskInBackground({
-    roomId, privateTurn: true, text: 'synthetic request', previewOnly: false,
+    roomId, privateTurn: true, request: ask('synthetic request'),
     execute: async () => ({ data: { reply: 'synthetic reply', actions: [{ kind: 'set_workout_program' }] } } as never),
     onFinish: () => { persisted = true; },
   });
@@ -43,7 +49,7 @@ test('leaving the assistant aborts each running room and ignores a late result',
     let stopped = 0;
     let applied = 0;
     const start = (roomId: string) => runtime.runAskInBackground({
-      roomId, signal: scope.signal, text: 'A', previewOnly: true,
+      roomId, signal: scope.signal, request: ask(roomId, true),
       execute: signal => new Promise(resolve => signal.addEventListener('abort', () => {
         stopped++;
         resolve({} as never);
@@ -58,6 +64,8 @@ test('leaving the assistant aborts each running room and ignores a late result',
     assert.equal(await start('c'), null);
     assert.equal(applied, 0);
     assert.equal(runtime.getAskGlobalSummary().activeCount, 0);
+    // Even the one that never got to run is still there for its room.
+    assert.deepEqual(['a', 'b', 'c'].map(id => runtime.getAskRoomRuntime(id).waiting[0]?.text), ['a', 'b', 'c']);
 }));
 
 test('an answer or a failure that lands while signing out is dropped before the rooms are reset', () => withRuntime(async runtime => {
@@ -69,7 +77,7 @@ test('an answer or a failure that lands while signing out is dropped before the 
     let handled = 0;
     let land!: () => void;
     const run = runtime.runAskInBackground({
-      roomId: 'late', text: 'A', previewOnly: false, onFinish: () => { handled++; }, onError: () => { handled++; },
+      roomId: 'late', request: ask('A'), onFinish: () => { handled++; },
       execute: () => new Promise<void>(resolve => { land = resolve; }).then(end),
     });
     account.askOwner = 'nobody';
@@ -85,20 +93,112 @@ test('an answer or a failure that lands while signing out is dropped before the 
 test('a private answer and a failed request are known to be only in memory', () => withRuntime(async runtime => {
   runtime.resetAllAskRuntimes();
   assert.equal(runtime.askRoomsKeepText(), false);
-  const turn = { text: 'synthetic request', previewOnly: false, onFinish: () => false as const };
+  const turn = { request: ask('synthetic request'), onFinish: () => false as const };
   const answer = async () => ({ data: { reply: 'synthetic reply', actions: [] } } as never);
   await runtime.runAskInBackground({ ...turn, roomId: 'stored', execute: answer });
   assert.equal(runtime.askRoomsKeepText(), false);
   await runtime.runAskInBackground({ ...turn, roomId: 'private', privateTurn: true, execute: answer });
-  assert.equal(runtime.askRoomsKeepText(), true);
+  assert.deepEqual([runtime.askRoomsKeepText(), runtime.isAskRoomOccupied('private')], [true, true], 'nor is its room evicted');
   runtime.clearAskRoomRuntime('private');
   assert.equal(runtime.askRoomsKeepText(), false);
   const stay = runtime.registerAskScreenMount();
   await runtime.runAskInBackground({ ...turn, roomId: 'failed', execute: async () => { throw new Error('offline'); } });
   stay();
   assert.equal(runtime.askRoomsKeepText(), true);
+  // Written over in the box, but 다시 시도 still has it.
+  runtime.dropUnanswered('failed', 'synthetic request');
+  assert.equal(runtime.askRoomsKeepText(), true);
   runtime.clearAskRoomError('failed');
   assert.equal(runtime.askRoomsKeepText(), false);
+}));
+
+test('a request belongs to its room until it is answered, however it ends', () => withRuntime(async runtime => {
+  const stay = runtime.registerAskScreenMount();
+  const never = (signal: AbortSignal) => new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(new Error('late')), { once: true }));
+  const start = (request: ReturnType<typeof ask>, execute: (signal: AbortSignal) => Promise<never>, privateTurn = false) =>
+    runtime.runAskInBackground({ roomId: 'room', request, privateTurn, execute, onFinish: () => false });
+  const answer = async () => ({ data: { reply: 'synthetic reply', actions: [] } } as never);
+  const offline = async () => { throw new Error('offline'); };
+  try {
+    for (const privateTurn of [false, true]) {
+      const A = ask('A');
+      // Stopped, by hand or because another screen came in front.
+      const run = start(A, never, privateTurn);
+      runtime.cancelAskRoom('room');
+      assert.equal(await run, null);
+      assert.deepEqual(runtime.getAskRoomRuntime('room').waiting, [A]);
+      // Failed twice: once in the list, and what 다시 시도 sends is the very same request.
+      await start(A, offline, privateTurn);
+      await start(A, offline, privateTurn);
+      assert.deepEqual(runtime.getAskRoomRuntime('room').waiting, [A]);
+      assert.equal(runtime.getAskRoomRuntime('room').lastSubmit, A);
+      // Another one is asked and answered meanwhile. The unanswered one still waits.
+      await start(ask('B'), answer);
+      assert.equal(runtime.getAskRoomRuntime('room').lastSubmit, null);
+      assert.deepEqual(runtime.getAskRoomRuntime('room').waiting, [A]);
+      // Answered: nothing is left to send again.
+      await start(A, answer, privateTurn);
+      const { waiting, lastSubmit } = runtime.getAskRoomRuntime('room');
+      assert.deepEqual([waiting, lastSubmit], [[], null]);
+    }
+    runtime.leaveUnanswered('unseen', ask('A'));
+    assert.equal(runtime.askRoomsKeepText(), true);
+    runtime.resetAllAskRuntimes();
+    assert.deepEqual([runtime.getAskRoomRuntime('unseen').waiting, runtime.askRoomsKeepText()], [[], false]);
+  } finally { stay(); }
+}));
+
+test('a room keeps the text of a request and whether it needs a preview, and nothing that was chosen for it', () => withRuntime(async runtime => {
+  const stay = runtime.registerAskScreenMount();
+  const never = (signal: AbortSignal) => new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(new Error('late')), { once: true }));
+  const start = (roomId: string, execute: (signal: AbortSignal) => Promise<never>) => {
+    const request = { ...ask('A', true), attachment: '주간 메모', shareWriting: true };
+    return runtime.runAskInBackground({ roomId, request, execute, onFinish: () => false });
+  };
+  try {
+    runtime.leaveUnanswered('waiting', { ...ask('A', true), shareWriting: true } as ReturnType<typeof ask>);
+    await start('failed', async () => { throw new Error('offline'); });
+    const run = start('cancelled', never);
+    runtime.cancelAskRoom('cancelled');
+    await run;
+    for (const room of ['waiting', 'failed', 'cancelled']) {
+      assert.deepEqual(runtime.getAskRoomRuntime(room).waiting, [ask('A', true)], room);
+    }
+  } finally { stay(); }
+}));
+
+test('one text is one request, and it keeps its preview wherever it is sent again from', () => withRuntime(async runtime => {
+  // Failed in the chat, then the same words from the hub, then 보내기 out of the box.
+  runtime.leaveUnanswered('room', ask('A'));
+  runtime.leaveUnanswered('room', ask('B'));
+  assert.deepEqual(runtime.leaveUnanswered('room', ask('A', true)), ask('A', true));
+  assert.deepEqual(runtime.leaveUnanswered('room', ask('A')), ask('A', true));
+  assert.deepEqual(runtime.getAskRoomRuntime('room').waiting, [ask('B'), ask('A', true)]);
+  // It runs: no copy is left to come back after the answer.
+  await runtime.runAskInBackground({ roomId: 'room', request: ask('A', true), onFinish: () => false,
+    execute: async () => ({ data: { reply: 'synthetic reply', actions: [] } } as never) });
+  assert.deepEqual(runtime.getAskRoomRuntime('room').waiting, [ask('B')]);
+  runtime.dropUnanswered('room', 'B');
+  assert.deepEqual([runtime.askRoomsKeepText(), runtime.isAskRoomOccupied('room')], [false, false]);
+}));
+
+test('새 대화 and the automatic one leave a room with an unanswered request alone, and it can be cleared', () => withRuntime(async runtime => {
+  const chat = await import('./askChat.ts');
+  const first = chat.getActiveRoom().id;
+  runtime.leaveUnanswered(first, ask('A'));
+  const second = chat.createChatRoom().id;
+  assert.notEqual(second, first);
+  assert.equal(chat.createChatRoom().id, second, 'an empty room without one is used again');
+  // An old conversation with one is not replaced.
+  chat.setAutoResetDays(1);
+  chat.switchChatRoom(first);
+  chat.appendChatToRoom(first, { role: 'user', text: '예전 말' });
+  const later = Date.now() + 3 * 86_400_000;
+  assert.equal(chat.checkAndApplyAutoReset(later), false);
+  chat.clearChatRoom(first);
+  assert.deepEqual([runtime.isAskRoomOccupied(first), runtime.askRoomsKeepText()], [false, false]);
+  chat.appendChatToRoom(first, { role: 'user', text: '예전 말' });
+  assert.equal(chat.checkAndApplyAutoReset(later), true);
 }));
 
 test('a request in another assistant screen waits until its result is dealt with, a weekly review only while it is made', async () => {

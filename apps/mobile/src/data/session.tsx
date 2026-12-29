@@ -3,15 +3,16 @@ import { useQuery } from '@tanstack/react-query';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
 import { flushWriters } from '@/features/notes/writer';
-import { clearReminders } from '@/features/reminders/notify';
-import { bindPreferences, unbindPreferences } from '@/features/settings/accountPreferences';
+import { bindPreferences, preferenceOwnerKey, unbindPreferences } from '@/features/settings/accountPreferences';
 import { usePreferenceSync } from '@/features/settings/usePreferenceSync';
-import { bindRecords, detachRecords, onRecordChange, programSnapshot, recordOwner, workoutSnapshot } from '@/features/sync/storage';
+import {
+  bindRecords, detachRecords, onRecordChange, programSnapshot, recordOwner, recordOwnerKey, workoutSnapshot,
+} from '@/features/sync/storage';
 import { programRestEnd } from '@/features/workout/program/state';
 import { programDiskPrefix } from '@/features/workout/program/replica';
 import { useRecordSync } from '@/features/sync/useRecordSync';
 import { useFilterNames } from '@/features/tasks/useFilterNames';
-import { saveWidget } from '@/features/widget/render';
+import { accountHere, accountLeft } from '@/features/widget/accountLeft';
 import { dropWorkoutPill, resumeWorkoutPill, useWorkoutPill } from '@/features/workout/useWorkoutPill';
 import { useWorkoutPresses } from '@/features/workout/useWorkoutPresses';
 import { restAlert } from '@/features/workout/workoutPill';
@@ -22,11 +23,13 @@ import { auth, AUTH_STORAGE_KEY } from '@/lib/auth';
 import { deviceTimeZone } from '@/lib/dates';
 import { isConfigured } from '@/lib/env';
 import type { NewTaskDate, User } from '@/lib/shared';
+import { sessionOwner } from '@/lib/storedSession';
 import { showToast } from '@/lib/toast';
 
 import FocusLiveNotification from '../../modules/focus-live-notification';
 import { clearLocalData, queryClient, resumePendingWritesIfReady, setClaimedAccount, trackSessionClaim } from './client';
 import { keys } from './keys';
+import { claimPlan } from './ownership';
 
 export interface Account { id: string; email: string | null }
 
@@ -35,15 +38,9 @@ interface SessionValue { account: Account | null; isLoading: boolean; signOut: (
 const SessionContext = createContext<SessionValue>({ account: null, isLoading: true, signOut: async () => {} });
 const ACCOUNT_KEY = 'dayframe-account';
 
-/** The account saved on this device, read without the network. Undefined: that could not be read. */
-async function storedAccount(): Promise<Account | null | undefined> {
-  try {
-    const user = JSON.parse((await AsyncStorage.getItem(AUTH_STORAGE_KEY)) ?? 'null')?.user;
-    return typeof user?.id === 'string' ? { id: user.id, email: user.email ?? null } : null;
-  } catch {
-    return undefined;
-  }
-}
+/** The account saved on this device, read without the network. Null only without a session; undefined: whose it is cannot be read. */
+const storedAccount = (): Promise<Account | null | undefined> =>
+  AsyncStorage.getItem(AUTH_STORAGE_KEY).then(sessionOwner, () => undefined);
 
 // Cached lists and queued writes belong to one account. They are wiped only when a different
 // account signs in or on an explicit sign-out, never because a token refresh failed while offline.
@@ -62,15 +59,17 @@ function claimLocalData(account: Account, metadata?: unknown): Promise<void> {
   // Before anything is awaited: what is still being saved must not bring its title back.
   if (open && open !== account.id) dropWorkoutPill();
   const claim = ownership.then(async () => {
-    const previous = await AsyncStorage.getItem(ACCOUNT_KEY);
-    if (previous !== account.id) {
+    const found = await AsyncStorage.multiGet([ACCOUNT_KEY, recordOwnerKey, preferenceOwnerKey]);
+    const [marker, records, preferences] = found.map(([, value]) => value);
+    const { clear, previous } = claimPlan(account.id, { marker, records, preferences });
+    if (clear) {
       await cancelAlert('workout');
       await detachAccount(previous);
       await clearLocalData(null);
     }
     await bindRecords(account.id, previous);
     await bindPreferences(account.id, previous, metadata);
-    if (previous !== account.id) await AsyncStorage.setItem(ACCOUNT_KEY, account.id);
+    if (marker !== account.id) await AsyncStorage.setItem(ACCOUNT_KEY, account.id);
   });
   trackSessionClaim(claim);
   ownership = claim.catch(() => {});
@@ -134,6 +133,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         void claimLocalData(next, metadata).then(() => {
           if (!active || version !== request) return;
           setClaimedAccount(next.id);
+          accountHere();
           resumeWorkoutPill();
           setAccount((current) => (current?.id === next.id && current.email === next.email ? current : next));
           setLoading(false);
@@ -159,7 +159,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     });
 
     const { data } = auth.onAuthStateChange((event, session) => {
-      if (session) apply({ id: session.user.id, email: session.user.email ?? null }, session.user.user_metadata);
+      // One stored without its user belongs to nobody known: that is not a sign-out either.
+      if (session?.user?.id?.trim()) apply({ id: session.user.id, email: session.user.email ?? null }, session.user.user_metadata);
       else if (event === 'SIGNED_OUT') {
         const version = ++request;
         // Both at once, Android told of the alert first: at the very end of a rest it would still sound.
@@ -173,7 +174,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         });
         trackSessionClaim(cleanup);
         ownership = cleanup.catch(() => {});
-        void Promise.all([silenced, clearReminders(), saveWidget(null)]).catch(() => {});
+        void silenced.catch(() => {});
         void cleanup.finally(() => {
           if (!active || version !== request) return;
           settled = true;
@@ -185,6 +186,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       else void storedAccount().then((stored) => {
         // Only without an account there is no workout either. One that could not be opened keeps its title and its alert.
         if (stored === null) dropWorkoutPill();
+        // It may have ended while the app was closed, before anything here could hear of it.
+        if (stored === null) void accountLeft();
         apply(stored ?? null);
       });
     });
@@ -210,7 +213,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       ownership = cleanup.catch(() => {});
       await cleanup;
       // Alerts and the widget must not keep showing this account's tasks.
-      await Promise.all([cancelAlert('workout'), clearReminders(), saveWidget(null)]).catch(() => {});
+      await Promise.all([cancelAlert('workout'), accountLeft()]).catch(() => {});
       await auth.signOut({ scope: 'local' });
     },
   }), [account, isLoading]);

@@ -206,7 +206,7 @@ function CommandPaletteOverlay() {
     return onBack(() => {
       handleClose(true);
       return true;
-    });
+    }, true);
   }, [handleClose]);
 
   useInputCapture({ tab: true, arrows: true, enabled: paletteOpen });

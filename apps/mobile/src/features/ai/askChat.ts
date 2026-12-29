@@ -27,7 +27,7 @@ import {
   withNewRoom,
   withSwitchedRoom,
 } from './askChatModel';
-import { clearAskRoomRuntime, isAskRoomBusy, registerAskRoomSwitcher } from './askRuntime';
+import { clearAskRoomRuntime, isAskRoomBusy, isAskRoomOccupied, registerAskRoomSwitcher } from './askRuntime';
 
 export type { AskChatState, AutoResetDays, ChatMessage, ChatMessageStatus, ChatRoom };
 export { AUTO_RESET_OPTIONS, DEFAULT_ROOM_ID, DEFAULT_ROOM_TITLE, MAX_MESSAGES_PER_ROOM, MAX_ROOMS };
@@ -38,9 +38,9 @@ export const askChat = createLocalStore<AskChatState>({
   key: askChatKey,
   initial: createInitialAskChatState(0),
   accountScoped: true,
-  parse: parseAskChatState,
+  parse: (raw) => parseAskChatState(raw, isAskRoomOccupied),
   equals: askChatStateEquals,
-  mergeOnHydrate: mergeAskChatState,
+  mergeOnHydrate: (saved, current) => mergeAskChatState(saved, current, isAskRoomOccupied),
 });
 
 export function getActiveRoom(state: AskChatState = askChat.get()): ChatRoom {
@@ -59,7 +59,8 @@ function stampMessages(room: ChatRoom | undefined, messages: readonly NewChatMes
     at: baseAt + index,
     role: message.role,
     text: message.text,
-    ...(message.localOnly ? { localOnly: true as const } : {}),
+    // Always said, so that it is told from the turns of older versions.
+    localOnly: !!message.localOnly,
     ...(message.status ? { status: message.status } : {}),
   }));
 }
@@ -69,7 +70,7 @@ export function appendChatToRoom(roomId: string, ...messages: NewChatMessage[]):
   if (messages.length === 0) return;
   askChat.set((previous) => {
     const stamped = stampMessages(getRoomByIdFromState(previous, roomId), messages);
-    return withAppendedMessages(previous, roomId, stamped);
+    return withAppendedMessages(previous, roomId, stamped, isAskRoomOccupied);
   });
 }
 
@@ -79,15 +80,15 @@ export function appendChat(...messages: NewChatMessage[]): void {
   askChat.set((previous) => {
     const active = getActiveRoomFromState(previous);
     const stamped = stampMessages(active, messages);
-    return withAppendedMessages(previous, active.id, stamped);
+    return withAppendedMessages(previous, active.id, stamped, isAskRoomOccupied);
   });
 }
 
-/** Starts a new chat room (or reuses the active room if it is already empty) and returns it. */
+/** Starts a new chat room (or reuses the active room if it is already empty and not occupied) and returns it. */
 export function createChatRoom(): ChatRoom {
   const id = uuid();
   const nowMs = Date.now();
-  askChat.set((previous) => withNewRoom(previous, id, nowMs));
+  askChat.set((previous) => withNewRoom(previous, id, nowMs, isAskRoomOccupied));
   return getActiveRoom();
 }
 
@@ -118,20 +119,21 @@ export function setAutoResetDays(days: AutoResetDays): void {
 }
 
 /**
- * Starts a fresh room when the active room exceeded `autoResetDays` and has no active/pending background request.
+ * Starts a fresh room when the active room exceeded `autoResetDays` and has no active/pending background request,
+ * nor one that waits there without an answer.
  * Returns `true` if a new room was created.
  */
 export function checkAndApplyAutoReset(nowMs = Date.now()): boolean {
   const current = askChat.get();
   const active = getActiveRoomFromState(current);
-  if (isAskRoomBusy(active.id)) return false;
+  if (isAskRoomBusy(active.id) || isAskRoomOccupied(active.id)) return false;
 
   let didReset = false;
   const newRoomId = uuid();
   askChat.set((previous) => {
     const activeNow = getActiveRoomFromState(previous);
     if (isAskRoomBusy(activeNow.id)) return previous;
-    const outcome = withAutoResetApplied(previous, newRoomId, nowMs);
+    const outcome = withAutoResetApplied(previous, newRoomId, nowMs, isAskRoomOccupied);
     didReset = outcome.didReset;
     return outcome.state;
   });

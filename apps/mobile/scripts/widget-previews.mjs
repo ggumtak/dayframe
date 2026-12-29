@@ -2,7 +2,7 @@
 // app.config.ts. They mirror src/features/widget/widgets.tsx with sample data and the calm DESIGN.md budget,
 // so redraw them when a widget's layout changes:
 //
-//   node scripts/widget-previews.mjs
+//   node scripts/widget-previews.mjs [name]
 //
 // Needs Playwright with Chromium and sharp (`npx playwright install chromium`, `npm i --no-save sharp`).
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -33,6 +33,7 @@ const c = {
 
 const css = `
 ${font(400, 'Pretendard-Regular.otf')} ${font(600, 'Pretendard-SemiBold.otf')} ${font(700, 'Pretendard-Bold.otf')} ${font(800, 'Pretendard-ExtraBold.otf')}
+@font-face { font-family: Myeongjo; src: url("${pathToFileURL(join(root, 'assets/fonts/DayframeMyeongjo.ttf'))}"); }
 * { box-sizing: border-box; margin: 0; }
 html, body { background: transparent; font-family: Pretendard, sans-serif; color: ${c.text}; }
 .frame { background: ${c.background}; border-radius: 20px; padding: 12px 0 6px; overflow: hidden; display: flex; flex-direction: column;
@@ -133,13 +134,19 @@ const widgets = [
     + quickIcon(`<circle cx="11" cy="11" r="6.5" fill="none" stroke="${c.muted}" stroke-width="2"/><path d="M16 16l4 4" stroke="${c.muted}" stroke-width="2" stroke-linecap="round"/>`)
     + quickIcon(`<circle cx="12" cy="12" r="8" fill="none" stroke="${c.muted}" stroke-width="2"/><path d="M12 8v4l2.8 1.8" fill="none" stroke="${c.muted}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`)
     + `</div>` },
-];
+  // widgets.tsx's WALLS.day and windowLight.
+  { name: 'resolution', width: 340, height: 180, plain: true, body: `<div style="position:relative;height:100%;background:linear-gradient(125deg,#DCD8D1,#CCC4BA);display:flex;flex-direction:column;justify-content:center;padding:12px 20px;color:#2B2A28">`
+    + `<svg style="position:absolute;inset:0" width="340" height="180" viewBox="0 0 320 170"><g transform="translate(166 6) rotate(5) skewX(-10)">${[0, 1.5, 3].flatMap((inset) => [0, 1].flatMap((column) => [0, 1, 2, 3].map((row) =>
+      `<rect x="${column * 66 + inset}" y="${row * 37 + inset}" width="${62 - inset * 2}" height="${33 - inset * 2}" rx="2" fill="#FBF4E6" fill-opacity="${(0.5 / 3) * (1 - row * 0.17)}"/>`))).join('')}</g></svg>`
+    + `<div style="position:relative"><div style="font-family:Myeongjo;font-size:20px;line-height:29px">천천히, 끝까지.</div><div style="width:28px;height:1px;background:#B3AAA0;margin:10px 0 8px"></div>`
+    + `<div style="font-size:11px;color:#5F5A53">어제 적은 한 줄</div><div style="font-size:13px;margin-top:2px">급한 마음에 한 번 쉬고 다시 시작했다.</div></div></div>` },
+].filter((widget) => !process.argv[2] || widget.name === process.argv[2]);
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 const sharp = require('sharp');
 mkdirSync(out, { recursive: true });
-const browser = await chromium.launch();
+const browser = await chromium.launch({ executablePath: process.env.PREVIEW_CHROMIUM });
 const page = await browser.newPage({ deviceScaleFactor: 3 });
 const sheet = join(out, '.preview.html');
 for (const widget of widgets) {

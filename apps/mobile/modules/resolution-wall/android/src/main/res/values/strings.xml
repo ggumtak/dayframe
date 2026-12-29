@@ -1,0 +1,4 @@
+<resources>
+  <string name="dayframe_resolution_share">깨달음·다짐 저장</string>
+  <string name="dayframe_resolution_share_failed">공유한 글을 저장하지 못했어요. Dayframe을 열고 다시 공유해 주세요.</string>
+</resources>

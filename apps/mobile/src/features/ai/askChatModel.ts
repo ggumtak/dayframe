@@ -10,8 +10,8 @@ export interface ChatMessage {
   text: string;
   /** Optional status tag for assistant outcome summaries (e.g. 'applied' | 'pending' | 'undone'). */
   status?: ChatMessageStatus;
-  /** A reply based on a one-time writing attachment is kept out of subsequent model requests. */
-  localOnly?: true;
+  /** Whether it is kept out of later model requests, for the private words it may hold. Up to 3.12.0 only a true one was stored, and not every one. */
+  localOnly?: boolean;
 }
 
 export interface ChatRoom {
@@ -115,6 +115,11 @@ export function askChatStateEquals(a: AskChatState, b: AskChatState): boolean {
   return true;
 }
 
+/** What came of proposals, also what an undo left. As local as the proposals themselves. */
+export function outcomeMessage(actions: readonly { localOnly?: true }[], text: string, status?: ChatMessageStatus) {
+  return { role: 'assistant' as const, text, ...(status && { status }), ...(actions.some(action => action.localOnly) && { localOnly: true as const }) };
+}
+
 function orderedMessages(messages: readonly ChatMessage[]): ChatMessage[] {
   const byId = new Map<string, ChatMessage>();
   for (const message of messages) {
@@ -166,6 +171,18 @@ function appendOrderedMessages(existing: readonly ChatMessage[], incoming: reado
   return orderedMessages([...existing, ...incoming]);
 }
 
+/**
+ * What a later request may carry of a chat. A turn that says nothing about it is from 3.12.0 or before: its question goes with
+ * the reply, and what became of a proposal, which never stands right after a question or has a status, may be about anything.
+ */
+export function sendable<T extends Pick<ChatMessage, 'role' | 'localOnly'> & { status?: string }>(messages: readonly T[]): T[] {
+  return messages.filter(({ role, status, localOnly }, index) => {
+    if (localOnly !== undefined) return !localOnly;
+    if (role === 'user') return !(messages[index + 1]?.role === 'assistant' && messages[index + 1].localOnly);
+    return messages[index - 1]?.role === 'user' && status !== 'applied' && status !== 'undone';
+  });
+}
+
 function parseMessages(raw: unknown): ChatMessage[] {
   if (!Array.isArray(raw)) return [];
   const parsed: ChatMessage[] = [];
@@ -180,7 +197,7 @@ function parseMessages(raw: unknown): ChatMessage[] {
       at: item.at,
       role: item.role,
       text: item.text,
-      ...(item.localOnly === true ? { localOnly: true as const } : {}),
+      ...(typeof item.localOnly === 'boolean' ? { localOnly: item.localOnly } : {}),
       ...(isMessageStatus(item.status) ? { status: item.status } : {}),
     };
     parsed.push(message);
@@ -205,14 +222,17 @@ function sortRooms(rooms: readonly ChatRoom[]): ChatRoom[] {
   return [...rooms].sort((a, b) => b.updatedAt - a.updatedAt || b.createdAt - a.createdAt || a.id.localeCompare(b.id));
 }
 
-function trimRooms(rooms: readonly ChatRoom[], activeRoomId: string): ChatRoom[] {
-  const sorted = sortRooms(rooms);
-  if (sorted.length <= MAX_ROOMS) return sorted;
-  const kept = sorted.slice(0, MAX_ROOMS);
-  if (kept.some((room) => room.id === activeRoomId)) return kept;
-  const active = sorted.find((room) => room.id === activeRoomId);
-  if (!active) return kept;
-  return [...kept.slice(0, MAX_ROOMS - 1), active];
+/** Whether a room holds a request without an answer, which is only in memory: it is neither reused nor trimmed. */
+export type Occupied = (roomId: string) => boolean;
+const nobody: Occupied = () => false;
+
+/** The oldest rooms go. When all that are left are occupied there are more than the limit for a while. */
+function trimRooms(rooms: readonly ChatRoom[], activeRoomId: string, occupied: Occupied): ChatRoom[] {
+  const kept = sortRooms(rooms);
+  for (let i = kept.length - 1; i >= 0 && kept.length > MAX_ROOMS; i -= 1) {
+    if (kept[i].id !== activeRoomId && !occupied(kept[i].id)) kept.splice(i, 1);
+  }
+  return kept;
 }
 
 function isPlaceholderRoom(room: ChatRoom): boolean {
@@ -238,7 +258,7 @@ function parseRoom(raw: unknown): ChatRoom | null {
  * - Legacy flat `ChatMessage[]` migrates losslessly into a single `'default'` room.
  * - Corrupt or unrecognized input falls back to a clean initial state.
  */
-export function parseAskChatState(raw: string): AskChatState {
+export function parseAskChatState(raw: string, occupied = nobody): AskChatState {
   let data: unknown;
   try {
     data = JSON.parse(raw);
@@ -293,7 +313,7 @@ export function parseAskChatState(raw: string): AskChatState {
   const candidateActive = typeof data.activeRoomId === 'string' && byId.has(data.activeRoomId)
     ? data.activeRoomId
     : sortRooms(parsedRooms)[0].id;
-  const rooms = trimRooms(parsedRooms, candidateActive);
+  const rooms = trimRooms(parsedRooms, candidateActive, occupied);
   const activeRoomId = rooms.some((room) => room.id === candidateActive) ? candidateActive : rooms[0].id;
   const autoResetDays = isAutoResetDays(data.autoResetDays) ? data.autoResetDays : 0;
   const lastAutoResetAt = typeof data.lastAutoResetAt === 'number' && Number.isFinite(data.lastAutoResetAt)
@@ -333,7 +353,7 @@ function mergeRooms(saved: ChatRoom, current: ChatRoom): ChatRoom {
  * Merges persisted disk state (`saved`) with early in-memory edits (`current`) during store hydration.
  * Merges rooms by `id` and messages by `id`, preserving the newest `activeRoomId` and `autoResetDays`.
  */
-export function mergeAskChatState(saved: AskChatState, current: AskChatState): AskChatState {
+export function mergeAskChatState(saved: AskChatState, current: AskChatState, occupied = nobody): AskChatState {
   const savedHasRealRooms = saved.rooms.some((room) => !isPlaceholderRoom(room));
   const byId = new Map<string, ChatRoom>();
 
@@ -366,7 +386,7 @@ export function mergeAskChatState(saved: AskChatState, current: AskChatState): A
     activeRoomId = currentActive?.id ?? savedActive?.id ?? sortRooms(mergedRooms)[0].id;
   }
 
-  const rooms = trimRooms(mergedRooms, activeRoomId);
+  const rooms = trimRooms(mergedRooms, activeRoomId, occupied);
   const finalActiveId = rooms.some((room) => room.id === activeRoomId) ? activeRoomId : rooms[0].id;
   const autoResetDays: AutoResetDays = current.autoResetDays !== 0 ? current.autoResetDays : saved.autoResetDays;
   const maxResetAt = Math.max(saved.lastAutoResetAt ?? 0, current.lastAutoResetAt ?? 0);
@@ -401,6 +421,7 @@ export function withAppendedMessages(
   state: AskChatState,
   roomId: string,
   messages: readonly ChatMessage[],
+  occupied = nobody,
 ): AskChatState {
   if (messages.length === 0) return state;
 
@@ -439,18 +460,18 @@ export function withAppendedMessages(
     nextRooms = [createdRoom, ...state.rooms];
   }
 
-  const rooms = trimRooms(nextRooms, state.activeRoomId);
+  const rooms = trimRooms(nextRooms, state.activeRoomId, occupied);
   const activeRoomId = rooms.some((room) => room.id === state.activeRoomId) ? state.activeRoomId : rooms[0].id;
   return { ...state, activeRoomId, rooms };
 }
 
 /**
  * Starts a new chat room and makes it active.
- * If the currently active room is already empty, reuses it instead of spawning duplicate empty rooms.
+ * If the currently active room is already empty and not occupied, reuses it instead of spawning duplicate empty rooms.
  */
-export function withNewRoom(state: AskChatState, id: string, nowMs: number): AskChatState {
+export function withNewRoom(state: AskChatState, id: string, nowMs: number, occupied = nobody): AskChatState {
   const active = getRoomByIdFromState(state, state.activeRoomId);
-  if (active && active.messages.length === 0) {
+  if (active && active.messages.length === 0 && !occupied(active.id)) {
     if (active.title === DEFAULT_ROOM_TITLE) return state;
     const refreshed: ChatRoom = { ...active, title: DEFAULT_ROOM_TITLE, updatedAt: Math.max(active.updatedAt, nowMs) };
     return {
@@ -465,7 +486,7 @@ export function withNewRoom(state: AskChatState, id: string, nowMs: number): Ask
   }
 
   const created = createEmptyRoom(id, nowMs);
-  const rooms = trimRooms([created, ...state.rooms], id);
+  const rooms = trimRooms([created, ...state.rooms], id, occupied);
   return { ...state, activeRoomId: id, rooms };
 }
 
@@ -518,12 +539,13 @@ export function withAutoResetApplied(
   state: AskChatState,
   newRoomId: string,
   nowMs: number,
+  occupied = nobody,
 ): { state: AskChatState; didReset: boolean } {
   const active = getActiveRoomFromState(state);
   if (!shouldAutoResetRoom(active, state.autoResetDays, nowMs)) {
     return { state, didReset: false };
   }
-  const next = withNewRoom(state, newRoomId, nowMs);
+  const next = withNewRoom(state, newRoomId, nowMs, occupied);
   return {
     state: { ...next, lastAutoResetAt: nowMs },
     didReset: true,

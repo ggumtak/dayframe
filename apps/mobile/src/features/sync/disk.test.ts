@@ -151,3 +151,40 @@ test('a reload during the first read wakes readers even if the row was empty', a
   await new Promise<void>(resolve => setImmediate(resolve));
   assert.equal(read, 0);
 });
+
+test('another account finds nothing of the last one, though no screen of it was opened, and its owner gets the records back', async () => {
+  const phone = await start(), { sync, rows } = account();
+  const { deviceAccountKeys } = await import('../../lib/deviceAccountKeys.ts');
+  const chat = 'dayframe-ask-chat-v1', insights = 'dayframe-insights-v1', note = [{ id: 'i', kind: 'insight', text: '남긴 글', createdAt: '2026-12-01T00:00:00.000Z' }];
+  await phone.recordStorage.setItem(insights, JSON.stringify(note));
+  await phone.recordStorage.setItem(chat, JSON.stringify({ version: 2, activeRoomId: 'r', autoResetDays: 0,
+    rooms: [{ id: 'r', title: '대화', createdAt: 1, updatedAt: 1, messages: [{ id: 'm', at: 1, role: 'user', text: '비밀 대화' }] }] }));
+  // Too long for one row as well: its parts have to go too.
+  for (const key of deviceAccountKeys) await phone.recordStorage.setItem(key, JSON.stringify({ text: '비밀 초안'.repeat(key.includes('writing') ? 500_000 : 1) }));
+  await sync(phone);
+  const before = structuredClone([...rows]);
+
+  // As signing out does. This copy of the module has met no store.
+  await phone.detachRecords(owner);
+  await (await stores()).resetAccountLocalStores();
+  await phone.bindRecords('second', null);
+  for (const key of [...deviceAccountKeys, chat, insights]) assert.equal(await phone.recordStorage.getItem(key), null, key);
+  assert.ok(![...disk].some(([, raw]) => raw.includes('비밀 초안')));
+  const others = account();
+  for (let i = 0; i < 6; i++) if (!await phone.exchangeRecords('second', async (known, changes) => {
+    for (const { key, revision, value } of changes) others.rows.set(key, { record_key: key, payload: value, revision: revision + 1 });
+    return [...others.rows.values()].filter(row => row.revision !== known[row.record_key]);
+  })) break;
+  assert.ok(!JSON.stringify([...others.rows]).includes('비밀'));
+
+  await phone.detachRecords('second');
+  await (await stores()).resetAccountLocalStores();
+  // Even where this phone kept no copy of its own.
+  for (const key of [...disk.keys()]) if (key.startsWith('account-sync/')) disk.delete(key);
+  const again: Phone = await import('./storage.ts?' + ++boot);
+  await again.bindRecords(owner, null);
+  await sync(again);
+  assert.deepEqual(JSON.parse((await again.recordStorage.getItem(insights))!), note);
+  assert.match((await again.recordStorage.getItem(chat))!, /비밀 대화/);
+  assert.deepEqual([...rows], before, 'nothing of it was taken for a deletion');
+});

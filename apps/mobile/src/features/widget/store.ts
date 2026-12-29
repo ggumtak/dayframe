@@ -9,7 +9,8 @@ const KEY = 'dayframe-widget';
 export const PENDING_ADDS_KEY = 'dayframe-widget-pending-adds';
 /** Queue text that did not parse, set aside so new adds can be saved. Nothing reads it; the next account clear removes it. */
 export const UNREADABLE_ADDS_KEY = PENDING_ADDS_KEY + '/unreadable';
-const empty: WidgetSnapshot = { signedIn: false, tasks: [] };
+/** What the widgets show to nobody. */
+export const SIGNED_OUT_SNAPSHOT: WidgetSnapshot = { signedIn: false, tasks: [] };
 
 /** A widget quick add the server has not taken yet, kept until it does (retried by retryPendingQuickAdds). */
 export interface PendingQuickAdd extends Capture {
@@ -125,21 +126,27 @@ export function restoreUnclaimedAdds(adds: readonly PendingQuickAdd[]): Promise<
   return changePendingAdds((items) => [...adds.filter((add) => !items.some((item) => item.id === add.id)), ...items], true);
 }
 
-export async function readSnapshot(): Promise<WidgetSnapshot> {
+const stored = () => AsyncStorage.getItem(KEY);
+
+/** Null when it could not be read, which says nothing about what it holds: then it is neither drawn nor written over. */
+export async function readSnapshot(): Promise<WidgetSnapshot | null> {
+  let raw: string | null;
+  try { raw = await stored().catch(stored); } catch { return null; }
+  if (!raw) return SIGNED_OUT_SNAPSHOT;
   try {
-    const stored = await AsyncStorage.getItem(KEY);
-    if (!stored) return empty;
-    const snapshot = { ...empty, ...JSON.parse(stored) as WidgetSnapshot };
+    const snapshot = { ...SIGNED_OUT_SNAPSHOT, ...JSON.parse(raw) as WidgetSnapshot };
     if (!Array.isArray(snapshot.tasks)) snapshot.tasks = [];
     else if (snapshot.tasks.some(task => !task)) snapshot.tasks = snapshot.tasks.filter(Boolean);
     return snapshot;
   } catch {
-    return empty;
+    // Text that does not parse never will. The app fills it again.
+    return SIGNED_OUT_SNAPSHOT;
   }
 }
 
+/** Rejects when it is not on disk. */
 export async function writeSnapshot(snapshot: WidgetSnapshot): Promise<void> {
-  await AsyncStorage.setItem(KEY, JSON.stringify(snapshot)).catch(() => {});
+  await AsyncStorage.setItem(KEY, JSON.stringify(snapshot));
 }
 
 /** The snapshot after one task changed: a finished task leaves, a repeating one returns with its next date. */

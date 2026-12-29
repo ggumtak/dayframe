@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
-import { memo, useCallback, useMemo, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
+import { memo, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Platform, Pressable, StyleSheet, TextInput, type TextInputInstance, useWindowDimensions, View } from 'react-native';
 
 import { AiIcon } from '@/components/AiIcon';
 import { Card, Chip, Icon, IconButton, type IconName, safeBack, SectionCard, Txt } from '@/components/ui';
@@ -27,6 +27,9 @@ import { useAiKeyStatus } from '@/features/ai/keyStore';
 import { AI_ROUTES } from '@/features/ai/routes';
 import { useAiChannelStatus } from '@/features/ai/useAiRequest';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenFocused, useSubmitShortcut } from '@/features/keyboard';
+import { VoiceButton, VoiceStrip } from '@/features/voice/VoiceInput';
+import { stillListening, useVoice, useVoiceBusy, useVoiceState, voice } from '@/features/voice/useVoice';
+import { VOICE_IDLE, type VoiceTarget } from '@/features/voice/voice';
 import { haptic } from '@/lib/haptics';
 import { fontFamily, radius, space, useTheme } from '@/theme';
 
@@ -74,11 +77,17 @@ function contextExample(source: ScreenOrigin): [string, string] {
   }
 }
 
-const HubPromptBar = memo(function HubPromptBar({ source, busy }: { source: ScreenOrigin; busy: boolean }) {
+const HubPromptBar = memo(function HubPromptBar({ source, busy, input, textRef, speech }: {
+  source: ScreenOrigin; busy: boolean; input: RefObject<TextInputInstance | null>; textRef: RefObject<string>; speech: VoiceTarget;
+}) {
   const { colors } = useTheme();
   const [prompt, setPrompt] = useState('');
+  useEffect(() => { textRef.current = prompt; }, [prompt, textRef]);
+  const speaking = useVoiceBusy(speech);
 
   const submitPrompt = useCallback(() => {
+    if (stillListening()) return;
+    voice?.drop(speech);
     const trimmed = prompt.trim();
     if (!trimmed) {
       router.push(AI_ROUTES.ask);
@@ -88,16 +97,17 @@ const HubPromptBar = memo(function HubPromptBar({ source, busy }: { source: Scre
     setPrompt('');
     hubSubmitSeq += 1;
     router.push(`${AI_ROUTES.ask}?prompt=${encodeURIComponent(trimmed)}&submit=1&req=${hubSubmitSeq}` as never);
-  }, [prompt, busy]);
-  useSubmitShortcut(submitPrompt, { canSubmit: !!prompt.trim() });
+  }, [prompt, busy, speech]);
+  useSubmitShortcut(submitPrompt, { canSubmit: !!prompt.trim() && !speaking });
 
   const [label, example] = contextExample(source);
   return (
     <>
       <View style={[styles.promptBar, { backgroundColor: colors.surfaceMuted }]}>
         <TextInput
+          ref={input}
           value={prompt}
-          onChangeText={setPrompt}
+          onChangeText={(next) => { if (!voice?.typed(speech, next)) setPrompt(next); }}
           placeholder={busy ? '새 대화로 요청하기' : '무엇을 도와드릴까요?'}
           multiline submitBehavior="submit"
           placeholderTextColor={colors.textFaint}
@@ -106,13 +116,15 @@ const HubPromptBar = memo(function HubPromptBar({ source, busy }: { source: Scre
           onSubmitEditing={submitPrompt}
           style={[styles.promptInput, { color: colors.text, fontFamily }]}
         />
+        <VoiceButton target={speech} />
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="자유 대화"
+          disabled={speaking}
           onPress={submitPrompt}
           style={({ pressed }) => [
             styles.sendBtn,
-            { backgroundColor: colors.accent, opacity: pressed ? 0.85 : 1 },
+            { backgroundColor: colors.accent, opacity: speaking ? 0.45 : pressed ? 0.85 : 1 },
           ]}>
           <Icon name={prompt.trim() ? 'arrow-up' : 'message-circle'} size={19} color={colors.onAccent} />
         </Pressable>
@@ -211,8 +223,8 @@ const ChatRoomEntry = memo(function ChatRoomEntry({
     statusTone = 'faint';
   }
 
-  const preview = isRunning
-    ? (pendingPrompt ? collapsePreview(pendingPrompt) : '답변을 준비하고 있어요')
+  const preview = pendingPrompt ? collapsePreview(pendingPrompt)
+    : isRunning ? '답변을 준비하고 있어요'
     : lastMsg
       ? collapsePreview(lastMsg.text)
       : '할 일 수정 · 탭 정리 · 집중 시작';
@@ -273,6 +285,10 @@ export default function AssistantHub() {
   const activeRoom = getActiveRoom(chatState);
   const askSummary = useAskGlobalSummary();
   const activeRuntime = useAskRoomRuntime(activeRoom.id);
+  const promptInput = useRef<TextInputInstance>(null);
+  const promptText = useRef('');
+  const speech = useVoice(promptInput, { unsent: () => promptText.current });
+  const speechShown = useVoiceState(speech, (state) => state.phase !== 'asking' && state !== VOICE_IDLE);
 
   const organizeStatus = useAiChannelStatus('organize');
   const planStatus = useAiChannelStatus('plan');
@@ -335,6 +351,7 @@ export default function AssistantHub() {
   return (
     <AiScreen
       title="AI 비서 에일리"
+      footer={speechShown ? <VoiceStrip target={speech} stop /> : undefined}
       right={<IconButton name="settings" label="에일리 설정" onPress={() => router.push(AI_ROUTES.key)} color={colors.textMuted} />}>
       <Card style={{ gap: space.md }}>
         <View style={styles.roomTitleLine}>
@@ -352,7 +369,7 @@ export default function AssistantHub() {
           <ScreenFinder guide={guide} />
         </View>
         {!ready ? <ActivityIndicator color={colors.accent} /> : hasKey ? (
-          <HubPromptBar source={source} busy={activeRuntime.status === 'loading' || !!activeRuntime.drafts?.length} />
+          <HubPromptBar input={promptInput} textRef={promptText} speech={speech} source={source} busy={activeRuntime.status === 'loading' || !!activeRuntime.drafts?.length} />
         ) : (
           <>
             <Txt variant="small" tone="muted">{screen?.description ?? '화면 찾기에서 탭별 기능과 설정 위치를 확인할 수 있어요.'}</Txt>
@@ -395,7 +412,7 @@ export default function AssistantHub() {
                 isLast={isLastRow}
                 isRunning={isRunning}
                 pendingDraftCount={pendingDraftCount}
-                pendingPrompt={roomState.pendingPrompt}
+                pendingPrompt={roomState.pendingPrompt || (roomState.waiting.at(-1)?.text ?? '')}
                 onOpen={openRoom} />
             );
           })}

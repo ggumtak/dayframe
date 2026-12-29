@@ -15,7 +15,7 @@ import { showCopied } from '@/lib/copiedToast';
 import { uuid } from '@/lib/ids';
 import * as Clipboard from 'expo-clipboard';
 import { useLocalSearchParams } from 'expo-router';
-import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Dimensions,
@@ -27,6 +27,7 @@ import {
   ScrollView,
   StyleSheet,
   TextInput,
+  type TextInputInstance,
   View,
 } from 'react-native';
 
@@ -72,12 +73,17 @@ import {
   setAutoResetDays,
   switchChatRoom,
 } from '@/features/ai/askChat';
+import { outcomeMessage } from '@/features/ai/askChatModel';
 import {
   type AskDraftAction,
+  type AskRequest,
   cancelAskRoom,
   clearAskRoomRuntime,
   getAskRoomRuntime,
+  dropUnanswered,
   isAskRoomBusy,
+  isAskRoomOccupied,
+  leaveUnanswered,
   registerAskScreenMount,
   runAskInBackground,
   setAskRoomDrafts,
@@ -92,6 +98,7 @@ import {
   COMMAND_KIND_LABEL,
   type DeleteConfirmLookup,
   isDeleteAction,
+  keptLocal,
   blocksBatchUndo,
   isIrreversibleDeleteAction,
   requiresDeleteConfirmation,
@@ -114,8 +121,7 @@ import {
   type CommandTagInput,
   type CommandTaskInput,
   commandUserParts,
-  needsInstalledApps,
-  needsScheduleFeedback,
+  fromChat,
   pickAskEffort,
 } from '@/features/ai/prompts';
 import {
@@ -151,7 +157,8 @@ import { type Workspace, workspacePrompt } from '@/features/ai/workspaceCommands
 import { applyReadingSelection } from '@/features/reading/assistantApply';
 import { readingSaved } from '@/features/reading/copy';
 import { saveNewTaskDate, useSession } from '@/data/session';
-import { attachments, type Attachment, loadAttachment } from '@/features/ai/attachments';
+import { type Attachment, attachments, loadAttachment } from '@/features/ai/attachments';
+import { createClaims } from '@/features/ai/preparing';
 import { applyWorkoutEdit } from '@/features/ai/workoutWriting';
 import { restoreRotationGroup, undoRotationChange } from '@/features/routineRun/rotationsModel';
 import { createDirectoryReader } from '@/features/ai/workspaceCommands';
@@ -207,8 +214,11 @@ import { habitTimeGroup } from '@/features/habits/layout';
 import { weekdayOrder, weekdayShortName, weekdaysLabel } from '@/features/habits/schedule';
 import { activeResolution, assistantInsights } from '@/features/insights/model';
 import { addNote } from '@/features/notes/useNotes';
-import { addInsight, insights, removeInsight, resolutionSelection } from '@/features/insights/store';
+import { Changed } from '@/features/growth/state';
+import { insights, keepInsight, removeInsight, resolutionSelection } from '@/features/insights/store';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenFocused } from '@/features/keyboard';
+import { VoiceButton, VoiceStrip } from '@/features/voice/VoiceInput';
+import { stillListening, useVoice, useVoiceBusy, voice } from '@/features/voice/useVoice';
 import { hourLabel, leadLabel } from '@/features/reminders/lead';
 import { requestReminderPermission } from '@/features/reminders/notify';
 import { loadReminderOverrides, type ReminderOverrides, setTaskReminder } from '@/features/reminders/overrides';
@@ -324,7 +334,7 @@ import {
   type TaskTag,
   type User,
 } from '@/lib/shared';
-import { showToast } from '@/lib/toast';
+import { saveFailed, showToast } from '@/lib/toast';
 import { fontFamily, radius, space, type, useTheme } from '@/theme';
 
 import guard from '../../../modules/focus-app-guard';
@@ -1710,45 +1720,30 @@ const ChatBubble = memo(function ChatBubble({
 
 interface AskComposerHandle {
   getText: () => string;
+  submit: () => void;
+  /** The text goes with the room. Spoken words in it that were not sent are offered for copying. */
+  leave: () => void;
   setText: (value: string) => void;
   clear: () => void;
-  restoreIfEmpty: (value: string) => void;
 }
 
 /** Isolated composer so keystrokes never re-render the chat list, drafts, or sheets. */
 const AskComposer = memo(forwardRef<AskComposerHandle, {
+  roomId: string;
   initialText: string;
   loading: boolean;
   hasMessages: boolean;
   showDrafts: boolean;
+  /** A send is still reading what goes with it: what is said now would be cleared with the text it sends. */
+  sending: boolean;
   onSubmit: (text: string) => void;
-}>(function AskComposer({ initialText, loading, hasMessages, showDrafts, onSubmit }, ref) {
+}>(function AskComposer({ roomId, initialText, loading, hasMessages, showDrafts, sending, onSubmit }, ref) {
   const { colors } = useTheme();
   const [text, setText] = useState(initialText);
   const textRef = useRef(text);
-
-  useImperativeHandle(ref, () => ({
-    getText: () => textRef.current,
-    setText: (value: string) => {
-      textRef.current = value;
-      setText(value);
-    },
-    clear: () => {
-      textRef.current = '';
-      setText('');
-    },
-    restoreIfEmpty: (value: string) => {
-      if (!textRef.current) {
-        textRef.current = value;
-        setText(value);
-      }
-    },
-  }), []);
-
-  const handleChange = useCallback((value: string) => {
-    textRef.current = value;
-    setText(value);
-  }, []);
+  const input = useRef<TextInputInstance>(null);
+  const speech = useVoice(input, { of: roomId, unsent: () => textRef.current });
+  const speaking = useVoiceBusy(speech);
 
   const handlePress = useCallback(() => {
     const trimmed = textRef.current.trim();
@@ -1756,25 +1751,58 @@ const AskComposer = memo(forwardRef<AskComposerHandle, {
     onSubmit(trimmed);
   }, [loading, onSubmit]);
 
+  useImperativeHandle(ref, () => ({
+    getText: () => textRef.current,
+    submit: handlePress,
+    leave: () => voice?.leave(speech, true),
+    setText: (value: string) => {
+      textRef.current = value;
+      setText(value);
+    },
+    clear: () => {
+      voice?.drop(speech);
+      textRef.current = '';
+      setText('');
+    },
+  }), [handlePress, speech]);
+
+  const handleChange = useCallback((value: string) => {
+    if (voice?.typed(speech, value)) return;
+    textRef.current = value;
+    setText(value);
+  }, [speech]);
+
   return (
-    <View style={styles.composer}>
-      <TextInput
-        value={text}
-        onChangeText={handleChange}
-        editable={!loading}
-        multiline
-        accessibilityLabel="자유 대화 메시지"
-        placeholder={hasMessages ? '답장하거나 새로 부탁하기' : '화면 찾기, 할 일 수정, 집중 시작…'}
-        placeholderTextColor={colors.textFaint}
-        style={[styles.textInput, { color: colors.text, backgroundColor: colors.surfaceMuted, fontFamily }]} />
-      <Button
-        label="보내기"
-        kind={showDrafts ? 'secondary' : 'primary'}
-        disabled={loading || !text.trim()}
-        onPress={handlePress} />
-    </View>
+    <>
+      <VoiceStrip target={speech} />
+      <View style={styles.composer}>
+        <TextInput
+          ref={input}
+          value={text}
+          onChangeText={handleChange}
+          editable={!loading}
+          multiline
+          accessibilityLabel="자유 대화 메시지"
+          placeholder={hasMessages ? '답장하거나 새로 부탁하기' : '화면 찾기, 할 일 수정, 집중 시작…'}
+          placeholderTextColor={colors.textFaint}
+          style={[styles.textInput, { color: colors.text, backgroundColor: colors.surfaceMuted, fontFamily }]} />
+        <VoiceButton target={speech} disabled={loading || sending} />
+        <Button
+          label="보내기"
+          kind={showDrafts ? 'secondary' : 'primary'}
+          disabled={loading || sending || speaking || !text.trim()}
+          onPress={handlePress} />
+      </View>
+    </>
   );
 }));
+
+/** What goes along with one tap on 보내기, and with nothing else. */
+interface AskChoice {
+  attachment?: Attachment;
+  shareWriting: boolean;
+}
+const NO_CHOICE: AskChoice = { shareWriting: false };
 
 const chatMessageKey = (item: ChatMessage) => item.id;
 
@@ -1819,9 +1847,24 @@ export default function AskAssistant() {
   const focusRef = useRef(focus);
   useEffect(() => { focusRef.current = focus; }, [focus]);
   const [origin] = useState(assistantSource);
-  const [attachment, setAttachment] = useState<Attachment>();
+  const [choice, setChoice] = useState(NO_CHOICE);
+  const { attachment, shareWriting: attachWriting } = choice;
+  const choiceRef = useRef(choice);
+  const choose = useCallback((next: AskChoice) => {
+    choiceRef.current = next;
+    setChoice(next);
+  }, []);
+  /** The waiting request that was put into the message box, or is being sent out of it. */
+  const [boxed, setBoxed] = useState<{ room: string; text: string } | null>(null);
+  const boxedRef = useRef(boxed);
+  const setBox = useCallback((next: typeof boxed) => {
+    boxedRef.current = next;
+    setBoxed(next);
+  }, []);
   const [picking, setPicking] = useState(false);
-  const [attachWriting, setAttachWriting] = useState(false);
+  const [claim] = useState(createClaims);
+  /** The room whose message is being prepared. */
+  const [sending, setSending] = useState('');
   const [originLabel] = useState(() => screenTitle(origin.screen, appGuide(getTabBarConfig(), Platform.OS === 'android')));
   const selectionCount = (origin.taskIds?.length ?? 0) + (origin.habitIds?.length ?? 0);
 
@@ -2050,6 +2093,7 @@ export default function AskAssistant() {
     }
     if (applyingRef.current) return { appliedCount: 0, showedToast: false };
     applyingRef.current = true;
+    const tell = (text: string, status: 'applied' | 'undone' = 'applied') => appendChatToRoom(targetRoomId, outcomeMessage(actions, text, status));
 
     try {
       const owner = claimedAccountId();
@@ -2158,7 +2202,7 @@ export default function AskAssistant() {
         try {
           const pulled = await saveMemo(account.id, memo);
           setAskRoomDrafts(targetRoomId, null);
-          appendChatToRoom(targetRoomId, { role: 'assistant', status: 'applied', text: memo.title + '를 저장했어요.' });
+          tell(memo.title + '를 저장했어요.');
           if (pulled) sayDone('주간 메모를 저장했어요.');
           else showToast('저장했어요. 동기화를 기다리고 있어요.', { why: 'background' });
           return { appliedCount: 1, showedToast: true };
@@ -2179,8 +2223,7 @@ export default function AskAssistant() {
           });
           ordered.forEach(action => appliedActions.current.add(action));
           setAskRoomDrafts(targetRoomId, null);
-          appendChatToRoom(targetRoomId, { role: 'assistant', status: 'applied',
-            text: '적용했어요.\n' + dayOps.map(op => op.title + ' · ' + op.detail).join('\n') + '\n습관 → 하루 유형 관리에서 되돌릴 수 있어요.' });
+          tell('적용했어요.\n' + dayOps.map(op => op.title + ' · ' + op.detail).join('\n') + '\n습관 → 하루 유형 관리에서 되돌릴 수 있어요.');
           if (pulled) sayDone('하루 유형을 바꿨어요.');
           else showToast('저장했어요. 동기화를 기다리고 있어요.', { why: 'background' });
           return { appliedCount: ordered.length, showedToast: true };
@@ -2244,6 +2287,13 @@ export default function AskAssistant() {
       const mitRefused = new Set<CommandAction>();
       let goalFailure: string | undefined;
       const unwritten: CommandAction[] = [];
+      let diskFailed = false;
+      /** Not on the disk: the proposal keeps its words. */
+      const notKept = (action: CommandAction) => {
+        unwritten.push(action);
+        diskFailed = true;
+        staleCount += 1;
+      };
 
       let currentThemeMode: ThemeMode = themeModeRef.current;
       let currentThemeAccent: AccentId = themeAccentRef.current;
@@ -2377,8 +2427,15 @@ export default function AskAssistant() {
           }
           appliedCount += 1;
         } else if (action.operation && isWritingOperation(action.operation)) {
-          const undo = account && !autoChat
-            ? await applyWriting(account.id, action.operation, logicalToday(zone, getPersonalPrefs().dayStartHour).toString()).catch(() => null) : null;
+          let undo: Awaited<ReturnType<typeof applyWriting>> = null;
+          try {
+            if (account && !autoChat) undo = await applyWriting(account.id, action.operation, logicalToday(zone, getPersonalPrefs().dayStartHour).toString());
+          } catch (error) {
+            if (!(error instanceof Changed)) {
+              notKept(action);
+              continue;
+            }
+          }
           if (!undo) {
             staleCount += 1;
             continue;
@@ -2413,7 +2470,11 @@ export default function AskAssistant() {
               deleteFocus.mutate(record.id);
               return true;
             },
-          });
+          }).catch(() => undefined);
+          if (outcome === undefined) {
+            notKept(action);
+            continue;
+          }
           if (!outcome) {
             staleCount += 1;
             continue;
@@ -2915,7 +2976,7 @@ export default function AskAssistant() {
           if (singleFlowAction) {
             const appliedLine = [COMMAND_KIND_LABEL[action.kind], summary.title, summary.detail].filter(Boolean).join(' · ');
             taskFlow.complete(existing, {
-              onUndo: () => appendChatToRoom(targetRoomId, { role: 'assistant', text: '실행을 취소했어요.\n' + appliedLine, status: 'undone' }),
+              onUndo: () => tell('실행을 취소했어요.\n' + appliedLine, 'undone'),
             });
             completedInBatch.add(existing.id);
             flowHandledToast = true;
@@ -3872,7 +3933,11 @@ export default function AskAssistant() {
           const trimmedText = action.insightText.trim();
           if (!trimmedText) continue;
           const storeKind = action.insightKind === 'commitment' ? 'resolve' : 'insight';
-          const created = addInsight(storeKind, trimmedText);
+          const created = await keepInsight(storeKind, trimmedText).catch(() => undefined);
+          if (created === undefined) {
+            notKept(action);
+            continue;
+          }
           if (created) {
             undoSteps.push(() => {
               removeInsight(created.id);
@@ -3915,6 +3980,7 @@ export default function AskAssistant() {
           return { appliedCount: 0, showedToast: false };
         }
         if (goalFailure) showToast(goalFailure, { tone: 'error' });
+        else if (diskFailed) saveFailed();
         else if (mitRefused.size) showToast(MIT_FULL, { why: 'blocked' });
         else showToast(staleCount ? '항목이나 상태가 바뀌었어요. 다시 요청해 주세요.' : '적용할 수 있는 항목이 없어요.', { why: 'blocked' });
         return { appliedCount: 0, showedToast: true };
@@ -3931,7 +3997,7 @@ export default function AskAssistant() {
           { role: 'assistant', text: `${autoChat.assistantReply}\n\n적용했어요.\n${applied.join('\n')}`, status: 'applied' },
         );
       } else {
-        appendChatToRoom(targetRoomId, { role: 'assistant', text: '적용했어요.\n' + applied.join('\n'), status: 'applied' });
+        tell('적용했어요.\n' + applied.join('\n'));
       }
 
       navigate?.();
@@ -3959,7 +4025,7 @@ export default function AskAssistant() {
               showToast(undoFailed, { tone: 'error' });
               return;
             }
-            appendChatToRoom(targetRoomId, { role: 'assistant', text: '실행을 취소했어요.\n' + applied.join('\n'), status: 'undone' });
+            tell('실행을 취소했어요.\n' + applied.join('\n'), 'undone');
           },
           ...(dismissSteps.length > 0 ? { onDismiss: () => dismissSteps.forEach((step) => step()) } : {}),
         });
@@ -3976,7 +4042,7 @@ export default function AskAssistant() {
   };
 
   const requestApply = (selectedActions: CommandAction[]) => {
-    if (!selectedActions.length || applyingRef.current) return;
+    if (!selectedActions.length || applyingRef.current || stillListening()) return;
     if (requiresDeleteConfirmation(selectedActions)) {
       setPendingDeleteActions(selectedActions);
       return;
@@ -3984,34 +4050,48 @@ export default function AskAssistant() {
     void applyActions(selectedActions, { roomId });
   };
 
-  /** What was typed goes back into the box whenever it did not reach 에일리. */
-  const submit = async (override?: string, previewOnly = false, targetRoomOverride?: string) => {
+  /**
+   * Sends this text. Until its request runs it waits in the room, so it is there however this ends. Only 보내기 gives a
+   * choice, the one it was tapped with: 다시 시도 and links have none to give.
+   */
+  const submit = async (submitted: AskRequest, targetRoomId = roomId, fromBox?: AskChoice) => {
+    if (stillListening()) return;
+    // A second tap comes before the first one can be drawn.
+    const free = claim(targetRoomId);
+    if (!free) return;
+    const release = () => {
+      free();
+      setSending((now) => now === targetRoomId ? '' : now);
+    };
     const owner = claimedAccountId();
-    const cleared: { putBack?: () => void } = {};
-    let failed = false;
-    try {
-      await send(cleared, override, previewOnly, targetRoomOverride);
-    } catch {
-      failed = true;
+    if (getActiveRoom().id === targetRoomId && composerRef.current?.getText().trim() === submitted.text) {
+      const was = boxedRef.current;
+      if (was && was.text !== submitted.text) dropUnanswered(was.room, was.text);
+      setBox({ room: targetRoomId, text: submitted.text });
     }
-    if (!cleared.putBack || owner !== claimedAccountId()) return;
-    cleared.putBack();
-    if (failed) showToast('메시지를 보내지 못했어요. 입력창에 다시 넣어 뒀어요.', { tone: 'error' });
+    const request = leaveUnanswered(targetRoomId, submitted);
+    setSending(targetRoomId);
+    try {
+      await send(request, targetRoomId, release, fromBox);
+    } catch {
+      if (owner === claimedAccountId()) {
+        showToast(boxedRef.current?.text === request.text ? '메시지를 보내지 못했어요. 입력창에 다시 넣어 뒀어요.' : '메시지를 보내지 못했어요.', { tone: 'error' });
+      }
+    } finally {
+      release();
+    }
   };
 
-  const send = async (cleared: { putBack?: () => void }, override: string | undefined, previewOnly: boolean, targetRoomOverride?: string) => {
+  const send = async (request: AskRequest, targetRoomId: string, release: () => void, fromBox?: AskChoice) => {
     const scope = requestScope.current;
     if (!scope) return;
-    const text = (override ?? composerRef.current?.getText() ?? '').trim();
-    const targetRoomId = targetRoomOverride ?? roomId;
+    const { text, previewOnly } = request, { attachment: included, shareWriting } = fromBox ?? NO_CHOICE;
     if (!text || getAskRoomRuntime(targetRoomId).status === 'loading') return;
 
     if (!typesReady || !metaReady || !allHabits) {
       showToast('습관과 하루 유형을 불러온 뒤 다시 시도해 주세요.', { why: 'blocked' });
       return;
     }
-    const shareWriting = attachWriting && !targetRoomOverride;
-    const included = !targetRoomOverride && attachment;
     let extra: Workspace['attachment'];
     if (included === '주간 메모' && !memoReady) {
       showToast('주간 메모를 불러온 뒤 다시 시도해 주세요.', { why: 'blocked' });
@@ -4023,16 +4103,7 @@ export default function AskAssistant() {
       catch { showToast('자료를 불러오지 못했어요.', { tone: 'error' }); return; }
     }
     if (scope.signal.aborted) return;
-    setAttachWriting(false);
-    setAttachment(undefined);
     followEnd.current = true;
-    composerRef.current?.clear();
-    cleared.putBack = () => {
-      composerRef.current?.restoreIfEmpty(text);
-      if (activeRoomIdRef.current !== targetRoomId) return;
-      setAttachWriting(shareWriting);
-      setAttachment(included || undefined);
-    };
 
     // On a cold start nothing has read these yet, and an empty 실수노트 would pass for one without a 다짐.
     insights.get();
@@ -4148,7 +4219,7 @@ export default function AskAssistant() {
     }));
 
     // Only invoke the native PackageManager query (and spend prompt tokens on <installed_apps>) when relevant.
-    const wantsApps = needsInstalledApps(text, targetRoom.messages);
+    const chat = fromChat(text, targetRoom.messages), { wantsApps } = chat;
     const contextTasks: CommandTaskInput[] = buildCommandTaskTree(
       liveOpen,
       (task) => {
@@ -4347,7 +4418,7 @@ export default function AskAssistant() {
     const recent = <T extends { date: string }>(a: T, b: T) =>
       Number(b.date === selectedDate) - Number(a.date === selectedDate) || b.date.localeCompare(a.date);
     // E: built only here, at submit; reads books already on disk and the cached habit history.
-    const includeFeedback = shareWriting && needsScheduleFeedback(text, targetRoom.messages);
+    const includeFeedback = shareWriting && chat.wantsFeedback;
     const planningAssist = account && claimedAccountId() === account.id
       ? await buildPlanningAssist(account.id, { habits: liveHabits, tasks: liveOpen, kinds: activeDayKinds, schedules: liveHabitMeta,
         feedbackDate: includeFeedback ? selectedDate ?? currentTodayIso : undefined })
@@ -4381,7 +4452,7 @@ export default function AskAssistant() {
         mode: activeFocus.activeMode, minutes: activeFocus.effectiveMinutes, name: activeFocus.targetName,
         count: activeFocus.todayStats.count, totalMinutes: Math.floor(activeFocus.todayStats.seconds / 60),
       },
-      insights: visibleInsights,
+      insights: visibleInsights, allInsights: liveInsights,
       resolution: resolutionSelection.get(),
       commitments: Object.fromEntries(Object.entries(getMistakeStore().reviews).flatMap(([week, review]) => review.weeklyCommitment ? [[week, review.weeklyCommitment]] : [])),
       newId: uuid,
@@ -4406,25 +4477,24 @@ export default function AskAssistant() {
       settings: contextSettings,
       recentInsights: contextRecentInsights,
       ...(wantsApps && schemaApps.length > 0 ? { installedApps: appsForPrompt(schemaApps,
-        [text, ...targetRoom.messages.slice(-4).map(message => message.text)].join('\n'),
+        chat.named,
         new Set(Object.values(liveHabitMeta).flatMap(meta => meta?.app ?? [])), MAX_CONTEXT_APPS) } : {}),
       shareWriting,
       workspace: workspacePrompt(workspace),
-      history: targetRoom.messages.filter(message => !message.localOnly),
+      history: chat.history,
     });
 
     if (promptParts.prefix.length + promptParts.dynamic.length > 180000) {
       showToast('보낼 자료가 너무 많아요. 자료를 줄여 다시 시도해 주세요.', { why: 'blocked' });
       return;
     }
-    const { putBack } = cleared;
-    cleared.putBack = undefined;
-    const answer = await runAskInBackground({
+    if (fromBox && activeRoomIdRef.current === targetRoomId) choose(NO_CHOICE);
+    release();
+    await runAskInBackground({
       privateTurn: !!extra?.program,
       signal: scope.signal,
       roomId: targetRoomId,
-      text,
-      previewOnly,
+      request,
       execute: (signal) => runAi({
         feature: 'ask',
         system: COMMAND_SYSTEM,
@@ -4464,19 +4534,18 @@ export default function AskAssistant() {
       onFinish: async (result, { roomId: finishedRoomId, isMounted }) => {
         if ((included || shareWriting || hasFeedback) && claimedAccountId() !== account?.id) return false;
         const reads = result.data.actions.filter(a => a.kind === 'list_habit_steps');
-        const actions = result.data.actions.filter(a => a.kind !== 'list_habit_steps');
+        const proposed = result.data.actions.filter(a => a.kind !== 'list_habit_steps');
+        const local = keptLocal({ sharing: shareWriting, attached: extra }, proposed);
+        const actions = local.reply ? proposed.map(action => ({ ...action, localOnly: true as const })) : proposed;
         if (reads.length) {
-          appendChatToRoom(finishedRoomId, { role: 'assistant', text: [...reads.map(a =>
+          appendChatToRoom(finishedRoomId, { role: 'assistant', ...(local.reply ? { localOnly: true } : {}), text: [...reads.map(a =>
             a.stepProposal?.title + '\n' + a.stepProposal?.detail), !actions.length && result.data.notice].filter(Boolean).join('\n') });
           if (!actions.length) return false;
         }
-        const feedbackWrite = actions.some(a => a.kind === 'set_schedule_feedback');
-        const privateRequest = extra?.reading || extra?.area === '운동' || extra?.area === '피부' || feedbackWrite;
-        const privateReply = shareWriting || extra || hasFeedback || feedbackWrite;
         const freshHabits = queryClient.getQueryData<Habit[]>(keys.habits) ?? habitList;
         // CRITICAL SAFETY INVARIANT: NEVER auto-apply any deletion, previewOnly request, or duplicate habit.
         const canAutoApply = result.data.autoAdd === true
-          && !previewOnly && !privateReply
+          && !previewOnly && !local.reply
           && actions.length > 0
           && !actions.some(isDeleteAction)
           && !requiresDeleteConfirmation(actions)
@@ -4500,10 +4569,10 @@ export default function AskAssistant() {
           });
           appendChatToRoom(
             finishedRoomId,
-            { role: 'user', text, ...(privateRequest ? { localOnly: true } : {}) },
+            { role: 'user', text, ...(local.request ? { localOnly: true } : {}) },
             {
               role: 'assistant',
-              ...(privateReply ? { localOnly: true } : {}),
+              ...(local.reply ? { localOnly: true } : {}),
               text: result.data.reply + '\n적용 전 제안\n' + summaries.join('\n'),
               status: 'pending',
             },
@@ -4515,29 +4584,58 @@ export default function AskAssistant() {
 
         appendChatToRoom(
           finishedRoomId,
-          { role: 'user', text, ...(privateRequest ? { localOnly: true } : {}) },
-          { role: 'assistant', text: result.data.reply, ...(privateReply ? { localOnly: true } : {}) },
+          { role: 'user', text, ...(local.request ? { localOnly: true } : {}) },
+          { role: 'assistant', text: result.data.reply, ...(local.reply ? { localOnly: true } : {}) },
         );
         return undefined;
       },
-      onError: (_error, { roomId: failedRoomId, isMounted }) => {
-        if (isMounted && activeRoomIdRef.current === failedRoomId) {
-          if (extra?.program) setAttachment(programAi.area);
-          composerRef.current?.restoreIfEmpty(text);
-        }
-      },
     });
-    // Another screen came in front and took the request back.
-    if (!answer && scope.signal.aborted) cleared.putBack = putBack;
   };
 
+  /** The box turns to something else. A request that stands in it unchanged still waits in its room, an edited one is text like any other. */
+  const leaveBox = useCallback(() => {
+    choose(NO_CHOICE);
+    const was = boxedRef.current, box = composerRef.current;
+    if (!was) return;
+    setBox(null);
+    if (box && box.getText().trim() !== was.text) return dropUnanswered(was.room, was.text);
+    box?.leave();
+    box?.clear();
+  }, [choose, setBox]);
+  const fillBox = (text: string) => {
+    leaveBox();
+    composerRef.current?.setText(text);
+  };
+  useLayoutEffect(() => leaveBox, [leaveBox]);
+  useLayoutEffect(() => () => choose(NO_CHOICE), [isFocused, roomId, choose]);
+
+  // A request without an answer stands in the box of its room, until it runs or is cleared.
+  useLayoutEffect(() => {
+    // Not in a cleanup: when the room changes the box cannot be reached there.
+    if (boxedRef.current && (!isFocused || boxedRef.current.room !== roomId)) leaveBox();
+    const was = boxedRef.current, box = composerRef.current;
+    if (was && !runtime.waiting.some((request) => request.text === was.text)) {
+      if (box?.getText().trim() === was.text) {
+        box.clear();
+        choose(NO_CHOICE);
+      }
+      setBox(null);
+    } else if (was) return;
+    const text = runtime.waiting.at(-1)?.text;
+    if (!isFocused || loading || sending === roomId || !text || box?.getText().trim() !== '') return;
+    setBox({ room: roomId, text });
+    box.setText(text);
+  }, [isFocused, loading, sending, roomId, runtime.waiting, choose, leaveBox, setBox]);
+
   const submitRef = useRef(submit);
+  const fillRef = useRef(fillBox);
   useEffect(() => {
     submitRef.current = submit;
+    fillRef.current = fillBox;
   });
 
   const handleComposerSubmit = useCallback((text: string) => {
-    void submitRef.current(text);
+    void submitRef.current({ text, previewOnly: false }, undefined, choiceRef.current);
   }, []);
 
   // Update composer when carried text param changes without aborting any background run.
@@ -4546,7 +4644,7 @@ export default function AskAssistant() {
     lastCarriedRef.current = carriedText;
     if (!carriedText) return;
     const timer = setTimeout(() => {
-      composerRef.current?.setText(carriedText);
+      fillRef.current(carriedText);
     }, 0);
     return () => clearTimeout(timer);
   }, [carriedText]);
@@ -4568,7 +4666,9 @@ export default function AskAssistant() {
         const oldest = consumedRouteSubmits.values().next().value;
         if (oldest !== undefined) consumedRouteSubmits.delete(oldest);
       }
-      void submitRef.current(autoSubmitQuery, true, targetRoomId);
+      const request = { text: autoSubmitQuery, previewOnly: true };
+      leaveUnanswered(targetRoomId, request);
+      void submitRef.current(request, targetRoomId);
     }, 0);
     return () => clearTimeout(timer);
   }, [isFocused, autoSubmitQuery, paramReq, paramRoomId, keyReady, hasKey, tasksPending, habitsPending, typesReady, metaReady, projectsPending, sectionsPending, tagsPending]);
@@ -4584,7 +4684,7 @@ export default function AskAssistant() {
       if (matchesCombo(event, 'mod+enter')) {
         if (!event.repeat) {
           const typed = composerRef.current?.getText().trim() ?? '';
-          if (typed && !loading) void submitRef.current(typed);
+          if (typed) composerRef.current?.submit();
           else if (!loading && chosen.length && !hasInvalidChosen) requestApply(chosen.map((draft) => draft.action));
         }
         return true;
@@ -4598,21 +4698,19 @@ export default function AskAssistant() {
     { priority: KEY_PRIORITY.screen, enabled: isFocused },
   );
 
-  const retryLast = useCallback(() => {
-    const last = runtime.lastSubmit;
-    if (last) void submitRef.current(last.text, last.previewOnly);
-    else void submitRef.current();
-  }, [runtime.lastSubmit]);
+  /** Without an answer, and what 다시 시도 sends. */
+  const unanswered = loading || sending === roomId ? null : runtime.status === 'error' ? runtime.lastSubmit
+    : runtime.waiting.filter((request) => request.text !== boxed?.text).at(-1);
 
   const handleNewRoom = () => {
     haptic.tap();
-    if (activeRoom.messages.length === 0 && isAskRoomBusy(roomId)) {
+    if (sending === roomId || (activeRoom.messages.length === 0 && isAskRoomBusy(roomId))) {
       showToast('현재 대화가 시작되는 중이에요. 잠시 후 새 대화를 만들어 주세요.', { why: 'blocked' });
       return;
     }
-    setAttachWriting(false);
-    setAttachment(undefined);
-    if (runtime.privateTurn && !activeRoom.messages.length) clearAskRoomRuntime(roomId);
+    leaveBox();
+    if (runtime.privateTurn && !activeRoom.messages.length && !runtime.waiting.length) clearAskRoomRuntime(roomId);
+    composerRef.current?.leave();
     createChatRoom();
     composerRef.current?.clear();
     setVisibleCount(40);
@@ -4621,8 +4719,6 @@ export default function AskAssistant() {
 
   const handleSwitchRoom = (targetId: string) => {
     haptic.tap();
-    setAttachWriting(false);
-    setAttachment(undefined);
     switchChatRoom(targetId);
     setManageOpen(false);
     setVisibleCount(40);
@@ -4787,7 +4883,7 @@ export default function AskAssistant() {
         </Txt>
         <Chip label={attachment ?? '자료'} icon="paperclip" selected={!!attachment} onPress={() => setPicking(true)} />
         <Pressable accessibilityRole="switch" accessibilityLabel="이번 요청에만 일기와 일정 돌아보기 포함" aria-checked={attachWriting}
-          disabled={loading} onPress={() => setAttachWriting(prev => !prev)}
+          disabled={loading} onPress={() => choose({ ...choice, shareWriting: !attachWriting })}
           style={{ flexDirection: 'row', minHeight: 36, alignItems: 'center', gap: space.xs, paddingHorizontal: space.sm,
             borderRadius: radius.md, backgroundColor: attachWriting ? colors.accentSoft : colors.surfaceMuted }}>
           <Icon name={attachWriting ? 'check-square' : 'square'} size={14} color={attachWriting ? colors.accentText : colors.textMuted} />
@@ -4796,13 +4892,15 @@ export default function AskAssistant() {
       </View>
       {attachment && <Txt variant="small" tone="muted">{attachment === programAi.area ? programAi.privateHint :
         <>이번 요청에만 {attachment} 자료를 최대 16,000자까지 Anthropic으로 보내요.</>}</Txt>}
-      {attachWriting ? <Txt variant="small" tone="muted">이번에만 관찰일기와 실수노트를 선택한 날짜 우선으로 최대 7건씩 추려 Anthropic에 보내요. 일정 관련 요청일 때만 오늘·어제와 선택한 지난 날짜의 일정 돌아보기도 보내요.</Txt> : null}
+      {attachWriting ? <Txt variant="small" tone="muted">이번에만 관찰일기와 실수노트를 선택한 날짜 우선으로 최대 7건씩 추려 Anthropic에 보내요. 오늘의 한 줄과 깨달음 옆에 적은 ‘그때 나는’·‘내 말로 풀면’도 함께 보내요. 일정 관련 요청일 때만 오늘·어제와 선택한 지난 날짜의 일정 돌아보기도 보내요.</Txt> : null}
       <AskComposer
         ref={composerRef}
+        roomId={roomId}
         initialText={initialCarried}
         loading={loading}
         hasMessages={messages.length > 0}
         showDrafts={showDrafts}
+        sending={sending === roomId}
         onSubmit={handleComposerSubmit}
       />
     </View>
@@ -4822,6 +4920,7 @@ export default function AskAssistant() {
     runtime.pendingPrompt
     || loading
     || (runtime.status === 'error' && runtime.error)
+    || unanswered
     || (showDrafts && describeContext)
     || (runtime.lastUsage && !loading)
     || (!messages.length && !loading),
@@ -4829,23 +4928,20 @@ export default function AskAssistant() {
 
   const listFooter = hasFooterContent ? (
     <View style={styles.chatFooter}>
-      {runtime.pendingPrompt ? (
+      {runtime.pendingPrompt || unanswered ? (
         <View style={[styles.bubble, { alignSelf: 'flex-end', backgroundColor: colors.accentSoft }]}>
           <Txt variant="caption" tone="muted">나</Txt>
-          <Txt>{runtime.pendingPrompt}</Txt>
+          <Txt>{runtime.pendingPrompt || unanswered?.text}</Txt>
         </View>
       ) : null}
 
       {loading ? (
-        <AiLoading compact message="답장을 쓰고 있어요" onCancel={() => {
-          const text = runtime.pendingPrompt;
-          cancelAskRoom(roomId);
-          composerRef.current?.restoreIfEmpty(text);
-        }} />
+        <AiLoading compact message="답장을 쓰고 있어요" onCancel={() => cancelAskRoom(roomId)} />
       ) : null}
 
-      {runtime.status === 'error' && runtime.error ? (
-        <AiErrorView kind={runtime.error.kind} detail={runtime.error.detail} onRetry={retryLast} />
+      {(runtime.status === 'error' && runtime.error) || unanswered ? (
+        <AiErrorView kind={runtime.error?.kind ?? 'cancelled'} detail={runtime.error?.detail}
+          onRetry={unanswered ? () => void submitRef.current(unanswered) : undefined} />
       ) : null}
 
       {showDrafts && describeContext ? (
@@ -4902,14 +4998,14 @@ export default function AskAssistant() {
       {!messages.length && !loading ? (
         <View style={styles.examples}>
           {EXAMPLES.map((example) => (
-            <Chip key={example.label} label={example.label} onPress={() => composerRef.current?.setText(example.prompt)} />
+            <Chip key={example.label} label={example.label} onPress={() => fillBox(example.prompt)} />
           ))}
         </View>
       ) : null}
     </View>
   ) : undefined;
 
-  const canClearCurrent = (messages.length > 0 || !!drafts?.length) && !loading;
+  const canClearCurrent = (messages.length > 0 || !!drafts?.length || isAskRoomOccupied(roomId)) && !loading;
 
   return (
     <AiScreen title={headerTitle} right={headerRight} footer={footer} scroll={false}>
@@ -4955,8 +5051,8 @@ export default function AskAssistant() {
       {/* 대화 관리 시트: 대화 목록 전환/삭제, 현재 대화 비우기, 자동 새 대화 전환 */}
       <Sheet visible={picking} onClose={() => setPicking(false)} title="이번 요청에 포함할 자료">
         {attachments.map(name => <Row key={name} icon="paperclip" label={name}
-          onPress={() => { setAttachment(name); setPicking(false); }} />)}
-        <Row icon="x" label="자료 제외" onPress={() => { setAttachment(undefined); setPicking(false); }} />
+          onPress={() => { choose({ ...choice, attachment: name }); setPicking(false); }} />)}
+        <Row icon="x" label="자료 제외" onPress={() => { choose({ ...choice, attachment: undefined }); setPicking(false); }} />
       </Sheet>
       <Sheet visible={manageOpen} onClose={() => setManageOpen(false)} title="대화 관리">
         {manageOpen ? (
@@ -4971,13 +5067,13 @@ export default function AskAssistant() {
                 const roomState = getAskRoomRuntime(room.id);
                 const isRunning = roomState.status === 'loading';
                 const pendingCount = roomState.drafts?.length ?? 0;
-                const roomTitle = room.messages.length === 0 && room.title === DEFAULT_ROOM_TITLE ? '새 대화' : room.title;
+                const roomTitle = room.messages.length === 0 && room.title === DEFAULT_ROOM_TITLE ? roomState.waiting.at(-1)?.text ?? '새 대화' : room.title;
                 const metaParts = [
                   isRunning ? '답변 작성 중…' : pendingCount > 0 ? `확인 대기 ${pendingCount}개` : null,
-                  room.messages.length > 0 ? `메시지 ${room.messages.length}개` : '비어 있음',
+                  room.messages.length > 0 ? `메시지 ${room.messages.length}개` : isAskRoomOccupied(room.id) ? null : '비어 있음',
                   room.updatedAt > 0 ? formatMessageTime(room.updatedAt, zone, now, todayIso, timeFormat, dayStartHour) : null,
                 ].filter(Boolean);
-                const canDelete = chatState.rooms.length > 1 || room.messages.length > 0;
+                const canDelete = chatState.rooms.length > 1 || room.messages.length > 0 || isAskRoomOccupied(room.id);
                 return (
                   <View
                     key={room.id}

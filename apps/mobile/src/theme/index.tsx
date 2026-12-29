@@ -30,6 +30,8 @@ export const fontFamily = Platform.OS === 'android' ? 'Pretendard' : undefined;
  * Pretendard on Android, the system stack elsewhere ('System' is mapped by React Native and react-native-web).
  */
 export const fontSans = fontFamily ?? 'System';
+/** The 다짐's own light 명조, wherever one is shown large. It has this one weight: always give it with fontWeight '400'. */
+export const fontMyeongjo = Platform.OS === 'android' ? 'DayframeMyeongjo' : 'serif';
 const androidFontFix = Platform.OS === 'android' ? ({ includeFontPadding: false } as const) : ({} as const);
 /**
  * Task titles in both modes: Pretendard Medium, full strokes that keep small Hangul legible in the light and the dark mode alike

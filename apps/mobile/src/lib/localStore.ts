@@ -1,6 +1,8 @@
 import { onRecordChange, recordStorage } from '@/features/sync/storage';
 import { useSyncExternalStore } from 'react';
 
+import { deviceAccountKeys } from './deviceAccountKeys.ts';
+
 export interface LocalStoreOptions<T> {
   key: string;
   initial: T;
@@ -20,6 +22,11 @@ export interface LocalStoreOptions<T> {
    * the in-memory cache and the AsyncStorage key so another account never inherits it.
    */
   accountScoped?: boolean;
+  /**
+   * For writing that is only on this phone: a failed first read is tried again until it works. Until then the store is not
+   * hydrated, so an early write waits in memory for `mergeOnHydrate` instead of replacing what could not be read.
+   */
+  retryRead?: boolean;
   /** Report disk failures without passing the stored value or the underlying error to the UI. */
   onError?: (operation: 'read' | 'write') => void;
 }
@@ -38,11 +45,14 @@ export interface LocalStore<T> {
   useValue: () => T;
   /** Whether the stored value has been read (or replaced): before that `useValue` gives `initial`. */
   useHydrated: () => boolean;
+  /** Only with `retryRead`: several reads in a row have failed. `reload` tries at once. */
+  unread: () => boolean;
   reset: () => Promise<void>;
   /** Re-reads AsyncStorage and updates in-memory state (e.g. after restoring a backup). */
   reload: () => Promise<void>;
 }
 
+const RETRY_FIRST = 1000, RETRY_LONGEST = 30_000, UNREAD_AFTER = 3;
 const accountResetters = new Set<() => void | Promise<void>>();
 const accountReloaders = new Set<() => void | Promise<void>>();
 
@@ -64,6 +74,8 @@ export function registerAccountStoreReload(fn: () => void | Promise<void>): () =
 
 /** Clears every account-scoped local store's in-memory cache and persisted AsyncStorage entry. */
 export async function resetAccountLocalStores(): Promise<void> {
+  // A store whose module was never loaded has no resetter. The next account must not find its row: this may not fail unnoticed.
+  await Promise.all(deviceAccountKeys.map(key => recordStorage.removeItem(key)));
   await Promise.all([...accountResetters].map((fn) => Promise.resolve().then(fn).catch(() => {})));
 }
 
@@ -88,6 +100,9 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
   let hydrated = false;
   let changedBeforeLoad = false;
   let readFailed = false;
+  let failures = 0, nextRead: ReturnType<typeof setTimeout> | undefined;
+  /** The disk refused the value in memory: the next `set` writes it even when it changes nothing. */
+  let unwritten = false;
   // A received sync can satisfy a pending read. An explicit reset must cancel the old account's callers.
   let resetCount = 0;
   let resetGeneration = 0;
@@ -100,8 +115,12 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
 
   const persist = (raw: string) => {
     const gen = resetGeneration;
-    recordStorage.setItem(key, raw).catch(() => {
-      if (gen === resetGeneration && lastRaw === raw) options.onError?.('write');
+    recordStorage.setItem(key, raw).then(() => {
+      if (gen === resetGeneration && lastRaw === raw) unwritten = false;
+    }, () => {
+      if (gen !== resetGeneration || lastRaw !== raw) return;
+      unwritten = true;
+      options.onError?.('write');
     });
   };
 
@@ -114,7 +133,7 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
     reloadGeneration += 1;
     const wasHydrated = hydrated;
     loaded = hydrated = true;
-    readFailed = false;
+    readFailed = unwritten = false;
     changedBeforeLoad = false;
     if (lastRaw !== undefined && raw === lastRaw) {
       if (!wasHydrated) notify();
@@ -134,7 +153,10 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
     if (loaded) return;
     if (waiting) return receive(waiting.raw);
     loaded = true;
-    const gen = resetGeneration;
+    read(resetGeneration, RETRY_FIRST);
+  };
+
+  const read = (gen: number, retryIn: number) => {
     recordStorage.getItem(key)
       .then((raw) => {
         if (gen !== resetGeneration) return;
@@ -182,6 +204,14 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
       })
       .catch(() => {
         if (gen !== resetGeneration) return;
+        if (options.retryRead) {
+          nextRead = setTimeout(() => {
+            nextRead = undefined;
+            if (gen === resetGeneration) read(gen, Math.min(retryIn * 2, RETRY_LONGEST));
+          }, retryIn);
+          failures += 1;
+          return notify();
+        }
         options.onError?.('read');
         readFailed = true;
         hydrated = true;
@@ -207,7 +237,7 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
   const set = (next: T | ((prev: T) => T)): void => {
     ensureLoaded();
     const resolved = typeof next === 'function' ? (next as (prev: T) => T)(value) : next;
-    if (Object.is(resolved, value)) return;
+    if (Object.is(resolved, value) && !unwritten) return;
     reloadGeneration += 1;
     if (!hydrated) changedBeforeLoad = true;
     value = resolved;
@@ -255,6 +285,7 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
       await recordStorage.setItem(key, serialized);
       saved.value = resolved;
       saved.raw = serialized;
+      if (lastRaw === serialized) unwritten = false;
     } catch (error) {
       // The value never reached the disk: unless something replaced it meanwhile, show what is stored again, so a
       // retry never mistakes an unsaved value in memory for a saved one.
@@ -291,7 +322,7 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
     reloadGeneration += 1;
     loaded = true;
     hydrated = true;
-    changedBeforeLoad = false;
+    changedBeforeLoad = unwritten = false;
     lastRaw = null;
     if (!wasHydrated || !Object.is(value, initial)) {
       value = initial;
@@ -313,6 +344,16 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
   const reload = async (): Promise<void> => {
     // Shown until the new read is back, so that a write meanwhile builds on it.
     if (waiting) receive(waiting.raw);
+    // A read that fails is tried again until it works, and nothing may wait for it.
+    if (!hydrated && options.retryRead) {
+      ensureLoaded();
+      if (!nextRead) return;
+      clearTimeout(nextRead);
+      nextRead = undefined;
+      failures = UNREAD_AFTER - 1;
+      notify();
+      return read(resetGeneration, RETRY_FIRST);
+    }
     if (!hydrated) {
       const started = reloadGeneration;
       await whenHydrated();
@@ -346,6 +387,7 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
     return useSyncExternalStore(subscribe, getHydrated, getHydrated);
   };
 
+  const unread = () => !hydrated && failures >= UNREAD_AFTER;
   const getWhenReady = async () => {
     const started = resetCount;
     await whenHydrated();
@@ -353,7 +395,7 @@ export function createLocalStore<T>(options: LocalStoreOptions<T>): LocalStore<T
     if (readFailed) throw new Error('Stored value unreadable');
     return value;
   };
-  const store: LocalStore<T> = { get, getWhenReady, set, commit, subscribe, useValue, useHydrated, reset, reload };
+  const store: LocalStore<T> = { get, getWhenReady, set, commit, subscribe, useValue, useHydrated, unread, reset, reload };
   if (accountScoped) {
     // Opening the account hands every store its record, and years of writing take long to read.
     onRecordChange(key, (raw) => {

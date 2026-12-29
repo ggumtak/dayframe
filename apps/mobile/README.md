@@ -38,6 +38,7 @@ npm test            # 단위 테스트(색 · 대비 · 문구 규칙 검사 포
 | `modules/focus-dnd` | Android 전용: 방해금지 권한 확인·설정 열기(집중·루틴 중 방해금지는 focus-app-guard가 맡음) |
 | `modules/focus-app-guard` | Android 전용: 뽀모도로·루틴 중 선택한 앱 차단(접근성 서비스), 루틴 실행, 집중 · 루틴 중 알림: 방해금지와 허용 앱 대신 알림(방해 금지 접근), 없으면 숨기기와 되돌려 놓기(알림 접근) |
 | `modules/widget-quick-add` | Android 전용: 홈 화면 위젯에서 여는 빠른 추가 창 |
+| `modules/resolution-wall` | Android 전용: 잠금화면에 다짐 그리기(창문 빛 또는 내 사진), 다짐 위젯이 저녁과 새 날에 바뀌는 알람, 다른 앱에서 공유한 글 받기 |
 | `modules/hardware-keys` | Android 전용: 물리 키보드 단축키 |
 
 빠른 입력 해석기는 서버와 같은 코드(`supabase/functions/api/parser.ts`)를 그대로 가져다 씁니다. 그래서 오프라인에서도 서버와 똑같이 해석하고, 입력하는 동안 토큰 위치를 바로 표시할 수 있습니다. 이 연결은 `src/lib/shared.ts`와 `metro.config.js`가 담당합니다.

@@ -54,7 +54,9 @@ test('only whole drafts come back from the phone', () => {
   assert.deepEqual(parseEditDrafts(JSON.stringify({ 'mistake:m': good, 'insight:a': { from: 'x' }, 'insight:b': null, other: good, 'insight:': good })), { 'mistake:m': good });
   assert.deepEqual(parseEditDrafts('null'), {});
   assert.deepEqual(parseEditDrafts('[1]'), {});
-  assert.ok(parseEditDrafts(JSON.stringify({ 'mistake:m': { from: '', text: 'ㄱ'.repeat(200_000) } }))['mistake:m'].text.length < 200_000);
+  // Never cut: a restart must give back all she typed.
+  const long = 'ㄱ'.repeat(200_000);
+  assert.equal(parseEditDrafts(JSON.stringify({ 'mistake:m': { from: '', text: long } }))['mistake:m'].text, long);
 });
 
 test('an edit draft stays on this phone', () => {

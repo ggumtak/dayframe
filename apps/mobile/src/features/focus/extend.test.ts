@@ -17,7 +17,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   export const uuid = () => 'new', widgetStart = (_, begin) => begin();
   const quiet = async () => {}, noop = () => null;
   export { quiet as requestWidgetUpdate, quiet as setNotificationChannelAsync, noop as onRecordChange, noop as cancelOccurrence, noop as cancelHabitAlert,
-    noop as completeOccurrence, noop as calendarWidget, noop as focusWidget, noop as habitsWidget, noop as quickAddWidget, noop as todayWidget,
+    noop as completeOccurrence, noop as calendarWidget, noop as focusWidget, noop as habitsWidget, noop as quickAddWidget, noop as resolutionWidget, noop as todayWidget,
     noop as upcomingWidget };
   export const AndroidImportance = {}, AndroidNotificationVisibility = {}, SchedulableTriggerInputTypes = { DATE: 'date' },
     AppState = { addEventListener() {} }, Platform = { OS: 'android' }, Appearance = { getColorScheme: () => 'dark' }, getCalendars = () => [{ timeZone: 'Asia/Seoul' }];
@@ -35,7 +35,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   export const cancelScheduledNotificationAsync = async id => { delete state.alerts[id.slice(9)]; };
 `);
 const mocked = new Set(['@react-native-async-storage/async-storage', 'react-native-android-widget', 'expo-localization', 'expo-notifications', 'react-native', 'react',
-  '../../../modules/widget-quick-add', '../../../modules/focus-app-guard', '../../../modules/focus-live-notification', '@/features/sync/storage',
+  '../../../modules/widget-quick-add', '../../../modules/resolution-wall', '../../../modules/focus-app-guard', '../../../modules/focus-live-notification', '@/features/sync/storage',
   '@/features/settings/accountPreferences', '../meditation/transport', '@/features/reminders/cancel', '@/features/reminders/complete', '@/lib/api', '@/lib/ids', './widgets']);
 const { state } = await import(mock);
 let tap: (clickAction: string, data?: object) => Promise<void>;

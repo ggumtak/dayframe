@@ -196,6 +196,10 @@ function command(user) {
       commandAction('complete_task', id(split[2])), commandAction('promote_subtask', id(split[1]))] };
   }
 
+  if (requestText === '빨래 널기 추가해 줘') {
+    return { intent: 'apply', reply: '추가할게요.', actions: [commandAction('add_task', '', [['title', '빨래 널기']])] };
+  }
+
   if (requestText === '화면 보기 설정을 정리해 줘') {
     const settings = { today_view: 'matrix', today_sort: 'manual', upcoming_view: 'month', new_task_date: 'none',
       quick_add_presets: '오늘 | 내일 | 저녁 7시', focus_mode: 'stopwatch', plan_day_window: '08:30-24:00' };
@@ -452,6 +456,13 @@ function mistakeOrganize(user) {
   };
 }
 
+/** Speech with "딴소리" in it is answered with something else, as a model should not. */
+function tidySpoken(user) {
+  const spoken = /<spoken_entry>\n([\s\S]*)\n<\/spoken_entry>/.exec(user)[1];
+  if (spoken.includes('딴소리')) return { text: '오늘 하루도 고생 많으셨어요. 푹 쉬세요.' };
+  return { text: spoken.replace(/(^|\s)(음|어|뭐|그러니까)(?=\s)/g, '').trim() + '.' };
+}
+
 function mistakeMemoOrganize(user) {
   const existing = (/<existing_memo>\n([\s\S]*?)\n<\/existing_memo>/.exec(user)?.[1] ?? '').trim();
   const planRows = (/<written_plans>\n([\s\S]*?)\n<\/written_plans>/.exec(user)?.[1] ?? '')
@@ -508,6 +519,7 @@ export function handleAnthropic(method, headers, body, log) {
   else if ('prompts' in properties) reply = diaryPrompts();
   else if ('weekly_insight' in properties) reply = mistakeOrganize(user);
   else if ('organized_memo' in properties) reply = mistakeMemoOrganize(user);
+  else if ('text' in properties) reply = tidySpoken(user);
   else reply = null; // the connection check: plain text
 
   const text = reply ? JSON.stringify(reply) : 'OK';

@@ -3,7 +3,7 @@ import { router } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 
-import { invalidateAppQueries, queryClient } from '@/data/client';
+import { claimedAccountId, invalidateAppQueries, queryClient } from '@/data/client';
 import { useFocusSessions } from '@/data/focus';
 import { keys } from '@/data/keys';
 import { habitHistory, periodProgress, useHabits } from '@/data/habits';
@@ -265,7 +265,10 @@ export function BackgroundSync() {
 
   useEffect(() => {
     if (!loaded) return;
+    const owner = claimedAccountId();
     const timer = setTimeout(() => {
+      // Between two accounts these are still the last one's.
+      if (!owner || claimedAccountId() !== owner) return;
       const {
         tasks: list, subtaskProgress: progressMap, projects: groups, doneToday: doneInfo,
         widgetHabits: habitRows, widgetFocus: focus,
@@ -293,7 +296,9 @@ export function BackgroundSync() {
 
   useEffect(() => {
     if (!overridesReady || (!loaded && !hasRewriteSetting)) return;
+    const owner = claimedAccountId();
     const timer = setTimeout(() => {
+      if (!owner || claimedAccountId() !== owner) return;
       const {
         tasks: list, children: kids, projects: groups, settings: options,
         overrides: own, habitAlerts: alerts, timeFormat: fmt,

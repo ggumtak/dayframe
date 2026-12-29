@@ -370,15 +370,22 @@ export function syncFetchedReminders(
   return next;
 }
 
-/** Withdraws every task, habit, diary and briefing alert on sign-out. */
+/** Every task, habit, diary and briefing alert, and the ones that say a button of theirs did not work. */
+const isReminder = (request: Notifications.NotificationRequest | undefined) => typeof request?.identifier === 'string'
+  && ([REMINDER_PREFIX, SNOOZE_PREFIX, HABIT_PREFIX, HABIT_SNOOZE_PREFIX, BRIEFING_PREFIX, REWRITE_PREFIX].some((prefix) => request.identifier.startsWith(prefix))
+    || /^dayframe:\/\/\/(task|habit)\//.test(String(request.content?.data?.url)));
+
+/** Withdraws the alerts on sign-out, those still to come and those on screen. */
 export function clearReminders(): Promise<void> {
   signOuts++;
   return enqueueSync(async () => {
     const scheduled = await scheduledRequests().catch(() => []);
-    await Promise.all(scheduled
-      .filter((request) => typeof request?.identifier === 'string'
-        && [REMINDER_PREFIX, SNOOZE_PREFIX, HABIT_PREFIX, HABIT_SNOOZE_PREFIX, BRIEFING_PREFIX, REWRITE_PREFIX].some((prefix) => request.identifier.startsWith(prefix)))
+    await Promise.all(scheduled.filter(isReminder)
       .map((request) => Notifications.cancelScheduledNotificationAsync(request.identifier).catch(() => {})));
+    // Read last: one of them may have come up meanwhile.
+    const shown = await Notifications.getPresentedNotificationsAsync().catch(() => []);
+    await Promise.all(shown.filter(({ request }) => isReminder(request))
+      .map(({ request }) => Notifications.dismissNotificationAsync(request.identifier).catch(() => {})));
   });
 }
 
@@ -474,6 +481,7 @@ export async function handleReminderAction(response: Response): Promise<void> {
   }
   if (response.actionIdentifier === POSTPONE) {
     const outcome = await postponeOccurrenceToTomorrow(parsed.taskId, parsed.occurrence);
+    if (session !== signOuts) return;
     if (outcome.status === 'failed') {
       await Notifications.scheduleNotificationAsync({
         content: { title: '일정을 미루지 못했어요.', body: '인터넷 연결을 확인한 뒤 앱에서 일정을 바꿔 주세요.', data: { url: 'dayframe:///task/' + parsed.taskId } },
@@ -482,12 +490,15 @@ export async function handleReminderAction(response: Response): Promise<void> {
       return;
     }
     await cancelOccurrence(parsed.taskId, parsed.occurrence);
+    if (session !== signOuts) return;
     if (outcome.status === 'done') await scheduleSingleTaskAlert(outcome.task);
+    if (session !== signOuts) return;
     await widgetTaskChanged(parsed.taskId, outcome.task);
     return;
   }
   if (response.actionIdentifier !== COMPLETE) return;
   const outcome = await completeOccurrence(parsed.taskId, parsed.occurrence);
+  if (session !== signOuts) return;
   if (outcome.status === 'failed') {
     await Notifications.scheduleNotificationAsync({
       content: { title: '완료하지 못했어요.', body: '인터넷 연결을 확인한 뒤 앱에서 다시 완료해 주세요.', data: { url: 'dayframe:///task/' + parsed.taskId } },
@@ -496,9 +507,11 @@ export async function handleReminderAction(response: Response): Promise<void> {
     return;
   }
   await cancelOccurrence(parsed.taskId, parsed.occurrence);
+  if (session !== signOuts) return;
   // Completion-mode repeating tasks only know their next due date once completed, so schedule it right away.
   if (outcome.status === 'done' && !outcome.task.completed_at && outcome.task.due_at && outcome.task.recurrence_rule) {
     await scheduleSingleTaskAlert(outcome.task);
+    if (session !== signOuts) return;
   }
   await widgetTaskChanged(parsed.taskId, outcome.task, outcome.status === 'done' ? outcome.completedAt : undefined);
 }
@@ -543,8 +556,10 @@ export function listenForReminders(
 
 /** The 기록하기 button: one check-in for that day, by the same rule as a tap in the app. */
 async function logHabitFromAlert(habitId: string, date: string): Promise<void> {
+  const session = signOuts;
   try {
     const [habits, logs] = await Promise.all([api.habits(), api.habitLogs(habitId)]);
+    if (session !== signOuts) return;
     const habit = habits.find((item) => item.id === habitId);
     if (!habit || habit.archived_at) return;
     const todayLog = logs.find((log) => log.log_date === date);
@@ -554,9 +569,11 @@ async function logHabitFromAlert(habitId: string, date: string): Promise<void> {
     const next = nextCheckIn(habit, todayCount, progress);
     if (!next.status) return;
     await api.setHabitLog(habitId, date, { status: next.status, count: next.count });
+    if (session !== signOuts) return;
     await widgetHabitChanged(habitId, date, next.count,
       (startOfWeek) => periodProgress(habit, logs, date, startOfWeek) + next.count - todayCount);
   } catch {
+    if (session !== signOuts) return;
     await Notifications.scheduleNotificationAsync({
       content: { title: '기록하지 못했어요.', body: '인터넷 연결을 확인한 뒤 앱에서 다시 기록해 주세요.', data: { url: 'dayframe:///habit/' + habitId } },
       trigger: { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds: 1, channelId: CHANNEL },

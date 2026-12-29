@@ -18,6 +18,8 @@ import { useOtaPending } from '@/features/update/ota';
 import { useUpdate } from '@/features/update/useUpdate';
 import { useTheme } from '@/theme';
 
+import resolutionWall from '../../../modules/resolution-wall';
+
 import {
   DAY_START_OPTIONS, DENSITY_LABELS, labelOf, START_OF_WEEK_LABELS, STARTUP_LABELS, SWIPE_RIGHT_OPTIONS, TIME_FORMAT_LABELS,
 } from './labels';
@@ -68,6 +70,7 @@ export function useSettingsSummaries(): Partial<Record<SettingsScreenId, string>
     account: account?.email ?? undefined,
     appearance: `${MODE_LABELS[mode]} · ${accentPalette(accent).label} · ${DENSITY_LABELS[prefs.density]}`,
     tabBar: `탭 ${visibleTabs(tabBar).length}개 · 시작 화면: ${STARTUP_LABELS[prefs.startupTab]}`,
+    lockScreen: resolutionWall?.lockScreen().on ? '켜져 있어요' : '꺼져 있어요',
     today: `하루 시작 ${labelOf(DAY_START_OPTIONS, prefs.dayStartHour)} · ${START_OF_WEEK_LABELS[prefs.startOfWeek]} 시작 · ${TIME_FORMAT_LABELS[prefs.timeFormat]}제`,
     gestures: `기본 날짜: ${newTaskDate === 'today' ? '오늘' : '날짜 없음'} · 오른쪽 밀기: ${labelOf(SWIPE_RIGHT_OPTIONS, prefs.swipeLeft)}`,
     focus: `뽀모도로 ${focus.focusMinutes}분 · 휴식 ${focus.shortBreakMinutes}분`

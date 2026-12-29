@@ -2,15 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 
 import { claimedAccountId } from '@/data/client';
-import { createLocalStore } from '@/lib/localStore';
-import { warnLocalWrite } from '@/lib/toast';
+import { createDraftStore } from '@/lib/draftStore';
 
 import { type EditDraftKey, type EditDrafts, parseEditDrafts, putEditDraft, startEdit } from './editDraftsModel';
 
-/** Changes to a saved 깨달음 or 실수노트 entry, and a new 하루의 다짐, left without saving. On this phone only: never synced, never in a backup. */
-const editDrafts = createLocalStore<EditDrafts>({
-  key: 'dayframe-edit-drafts-v1', initial: {}, accountScoped: true, parse: parseEditDrafts, onError: warnLocalWrite,
-});
+/** Changes to a saved 깨달음 or 실수노트 entry, and a new 하루의 다짐, left without saving. */
+const editDrafts = createDraftStore<EditDrafts>('dayframe-edit-drafts-v1', parseEditDrafts);
 
 const SAVE_DELAY = 1000;
 
@@ -30,12 +27,13 @@ export function dropEditDrafts(keys: EditDraftKey[]): () => void {
 /**
  * Leaving an edit sheet keeps the unsaved text as a draft; the entry itself changes only with 저장.
  * `open` starts on an entry and gives `show` the text to put in the box: the draft when there is one.
- * `typed` is for every key. `close` keeps the draft, `finish` (saved or cancelled) removes it.
+ * `typed` is for every key. `close` keeps the draft, `finish` removes it: the one that was saved (`submit`), or on 취소 the
+ * one that is open. No box takes text before `ready`, or it would replace a draft not read yet.
  */
+export interface SubmittedEdit { key: EditDraftKey; from: string; text: string }
 export function useEditDraft(show: (text: string) => void) {
   const [owner] = useState(claimedAccountId);
-  const hydrated = editDrafts.useHydrated();
-  const ready = useRef(false);
+  const ready = editDrafts.useHydrated();
   const [resumed, setResumed] = useState(false);
   const live = useRef<{ key: EditDraftKey; from: string; text: string; touched: boolean } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -45,12 +43,12 @@ export function useEditDraft(show: (text: string) => void) {
   const keep = useCallback(() => {
     clearTimeout(timer.current);
     const edit = live.current;
-    // Before the stored drafts are read a write would replace them, and another account must never get this text.
-    if (!edit?.touched || !ready.current || !owner || claimedAccountId() !== owner) return;
+    // Another account must never get this text.
+    if (!edit?.touched || !owner || claimedAccountId() !== owner) return;
     editDrafts.set((drafts) => putEditDraft(drafts, edit.key, edit));
   }, [owner]);
   const load = useCallback((key: EditDraftKey, saved: string) => {
-    const start = startEdit(ready.current && claimedAccountId() === owner ? editDrafts.get() : {}, key, saved);
+    const start = startEdit(claimedAccountId() === owner ? editDrafts.get() : {}, key, saved);
     live.current = { key, from: start.from, text: start.text, touched: false };
     setResumed(start.resumed);
     showRef.current(start.text);
@@ -70,25 +68,30 @@ export function useEditDraft(show: (text: string) => void) {
     clearTimeout(timer.current);
     timer.current = setTimeout(keep, SAVE_DELAY);
   }, [keep]);
-  const finish = useCallback(() => {
-    clearTimeout(timer.current);
+  /** For saving: the text and what it began from. Null once finished, so a second press has nothing left to save. */
+  const submit = useCallback((): SubmittedEdit | null => {
+    keep();
     const edit = live.current;
-    live.current = null;
-    if (edit && ready.current && owner && claimedAccountId() === owner) editDrafts.set((drafts) => putEditDraft(drafts, edit.key, null));
+    return edit && { key: edit.key, from: edit.from, text: edit.text };
+  }, [keep]);
+  const finish = useCallback((saved?: SubmittedEdit) => {
+    const edit = live.current, key = saved?.key ?? edit?.key;
+    // A save can end after another entry was opened, or after more was written.
+    if (!saved || (edit?.key === key && edit?.text === saved.text)) {
+      clearTimeout(timer.current);
+      live.current = null;
+    }
+    if (key && owner && claimedAccountId() === owner) {
+      editDrafts.set((drafts) => (saved && drafts[key]?.text !== saved.text ? drafts : putEditDraft(drafts, key, null)));
+    }
   }, [owner]);
-  /** For saving: the text the change began from. Null once finished, so a second press has nothing left to save. */
-  const from = useCallback(() => live.current?.from ?? null, []);
   /** The box holds a draft from before and nothing was typed since: it was opened for something else than the text. */
   const waiting = useCallback(() => !!live.current && !live.current.touched && live.current.text !== live.current.from, []);
 
   useEffect(() => {
-    if (!hydrated || ready.current) return;
-    ready.current = true;
-    const edit = live.current;
-    // The sheet was open before the drafts were read. What was typed meanwhile stays.
-    if (edit?.touched) keep();
-    else if (edit) load(edit.key, edit.from);
-  }, [hydrated, keep, load]);
+    // The sheet was open before the drafts were read.
+    if (ready && live.current && !live.current.touched) load(live.current.key, live.current.from);
+  }, [ready, load]);
   useEffect(() => {
     const state = AppState.addEventListener('change', (next) => { if (next !== 'active') keep(); });
     return () => {
@@ -96,5 +99,5 @@ export function useEditDraft(show: (text: string) => void) {
       close();
     };
   }, [close, keep]);
-  return { open, typed, close, finish, from, waiting, resumed };
+  return { ready, open, typed, close, submit, finish, waiting, resumed };
 }

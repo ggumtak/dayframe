@@ -430,6 +430,8 @@ export interface CommandInstalledApp { package: string; label: string }
 export interface CommandCustomDayKind { id: string; label: string; shortLabel?: string; builtin?: boolean }
 
 export interface CommandAction {
+  /** Proposed in a turn that stays on this phone. So does all that is said about it later. */
+  localOnly?: true;
   stepProposal?: Proposal;
   operation?: WorkspaceOperation;
   kind: CommandActionKind;
@@ -1782,12 +1784,14 @@ export function parseCommandReply(raw: unknown, context: CommandContext): Comman
       actions.push({ ...base, habitId: op.habit, date: op.date, stepProposal: op });
     } else if (!input.hasUnknownParam && input.nonEmptyKeys.size === input.scalars.size + (kind === 'add_template' ? repeated.length : 0) && context.workspace
       && (WORKSPACE_KINDS as readonly string[]).includes(kind)) {
-      const unseen = unseenText(kind, input.targetId, input.scalars, context.workspace, todayIso);
+      // One reading of the ID for the check and for the change itself.
+      const targetId = typeof input.targetId === 'string' ? input.targetId.trim() : input.targetId;
+      const unseen = unseenText(kind, targetId, input.scalars, context.workspace, todayIso);
       if (unseen) {
         leftOut.add(unseen);
         continue;
       }
-      const operation = parseWorkspaceOperation(kind, input.targetId,
+      const operation = parseWorkspaceOperation(kind, targetId,
         repeated.length ? new Map<string, unknown>([...input.scalars, ...repeated]) : input.scalars, context.workspace, todayIso);
       if (operation && 'meditation' in operation && !meditation) continue;
       if (!operation) {
@@ -2567,6 +2571,15 @@ export function parseDiaryPrompts(raw: unknown): DiaryPromptsReply | null {
     if (prompts.length >= 5) break;
   }
   return prompts.length > 0 ? { prompts } : null;
+}
+
+/** What was said in 관찰일기, without the filler. Checked against the words themselves in features/voice/tidy. */
+export function diaryDictationSchema(): AiSchema<{ text: string }> {
+  return {
+    json: obj({ text: str('The entry as the writer would have typed it, and nothing else.') }),
+    rootKey: 'text',
+    parse: (raw) => isRecord(raw) && typeof raw.text === 'string' && raw.text.trim() ? { text: raw.text.trim() } : null,
+  };
 }
 
 // ---------------------------------------------------------------------------------------------------------

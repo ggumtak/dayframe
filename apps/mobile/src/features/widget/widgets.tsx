@@ -1,10 +1,11 @@
 import { kindCopy } from '../tasks/taskKindCopy';
-import { FlexWidget, ListWidget, SvgWidget, TextWidget } from 'react-native-android-widget';
+import { FlexWidget, ListWidget, OverlapWidget, SvgWidget, TextWidget } from 'react-native-android-widget';
 
 import { type AccentId, accentPalette, DEFAULT_ACCENT } from '../settings/palettes';
 import type { StartOfWeek } from '../settings/prefs';
 import type { TodayWidgetItem, UpcomingRow, WidgetRow } from './items';
 import { ACTIONS } from './names';
+import { RESOLUTION_SIGNED_OUT, type ResolutionFace, resolutionLabel } from './resolution';
 import type { Priority } from '@/lib/shared';
 import { priorityMark, taskA11yLabel } from '../tasks/priority';
 import { BASES, type BaseColors } from '../../theme/tokens';
@@ -155,7 +156,11 @@ const SIGNED_OUT = {
   habits: '앱에서 로그인하면 습관이 보여요.',
   focus: '앱에서 로그인하면 집중을 시작할 수 있어요.',
   calendar: '앱에서 로그인하면 일정이 보여요.',
+  resolution: RESOLUTION_SIGNED_OUT,
 } as const;
+
+/** While the lists have not been here since the sign-in. */
+const UNREAD = '앱을 열면 내용을 불러올 수 있어요.';
 
 function SectionLabel({ label, danger, palette, uri, actionLabel, actionClick, actionData }: {
   label: string; danger?: boolean; palette: Palette; uri?: string;
@@ -238,11 +243,12 @@ export interface TodayWidgetProps {
   progress: number | null;
   doneCount: number;
   signedIn: boolean;
+  unread?: boolean;
   notice?: string | null;
   accent?: AccentId;
 }
 
-function Today({ items, subtitle, progress, doneCount, signedIn, notice, palette }: TodayWidgetProps & { palette: Palette }) {
+function Today({ items, subtitle, progress, doneCount, signedIn, unread, notice, palette }: TodayWidgetProps & { palette: Palette }) {
   const hasTasks = items.some((item) => item.kind === 'task');
   const addUri = overlayQuickAddUri('task', 'Today', 'today');
   return (
@@ -253,6 +259,7 @@ function Today({ items, subtitle, progress, doneCount, signedIn, notice, palette
         subtitleColor={notice ? palette.danger : undefined}
         subtitle={notice ?? subtitle} />
       {!signedIn ? <Message text={SIGNED_OUT.tasks} palette={palette} uri="dayframe:///" />
+        : !hasTasks && unread ? <Message text={UNREAD} palette={palette} uri="dayframe:///" />
         : !hasTasks ? (
           <Message
             text={doneCount > 0 ? `오늘 할 일 ${doneCount}개를 모두 마쳤어요.` : '오늘 남은 할 일이 없어요.'}
@@ -279,12 +286,13 @@ export const todayWidget = (props: TodayWidgetProps) => both(Today, props);
 export interface UpcomingWidgetProps {
   rows: UpcomingRow[];
   signedIn: boolean;
+  unread?: boolean;
   stamp?: number;
   notice?: string | null;
   accent?: AccentId;
 }
 
-function Upcoming({ rows, signedIn, stamp = 0, notice, palette }: UpcomingWidgetProps & { palette: Palette }) {
+function Upcoming({ rows, signedIn, unread, stamp = 0, notice, palette }: UpcomingWidgetProps & { palette: Palette }) {
   const count = rows.filter((row) => row.kind === 'task').length;
   const addUri = overlayQuickAddUri('task', 'Upcoming', 'tomorrow');
   return (
@@ -295,6 +303,7 @@ function Upcoming({ rows, signedIn, stamp = 0, notice, palette }: UpcomingWidget
         subtitleColor={notice ? palette.danger : undefined}
         uri="dayframe:///upcoming" add={signedIn} addUri={addUri} refresh={signedIn} palette={palette} />
       {!signedIn ? <Message text={SIGNED_OUT.tasks} palette={palette} uri="dayframe:///" />
+        : count === 0 && unread ? <Message text={UNREAD} palette={palette} uri="dayframe:///" />
         : count === 0 ? <Message text="앞으로 7일 동안 예정된 할 일이 없어요." palette={palette} uri={addUri} />
           : (
             <ListWidget style={{ height: 'match_parent', width: 'match_parent' }}>
@@ -316,11 +325,12 @@ export interface HabitWidgetRow { priority: Priority; id: string; name: string; 
 export interface HabitsWidgetProps {
   rows: HabitWidgetRow[];
   signedIn: boolean;
+  unread?: boolean;
   notice?: string | null;
   accent?: AccentId;
 }
 
-function Habits({ rows, signedIn, notice, palette }: HabitsWidgetProps & { palette: Palette }) {
+function Habits({ rows, signedIn, unread, notice, palette }: HabitsWidgetProps & { palette: Palette }) {
   const done = rows.filter((row) => row.ratio >= 1).length;
   const ordered = [...rows].sort((a, b) => Number(a.ratio >= 1) - Number(b.ratio >= 1));
   const progress = rows.length > 0 ? done / rows.length : null;
@@ -333,6 +343,7 @@ function Habits({ rows, signedIn, notice, palette }: HabitsWidgetProps & { palet
         subtitleColor={notice ? palette.danger : undefined}
         subtitle={notice ?? (signedIn && rows.length ? '오늘 ' + done + '/' + rows.length + ' 달성' : '')} />
       {!signedIn ? <Message text={SIGNED_OUT.habits} palette={palette} uri="dayframe:///" />
+        : ordered.length === 0 && unread ? <Message text={UNREAD} palette={palette} uri="dayframe:///" />
         : ordered.length === 0 ? <Message text="오늘 실천할 습관을 만들어 보세요." palette={palette} uri={addUri} />
           : (
             <ListWidget style={{ height: 'match_parent', width: 'match_parent' }}>
@@ -506,6 +517,7 @@ export const quickAddWidget = (props: QuickAddWidgetProps = {}) => both(QuickAdd
 
 export interface CalendarWidgetProps {
   signedIn: boolean;
+  unread?: boolean;
   title: string;
   weeks: ({ date: string; day: number; today: boolean; count: number; weekend: boolean } | null)[][];
   /** Changes on every draw so tapping the same day twice still opens it. */
@@ -571,7 +583,7 @@ function CalendarAgendaRow({ row, palette }: { row: WidgetRow; palette: Palette 
 }
 
 function Calendar({
-  signedIn, title, weeks, stamp, canBack, canAhead, startOfWeek = 'monday',
+  signedIn, unread, title, weeks, stamp, canBack, canAhead, startOfWeek = 'monday',
   selectedDate, selectedDateLabel, selectedRows, notice, palette,
 }: CalendarWidgetProps & { palette: Palette }) {
   const weekdays = startOfWeek === 'sunday' ? SUNDAY_FIRST_DAYS : MONDAY_FIRST_DAYS;
@@ -594,7 +606,7 @@ function Calendar({
           accessibilityLabel="이번 달" style={{ height: 32, width: 28, padding: 6 }} />
         <NavButton label="다음 달" direction={1} enabled={canAhead} palette={palette} />
       </FlexWidget>
-      {!signedIn ? <Message text={SIGNED_OUT.calendar} palette={palette} uri="dayframe:///" /> : (
+      {!signedIn || unread ? <Message text={signedIn ? UNREAD : SIGNED_OUT.calendar} palette={palette} uri="dayframe:///" /> : (
         <FlexWidget style={{ width: 'match_parent', height: 'match_parent', paddingHorizontal: 8 }}>
           <FlexWidget style={{ width: 'match_parent', flexDirection: 'row' }}>
             {weekdays.map((name) => (
@@ -688,3 +700,79 @@ function Calendar({
   );
 }
 export const calendarWidget = (props: CalendarWidgetProps) => both(Calendar, props);
+
+// ---- 다짐
+
+interface Wall { from: Hex; to: Hex; light: Hex; shine: number; text: Hex; muted: Hex; line: Hex }
+/** 창가의 빛: window light on a warm grey wall, the same wall in a dark room, and the blue-grey of the evening. */
+const WALLS = {
+  day: { from: '#DCD8D1', to: '#CCC4BA', light: '#FBF4E6', shine: 0.5, text: '#2B2A28', muted: '#5F5A53', line: '#B3AAA0' },
+  dim: { from: '#35322E', to: '#282522', light: '#E8D9BD', shine: 0.06, text: '#EFEAE1', muted: '#B0A89D', line: '#4E4943' },
+  night: { from: '#2A303B', to: '#1D222B', light: '#A9BAD6', shine: 0.05, text: '#ECEEF2', muted: '#A4ADBB', line: '#5A6474' },
+} as const satisfies Record<string, Wall>;
+
+/** Eight panes leaning over the wall, each drawn three times a little smaller, which softens its edge. */
+function windowLight({ light, shine }: Wall): string {
+  const panes = [0, 1.5, 3].flatMap((inset) => [0, 1].flatMap((column) => [0, 1, 2, 3].map((row) => {
+    const width = 62 - inset * 2, height = 33 - inset * 2;
+    return `<rect x="${column * 66 + inset}" y="${row * 37 + inset}" width="${width}" height="${height}" rx="2" fill="${light}" fill-opacity="${((shine / 3) * (1 - row * 0.17)).toFixed(3)}"/>`;
+  })));
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="170" viewBox="0 0 320 170"><g transform="translate(166 6) rotate(5) skewX(-10)">${panes.join('')}</g></svg>`;
+}
+
+/** Smaller for a longer sentence, so it is cut as late as possible. */
+const sentenceSize = (text: string) => (text.length <= 22 ? 20 : text.length <= 48 ? 17 : 15);
+const myeongjo = { fontFamily: 'DayframeMyeongjo', fontWeight: '400' } as const;
+
+/** With a parameter the app neither moves on to its first tab nor keeps another view or day: the sentence stands on today's list. */
+const TODAYS_SENTENCE = 'dayframe:///?view=list&day=today&at=widget';
+
+/** No fragments here: the library cannot draw them. */
+function ResolutionCard({ face, wall }: { face: ResolutionFace; wall: Wall }) {
+  const evening = face.kind === 'evening';
+  const uri = evening ? 'dayframe:///resolution/evening' : face.kind === 'none' ? 'dayframe:///diary?section=insight'
+    : face.kind === 'signedOut' ? 'dayframe:///' : TODAYS_SENTENCE;
+  return (
+    <OverlapWidget
+      clickAction="OPEN_URI" clickActionData={{ uri }} accessibilityLabel={resolutionLabel(face)}
+      style={{ height: 'match_parent', width: 'match_parent', borderRadius: RADIUS, overflow: 'hidden', backgroundGradient: { from: wall.from, to: wall.to, orientation: 'TL_BR' } }}>
+      <SvgWidget svg={windowLight(wall)} style={{ height: 'match_parent', width: 'match_parent' }} />
+      <FlexWidget style={{ height: 'match_parent', width: 'match_parent', justifyContent: 'center', paddingHorizontal: 20, paddingVertical: 12 }}>
+        {face.kind === 'signedOut' ? <TextWidget text={SIGNED_OUT.resolution} style={{ fontSize: 13, color: wall.muted }} />
+          : face.kind === 'none' ? (
+            <FlexWidget style={{ width: 'match_parent' }}>
+              <TextWidget text="아직 고른 다짐이 없어요." style={{ ...myeongjo, fontSize: 18, color: wall.text }} />
+              <TextWidget text="눌러서 고를 수 있어요." style={{ fontSize: 12, color: wall.muted, marginTop: 6 }} />
+            </FlexWidget>
+          ) : face.kind === 'evening' ? (
+            <FlexWidget style={{ width: 'match_parent' }}>
+              <TextWidget text="오늘, 이 말이 필요했던 순간은?" maxLines={2} style={{ ...myeongjo, fontSize: 18, color: wall.text }} />
+              <TextWidget text={face.text} maxLines={1} truncate="END" style={{ ...myeongjo, fontSize: 13, color: wall.muted, marginTop: 6 }} />
+              <FlexWidget style={{ marginTop: 12, paddingHorizontal: 14, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: wall.line }}>
+                <TextWidget text="한 줄 적기" style={{ fontSize: 13, color: wall.text }} />
+              </FlexWidget>
+            </FlexWidget>
+          ) : (
+            <FlexWidget style={{ width: 'match_parent' }}>
+              <TextWidget text={face.text} maxLines={face.yesterday ? 2 : 4} truncate="END"
+                style={{ ...myeongjo, fontSize: sentenceSize(face.text), color: wall.text }} />
+              {face.yesterday ? (
+                <FlexWidget style={{ width: 'match_parent' }}>
+                  <FlexWidget style={{ width: 28, height: 1, backgroundColor: wall.line, marginTop: 10, marginBottom: 8 }} />
+                  <TextWidget text="어제 적은 한 줄" style={{ fontSize: 11, color: wall.muted }} />
+                  <TextWidget text={face.yesterday} maxLines={1} truncate="END" style={{ fontSize: 13, color: wall.text, marginTop: 2 }} />
+                </FlexWidget>
+              ) : null}
+            </FlexWidget>
+          )}
+      </FlexWidget>
+    </OverlapWidget>
+  );
+}
+export const resolutionWidget = ({ face }: { face: ResolutionFace }) => {
+  const evening = face.kind === 'evening';
+  return {
+    light: <ResolutionCard face={face} wall={evening ? WALLS.night : WALLS.day} />,
+    dark: <ResolutionCard face={face} wall={evening ? WALLS.night : WALLS.dim} />,
+  };
+};

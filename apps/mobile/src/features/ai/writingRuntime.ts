@@ -5,12 +5,15 @@ import { getMistakeStore, restoreMistakeChange, saveMistakeTask, saveWeeklyCommi
 import { savePractice } from '@/features/growth/journal';
 import { addDays, type Item, keyOf, practicesKey, weeksKey } from '@/features/growth/model';
 import { type Book, Changed, current, update } from '@/features/growth/state';
-import { resolutionSelection, setResolution } from '@/features/insights/store';
+import { activeResolution } from '@/features/insights/model';
+import { insights, removeInsight, resolutionLines, resolutionSelection, saveLine, setResolution } from '@/features/insights/store';
 import { checksOf, toggle } from '@/features/skin/state';
 import { accessBucket, accessGrowth, accessSkin } from '@/features/sync/storage';
 import { same } from '@/features/sync/records';
 
-import type { WritingOperation } from './writingCommands';
+import { dayLines } from '../../../../../packages/shared/resolutionLines';
+
+import { lineAbout, type WritingOperation } from './writingCommands';
 
 type Undo = () => unknown;
 const wishes = (change: (rows: BucketWish[]) => BucketWish[]) => (state: BucketState) => {
@@ -47,6 +50,29 @@ export async function applyWriting(owner: string, op: WritingOperation, today: s
   // 실행 취소 comes later, maybe on another account.
   const mine = (undo: Undo): Undo => () => { if (claimedAccountId() !== owner) throw new Changed(); return undo(); };
   switch (op.kind) {
+    case 'capture_insight': {
+      const { item } = op;
+      if ((await insights.getWhenReady()).some(row => row.id === item.id) || claimedAccountId() !== owner) return null;
+      await insights.commit(list => [...list, item]);
+      return mine(() => {
+        // Changed since it was added: an undo would take that writing along.
+        if (!insights.get().includes(item)) throw new Changed();
+        removeInsight(item.id);
+      });
+    }
+    case 'set_resolution_line':
+    case 'delete_resolution_line': {
+      const { before, writing } = op;
+      const [map, list, selection] = await Promise.all([resolutionLines.getWhenReady(), insights.getWhenReady(), resolutionSelection.getWhenReady()]);
+      if (op.date > today || claimedAccountId() !== owner) return null;
+      // Another 다짐 by now, by its ID or by its words, or none: neither a new line nor a change may land there.
+      if (!op.about || !same(lineAbout(list, writing.resolutionId), op.about)) return null;
+      const rows = dayLines(map[op.date]);
+      // The very line of the card. A new one only on a day still empty, and for the 다짐 that still stands.
+      if (before ? !rows.some(row => same(row.ids, before.ids)) : rows.length || activeResolution(list, selection)?.id !== writing.resolutionId) return null;
+      const undo = await saveLine(op.date, before ?? null, writing);
+      return mine(async () => { if (!await undo()) throw new Changed(); });
+    }
     case 'choose_resolution':
     case 'clear_resolution': {
       if (!setResolution(op.id, op.expected)) return null;

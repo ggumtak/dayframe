@@ -48,6 +48,8 @@ export interface WidgetDoneToday {
 /** What the app leaves for the widgets: enough to draw them and to act on them without the app. */
 export interface WidgetSnapshot {
   signedIn: boolean;
+  /** Signed in, but the lists have not been here yet: an empty one does not mean that there is nothing. */
+  unread?: boolean;
   tasks: WidgetTask[];
   doneToday?: WidgetDoneToday;
   habits?: WidgetHabit[];
@@ -58,6 +60,8 @@ export interface WidgetSnapshot {
   calendarOffset?: number;
   /** Currently tapped day ("YYYY-MM-DD") shown in the Calendar widget's inline agenda strip. */
   calendarSelectedDate?: string | null;
+  /** The 다짐 widget's; null while none is chosen. */
+  resolution?: import('./resolution').WidgetResolution | null;
   /** A short note for the header, such as a failed completion. */
   notice?: string | null;
   repairs?: import('./capture').Repair[];

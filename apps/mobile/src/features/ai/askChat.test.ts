@@ -18,6 +18,7 @@ import {
   MAX_MESSAGES_PER_ROOM,
   MAX_ROOMS,
   mergeAskChatState,
+  outcomeMessage,
   parseAskChatState,
   shouldAutoResetRoom,
   withAppendedMessages,
@@ -45,6 +46,14 @@ test('a reply with one-time record context stays marked after persistence and me
   assert.equal(stored.rooms[0].messages[0].localOnly, true);
   const merged = mergeAskChatState(createInitialAskChatState(0), stored);
   assert.equal(merged.rooms[0].messages[0].localOnly, true);
+});
+
+test('what became of a private proposal stays private as well', () => {
+  // By the action, so that an answer in between changes nothing. A skipped undo has no status.
+  for (const status of ['applied', 'undone', undefined] as const) {
+    assert.equal(outcomeMessage([{}, { localOnly: true }], '글', status).localOnly, true);
+    assert.deepEqual(outcomeMessage([{}], '글', status), { role: 'assistant', text: '글', ...(status && { status }) });
+  }
 });
 
 function room(id: string, updatedAt: number, messages: ChatMessage[], title = DEFAULT_ROOM_TITLE, createdAt = updatedAt): ChatRoom {
@@ -247,6 +256,27 @@ test('withAppendedMessages appends to active or background rooms and derives tit
   state = withAppendedMessages(state, DEFAULT_ROOM_ID, [msg('m4', 4000, 'assistant', '백그라운드 완료', 'applied')]);
   assert.equal(state.activeRoomId, 'room-2');
   assert.equal(state.rooms.find((r) => r.id === DEFAULT_ROOM_ID)?.messages.length, 4);
+});
+
+test('a room with an unanswered request is neither reused, nor reset, nor the one that goes at the limit', () => {
+  const held = new Set<string>([DEFAULT_ROOM_ID]), occupied = (id: string) => held.has(id);
+  let state = withNewRoom(createInitialAskChatState(0), 'room-1', 1000, occupied);
+  assert.equal(state.activeRoomId, 'room-1');
+  for (let i = 2; i <= MAX_ROOMS + 5; i += 1) {
+    state = withAppendedMessages(state, state.activeRoomId, [msg(`m${i}`, i * 1000, 'user', `요청 ${i}`)], occupied);
+    state = withNewRoom(state, `room-${i}`, i * 1000 + 1, occupied);
+  }
+  // The oldest one stays. The oldest that waits for nothing goes instead of it.
+  assert.equal(state.rooms.length, MAX_ROOMS);
+  assert.ok(state.rooms.some((r) => r.id === DEFAULT_ROOM_ID));
+  assert.ok(parseAskChatState(JSON.stringify(state), occupied).rooms.some((r) => r.id === DEFAULT_ROOM_ID));
+  // Every room waits: there is one more for now, and none is lost.
+  state.rooms.forEach((r) => held.add(r.id));
+  state = withAppendedMessages(state, state.activeRoomId, [msg('last', 90_000, 'user', '요청')], occupied);
+  const over = withNewRoom(state, 'one-more', 91_000, occupied);
+  assert.deepEqual([over.rooms.length, over.activeRoomId], [MAX_ROOMS + 1, 'one-more']);
+  held.clear();
+  assert.equal(withAppendedMessages(over, 'one-more', [msg('next', 92_000, 'user', '요청')], occupied).rooms.length, MAX_ROOMS);
 });
 
 test('withNewRoom reuses an already empty active room and trims oldest rooms past MAX_ROOMS', () => {

@@ -4,7 +4,7 @@ import { useMemo, useSyncExternalStore } from 'react';
 import { acceptPreferences, decodeRemote, type Fields, joinPreference, preferenceKeys, preferencePatch, type PreferenceState, safeFields, splitPreference } from './preferenceFields';
 
 type Owner = { id: string; state: PreferenceState; syncing: boolean };
-const ownerMarker = 'settings-sync/owner';
+export const preferenceOwnerKey = 'settings-sync/owner';
 const cacheKey = (id: string) => 'settings-sync/account/' + id;
 let owner: Owner | null = null;
 let raw: Record<string, string | null> = {};
@@ -41,7 +41,7 @@ function save(
     pairs.push([cacheKey(current.id), options?.serializedState ?? JSON.stringify(current.state)]);
   }
   if (options?.writeOwner !== false) {
-    pairs.push([ownerMarker, current.id]);
+    pairs.push([preferenceOwnerKey, current.id]);
   }
   const removed: string[] = [];
   for (const key of mirrorKeys) {
@@ -60,14 +60,14 @@ function save(
 export async function bindPreferences(id: string, previousId: string | null, loginMetadata?: unknown) {
   if (owner?.id === id) return;
   await disk;
-  const stored = Object.fromEntries(await AsyncStorage.multiGet([cacheKey(id), ownerMarker, ...preferenceKeys]));
+  const stored = Object.fromEntries(await AsyncStorage.multiGet([cacheKey(id), preferenceOwnerKey, ...preferenceKeys]));
   let state: PreferenceState = { values: {}, pending: {}, revisions: {}, migrating: true };
   if (stored[cacheKey(id)]) {
     try {
       const parsed = JSON.parse(stored[cacheKey(id)]!);
       state = { values: safeFields(parsed.values), pending: safeFields(parsed.pending), revisions: safeFields(parsed.revisions), migrating: parsed.migrating === true };
     } catch { Object.assign(state, decodeRemote(safeFields(loginMetadata))); }
-  } else if (!stored[ownerMarker] && (!previousId || previousId === id)) {
+  } else if (!stored[preferenceOwnerKey] && (!previousId || previousId === id)) {
     for (const key of preferenceKeys) {
       if (stored[key] != null) Object.assign(state.values, splitPreference(key, stored[key]!));
     }
@@ -82,7 +82,7 @@ export async function bindPreferences(id: string, previousId: string | null, log
   publish(state.values);
   const serializedState = JSON.stringify(state);
   const writeCache = stored[cacheKey(id)] !== serializedState;
-  const writeOwner = stored[ownerMarker] !== id;
+  const writeOwner = stored[preferenceOwnerKey] !== id;
   const changedMirrorKeys = preferenceKeys.filter((key) => (raw[key] ?? null) !== (stored[key] ?? null));
   if (writeCache || writeOwner || changedMirrorKeys.length) {
     await save(owner, changedMirrorKeys, { writeCache, writeOwner, serializedState });

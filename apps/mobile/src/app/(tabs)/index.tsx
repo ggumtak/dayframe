@@ -77,6 +77,7 @@ import { DayPanel } from '@/features/today/DayPanel';
 import { DaySummary } from '@/features/today/DaySummary';
 import { QuietLine } from '@/features/today/QuietLine';
 import { SectionLine } from '@/features/today/SectionLine';
+import { closeDrawer } from '@/features/drawer/store';
 import { useFocusStatus } from '@/features/focus/runtime';
 import { taskRun } from '@/features/taskRun/store';
 import { TaskRunBar } from '@/features/taskRun/TaskRunBar';
@@ -687,19 +688,29 @@ export default function Today() {
     }, 350);
   };
 
-  // The drawer's 매트릭스 opens this tab on the matrix (`view`), AI 하루 계획 on the day it planned (`day`);
-  // `at` differs on every tap. Applied while rendering (as 예정 does with its links), then cleared.
+  // The drawer's 매트릭스 opens this tab on the matrix (`view`), AI 하루 계획 on the day it planned (`day`), the 다짐
+  // widget on today's sentence. Applied while rendering (as 예정 does with its links), then cleared, so the same link
+  // works again.
   const params = useLocalSearchParams<{ view?: string; at?: string; overview?: string; day?: string }>();
+  const link = params.at ?? '';
   const [appliedLink, setAppliedLink] = useState('');
-  if (params.at && params.at !== appliedLink) {
-    setAppliedLink(params.at);
-    if (params.overview === '1') setOverview(true);
-    if (params.view && isTodayView(params.view)) switchView(params.view);
-    if (params.day && /^\d{4}-\d{2}-\d{2}$/.test(params.day) && params.day !== dayIso) showDay(Temporal.PlainDate.from(params.day));
+  if (link !== appliedLink) {
+    setAppliedLink(link);
+    if (link && params.overview === '1') setOverview(true);
+    if (link && params.view && isTodayView(params.view)) switchView(params.view);
+    const linkedDay = params.day === 'today' ? todayIso : params.day;
+    if (link && linkedDay && /^\d{4}-\d{2}-\d{2}$/.test(linkedDay) && linkedDay !== dayIso) showDay(Temporal.PlainDate.from(linkedDay));
   }
+  const toTop = !!link && params.day === 'today';
   useEffect(() => {
-    if (params.at && params.at === appliedLink) router.setParams({ view: undefined, overview: undefined, day: undefined, at: undefined });
-  }, [params.at, appliedLink]);
+    if (!link || link !== appliedLink) return;
+    if (toTop) {
+      // Left open in another tab, it would lie over the sentence.
+      closeDrawer();
+      scrollRef.current?.scrollTo({ y: 0, animated: false });
+    }
+    router.setParams({ view: undefined, overview: undefined, day: undefined, at: undefined });
+  }, [link, appliedLink, toTop]);
 
   const handleTodayKey = useCallback((event: HardwareKeyEvent): boolean => {
     if (event.editing || event.modal) return false;

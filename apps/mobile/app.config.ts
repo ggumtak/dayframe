@@ -101,7 +101,9 @@ const config: ExpoConfig = {
     ['expo-localization', { supportedLocales: { android: ['ko'] } }],
     ['expo-font', {
       android: {
-        fonts: [{
+        // The 다짐's 명조 goes to assets/fonts, where the app, its widget and the lock screen picture all read it
+        // (scripts/font/myeongjo.mjs).
+        fonts: ['./assets/fonts/DayframeMyeongjo.ttf', {
           fontFamily: 'Pretendard',
           fontDefinitions: [
             { path: './assets/fonts/Pretendard-Regular.otf', weight: 400 },
@@ -144,6 +146,10 @@ const config: ExpoConfig = {
       }, {
         name: 'QuickAdd', previewImage: './assets/widgets/quickadd.webp', label: '빠른 추가', description: '홈 화면에서 바로 할 일을 추가하고 검색·집중을 열 수 있어요.',
         minWidth: '180dp', minHeight: '40dp', targetCellWidth: 4, targetCellHeight: 1, resizeMode: 'horizontal',
+      }, {
+        name: 'Resolution', previewImage: './assets/widgets/resolution.webp', label: '다짐', description: '홈 화면에 다짐이 보여요. 저녁에는 하루 한 줄을 남길 수 있어요.',
+        // No updatePeriodMillis, which wakes the phone: modules/resolution-wall redraws it at 21:00 and when the day turns.
+        minWidth: '180dp', minHeight: '110dp', targetCellWidth: 4, targetCellHeight: 2, resizeMode: 'horizontal|vertical',
       }],
     }],
   ],

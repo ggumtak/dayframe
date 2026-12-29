@@ -1,10 +1,10 @@
-import { MAX_INSIGHT_CHARS } from '../insights/model.ts';
 import { MAX_MISTAKE_RAW_CHARS } from './model.ts';
 
 /** One text per box; the 깨달음 box keeps its kind by the name it is stored under. */
 export type BoxDrafts = { mistake?: string; insight?: string; resolve?: string };
 
-const limits = { mistake: MAX_MISTAKE_RAW_CHARS, insight: MAX_INSIGHT_CHARS, resolve: MAX_INSIGHT_CHARS } as const;
+// Only the 실수노트 box stops at its limit. The others say that a text is too long.
+const limits = { mistake: MAX_MISTAKE_RAW_CHARS, insight: Infinity, resolve: Infinity } as const;
 const names = Object.keys(limits) as (keyof BoxDrafts)[];
 
 export function parseBoxDrafts(raw: string): BoxDrafts {

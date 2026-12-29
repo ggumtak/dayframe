@@ -15,22 +15,24 @@ import { isCollection, SECTION_OPTIONS } from '../diary/sections.ts';
 import { DEFAULT_TAB_BAR, setTabHidden } from '../settings/tabBar.ts';
 import { history, saveEntry, saveLive, saveTip, tipsOf } from '../workout/state.ts';
 import { appGuide, guideMatches, guideRoute, screenTitle } from './appGuide.ts';
-import { buildDeleteConfirmCopy, isDeleteAction, isIrreversibleDeleteAction, requiresDeleteConfirmation } from './commandMeta.ts';
+import { buildDeleteConfirmCopy, isDeleteAction, isIrreversibleDeleteAction, keptLocal, requiresDeleteConfirmation } from './commandMeta.ts';
 import { parseCommandReply } from './schemas.ts';
 import { applyWorkoutEdit, workoutAttachment } from './workoutWriting.ts';
 import { programAttachment } from './programWriting.ts';
-import { commandUserParts, needsScheduleFeedback, planUser } from './prompts.ts';
+import { outcomeMessage, parseAskChatState } from './askChatModel.ts';
+import { appsForPrompt } from './installedApps.ts';
+import { commandUserParts, fromChat, needsScheduleFeedback, planUser } from './prompts.ts';
 import { nowContext } from './time.ts';
 import { planningAssist } from './planningCommands.ts';
 import type { Habit } from '../../lib/shared.ts';
 import { parseRoutine } from '../../../../../packages/shared/skincare.ts';
 import { previousRoutines } from './routineEditing.ts';
 import { skinAttachment } from './skinEditing.ts';
-import { createDirectoryReader, attachmentExcerpt, planChanged, type Workspace, WORKSPACE_KINDS, type WorkspaceKind, workspacePrompt } from './workspaceCommands.ts';
+import { createDirectoryReader, attachmentExcerpt, parseWorkspaceOperation, planChanged, unseenText, type Workspace, WORKSPACE_KINDS, type WorkspaceKind, workspacePrompt } from './workspaceCommands.ts';
 
 const today = Temporal.PlainDate.from('2026-12-12');
 const date = today.toString();
-const nowIso = date + 'T10:00:00Z';
+const nowIso = date + 'T10:00:00Z', lineAt = date + 'T10:00:00.000Z';
 const tabs = setTabHidden(DEFAULT_TAB_BAR, 'diary', true);
 const diary = upsertDiaryEntry({}, date, '개인 일기 원문', nowIso)[date];
 const workspace: Workspace = {
@@ -40,7 +42,7 @@ const workspace: Workspace = {
   filters: [{ id: 'f', name: '필터', icon: 'flag', quickFilters: ['p1'], query: '', pinned: true, includeCompleted: false }],
   diaries: [diary],
   mistakes: addMistakeEntry(EMPTY_MISTAKE_STATE, { id: 'm', date, rawText: '개인 실수 원문', nowIso }).entries,
-  insights: [{ id: 'i', text: '몸을 잘 돌보기', kind: 'resolve', createdAt: nowIso }],
+  insights: [{ id: 'i', text: '몸을 잘 돌보기', kind: 'resolve', createdAt: nowIso }], allInsights: [{ id: 'i', text: '몸을 잘 돌보기', kind: 'resolve', createdAt: nowIso }],
   dayData: { calendar: { kinds: {}, week: {}, auto: [], custom: [{ id: 'x', label: 'X' }] }, meta: {} },
   shareWriting: false,
 };
@@ -149,6 +151,54 @@ test('screen finder and AI use the actual tab order, visibility and registered s
       existsSync(new URL('../../app' + p + '.tsx', import.meta.url))), item.route);
   }
   assert.match(guideRoute(guide.find(s => s.id === 'upcoming')!, date), /^\/upcoming\?view=month&date=2026-12-12&at=/);
+});
+
+test('writing beside an insight and the evening lines reach the prompt, and are replaced, only with 일기·돌아보기', () => {
+  const lines = { '2026-12-11': { edits: [{ id: 'e', resolutionId: 'i', situation: '비밀 상황', action: '', kept: true, at: lineAt }] } };
+  const quiet: Workspace = { ...workspace, insights: [{ ...workspace.insights[0], moment: '비밀 순간' }], planningAssist: { ...planned.planningAssist!, resolutionLines: lines } };
+  const open = { ...quiet, shareWriting: true };
+  assert.doesNotMatch(workspacePrompt(quiet), /비밀/);
+  assert.match(workspacePrompt(quiet), /"resolutionLines":\[\{"date":"2026-12-11"\}\]/);
+  assert.match(workspacePrompt(open), /비밀 순간[^]*비밀 상황/);
+  const line = new Map([['date', '2026-12-11'], ['line_action', '글']]), moment = new Map([['insight_moment', '글']]);
+  assert.equal(unseenText('set_resolution_line', '', line, quiet, date), 'line');
+  assert.equal(unseenText('set_resolution_line', '', line, open, date), null);
+  assert.equal(unseenText('set_resolution_line', '', new Map([['line_action', '글']]), quiet, date), null);
+  assert.equal(unseenText('update_insight', 'i', moment, quiet, date), 'insight');
+  assert.equal(unseenText('update_insight', 'i', moment, open, date), null);
+  assert.equal(unseenText('update_insight', 'i', new Map([['insight_meaning', '글']]), quiet, date), null);
+  const edit = parseWorkspaceOperation('update_insight', 'i', new Map([['insight_moment', 'clear'], ['insight_meaning', '뜻']]), open, date);
+  assert.ok(edit?.kind === 'update_insight');
+  assert.deepEqual(edit.patch, { moment: '', meaning: '뜻' });
+  // What is emptied is named whole, and it asks like a deletion.
+  assert.match(edit.detail, /비밀 순간/);
+  const action = (operation: typeof edit) => ({ kind: 'update_insight', operation }) as unknown as Parameters<typeof isDeleteAction>[0] & object;
+  assert.ok(isDeleteAction(action(edit)));
+  const kept = parseWorkspaceOperation('update_insight', 'i', new Map([['insight_meaning', '뜻']]), open, date);
+  assert.ok(kept?.kind === 'update_insight' && !isDeleteAction(action(kept)));
+  // A space around the ID is the same entry for the check and for the change.
+  for (const id of [' i', 'i ', '\ti\n']) {
+    const ask = [make('update_insight', id, { insight_moment: '글' })];
+    assert.deepEqual([parse(ask, quiet).actions.length, parse(ask, open).actions.length], [0, 1], JSON.stringify(id));
+  }
+  // The words of such a request and its answer stay on this phone.
+  type Actions = Parameters<typeof keptLocal>[1];
+  const both = { request: true, reply: true }, off = { sharing: false };
+  const kinds = (kind: string, operation?: object) => keptLocal(off, [{ kind, operation }] as unknown as Actions).request;
+  assert.ok(keptLocal(off, [action(kept)]).reply && ['set_schedule_feedback', 'capture_insight', 'set_resolution_line', 'delete_resolution_line'].every(kind => kinds(kind)));
+  assert.ok(!kinds('add_task') && !kinds('update_insight', { kind: 'update_insight', patch: { text: '글' } }));
+  // With sharing on whatever came out of it: a question back, a line that was refused, or a plain task.
+  for (const actions of [[], [{ kind: 'add_task' }]] as unknown as Actions[]) {
+    assert.deepEqual([keptLocal({ sharing: true }, actions), keptLocal(off, actions)], [both, { request: false, reply: false }]);
+  }
+  assert.deepEqual([keptLocal({ ...off, attached: { area: '운동' } }, []), keptLocal({ ...off, attached: { area: '일기' } }, [])], [both, { request: false, reply: true }]);
+  // A deletion names every field that goes, the whole text too.
+  const long = { id: 'l', kind: 'insight' as const, text: '가'.repeat(100), createdAt: date, moment: '버스에서', meaning: '천천히', link: 'https://youtu.be/x' };
+  const gone = parseWorkspaceOperation('delete_insight', 'l', new Map(), { ...quiet, insights: [long] }, date)!.detail;
+  for (const part of [long.text, long.moment, long.meaning, long.link]) assert.ok(gone.includes(part), part);
+  const broken = parseWorkspaceOperation('update_insight', 'l', new Map([['insight_text', '천천히 걷자']]), { ...quiet, insights: [{ ...long, text: '천천히\n걷자' }] }, date)!;
+  assert.ok(broken.detail.startsWith('천천히 걷자 · ') && broken.detail.includes('"천천히\n걷자"'), 'a line break taken out is a change to see');
+  assert.ok(parseWorkspaceOperation('update_insight', 'l', new Map([['insight_text', '새 글']]), { ...quiet, insights: [long] }, date)!.detail.includes(long.text));
 });
 
 test('screen snapshot represents the selected IDs and guides, excludes free text unless attached, and bounds attachments', () => {
@@ -281,6 +331,8 @@ test('every workspace action produces an identified preview and none can auto-ap
   const bucket: Workspace = { ...mine, attachment: { area: '버킷리스트', date, record: wishes, writing: { wishes } } };
   const growth: Workspace = { ...mine, attachment: { area: '성장', date, record: { practices: [practice], day: [log], week: [pledge] },
     writing: { practices: [practice], sessions: [log], week: '2026-12-07', pledge } } };
+  const lined: Workspace = { ...mine, resolution: { id: 'i', at: nowIso }, planningAssist: { ...planned.planningAssist!, resolutionLines: {
+    '2026-12-01': { edits: [{ id: 'e', resolutionId: 'i', situation: '회의', action: '', kept: true, at: lineAt }] } } } };
   const breaks = { ...workspace, breakIdeas: [{ id: 'water', text: '물 한 잔' }], runLengths: [40] };
   const cases: Record<WorkspaceKind, [string, Record<string, string>?, Workspace?]> = {
     set_reading_goal: ['reading-plan', { reading_target: '3' }, reading],
@@ -317,6 +369,8 @@ test('every workspace action produces an identified preview and none can auto-ap
     duplicate_task: ['t'], reorder_tasks: ['', { ordered_ids: 'u,t' }, ordered], reorder_lists: ['', { ordered_ids: 'q,p' }, ordered],
     reorder_sections: ['', { ordered_ids: 's2,s1' }, ordered], delete_template: ['own', {}, ordered],
     add_template: ['', { title: '장보기', subtask: '우유' }, ordered],
+    capture_insight: ['', { insight_text: '말', insight_moment: '버스에서' }, mine],
+    set_resolution_line: ['', { line_action: '들었다' }, lined], delete_resolution_line: ['', { date: '2026-12-01' }, lined],
     choose_resolution: ['i', {}, mine], clear_resolution: ['', {}, { ...mine, resolution: { id: 'i', at: nowIso } }],
     set_week_commitment: ['', { commitment: '한 번 더 보기' }, mine], link_mistake_task: ['m', { linked_task: 't' }, mine],
     add_wish: ['', { title: '새 소망' }, mine], update_wish: ['w1', { wish_done: 'true' }, bucket],
@@ -751,6 +805,63 @@ test('outgoing Ask and Plan prompts require fresh writing consent, including pla
     assert.equal(plan.includes(feedback[1].text), share);
   }
   assert.doesNotMatch(ask('응 그대로 저장해 줘', false), /private-|scheduleFeedback/);
+});
+
+test('nothing of a turn that stayed on this phone is anywhere in a later request', async () => {
+  const secret = '마음일기', words = '내일 계획에 ' + secret + ' 앱', kept = [{ localOnly: true as const }];
+  const private_ = [
+    { role: 'user' as const, text: words, localOnly: true }, { role: 'assistant' as const, text: words, localOnly: true },
+    { ...outcomeMessage(kept, '적용 전 제안\n' + words), status: 'pending' }, outcomeMessage(kept, words, 'applied'), outcomeMessage(kept, words, 'undone'),
+    // An undo that was skipped, and the steps of a habit that were read out.
+    outcomeMessage(kept, words), { role: 'assistant' as const, text: words + ' 단계', localOnly: true },
+  ];
+  // More apps than fit: this one is only sent when something ranks it first.
+  const apps = [...Array.from({ length: 90 }, (_, i) => ({ package: 'com.a' + i, label: '도구' + i })), { package: 'com.mind', label: secret }];
+  const sent = (text: string, messages: Parameters<typeof fromChat>[1]) => {
+    const chat = fromChat(text, messages);
+    const { prefix, dynamic } = commandUserParts(text, nowContext(Temporal.Instant.from(nowIso), 'UTC', 0), {
+      tasks: [], habits: [], listNames: [], history: chat.history, shareWriting: false,
+      ...(chat.wantsApps && { installedApps: appsForPrompt(apps, chat.named, new Set(), 80) }),
+      workspace: workspacePrompt({ ...planned, allInsights: [{ id: 'old', kind: 'resolve', text: secret, createdAt: date }], shareWriting: false, planningAssist: assist({
+        feedback: chat.wantsFeedback ? [{ date, owner: 'paper', text: secret }] : undefined }) }),
+    });
+    return prefix + dynamic;
+  };
+  for (const text of ['응', '장 보기 추가', '설정 앱 열어 줘']) {
+    for (const turn of [...private_.map(one => [one]), private_]) {
+      const all = [{ role: 'user' as const, text: '안녕', localOnly: false }, ...turn, { role: 'assistant' as const, text: '네', localOnly: false }];
+      assert.ok(!sent(text, all).includes(secret), text);
+      assert.equal(sent(text, all), sent(text, [all[0], all.at(-1)!]), 'as if it had never been said');
+    }
+  }
+  assert.ok(sent('응', [{ role: 'user', text: words }]).includes(secret), 'the fixture would show it');
+  // The screen has no other way to the messages.
+  const { readFileSync } = await import('node:fs');
+  const ask = readFileSync(new URL('../../app/assistant/ask.tsx', import.meta.url), 'utf8');
+  assert.deepEqual(ask.match(/targetRoom\.messages/g), ['targetRoom.messages']);
+  assert.ok(ask.includes('fromChat(text, targetRoom.messages)'));
+});
+
+test('a conversation of 3.12.0 is judged as it is read: what may come from private words stays here, all of it stays on screen', () => {
+  const secret = '마음일기', task = '할 일 추가: ' + secret + ' 앱';
+  const read = (...messages: object[]) => parseAskChatState(JSON.stringify({ version: 2, activeRoomId: 'r', autoResetDays: 0,
+    rooms: [{ id: 'r', title: '대화', createdAt: 1, updatedAt: 9, messages: messages.map((message, at) => ({ id: 'm' + at, at: at + 1, ...message })) }] })).rooms[0].messages;
+  const open = [{ role: 'user', text: '안녕' }, { role: 'assistant', text: '네' }];
+  // Asked with 일기·돌아보기 on, put in, undone and one undo passed over: only the reply was marked then.
+  const old = [{ role: 'user', text: secret + ' 찾아 줘' }, { role: 'assistant', text: '적용 전 제안\n' + task, status: 'pending', localOnly: true },
+    { role: 'assistant', text: '적용했어요.\n' + task, status: 'applied' }, { role: 'assistant', text: '실행을 취소했어요.\n' + task, status: 'undone' },
+    { role: 'assistant', text: '그사이에 아래 항목이 모두 바뀌어서 그대로 두었어요.\n' + task }];
+  const messages = read(...open, ...old), chat = fromChat('장 보기 추가', messages);
+  assert.equal(messages.length, 7);
+  assert.deepEqual(chat.history.map(turn => turn.text), ['안녕', '네']);
+  assert.ok(!chat.wantsApps && !chat.named.includes(secret));
+  // Applied without a proposal: its turn has the reply and the outcome in one.
+  assert.deepEqual(fromChat('응', read({ role: 'user', text: '우유' }, { role: 'assistant', text: '네\n\n적용했어요.\n우유', status: 'applied' })).history.map(turn => turn.text), ['우유']);
+  // The first ones were cut off: nobody can tell what this one came from.
+  assert.deepEqual(fromChat('응', read(old[4], ...open)).history.map(turn => turn.text), ['안녕', '네']);
+  // By now each turn says it, and a restart keeps that.
+  const now = read(...open, { role: 'user', text: '우유', localOnly: false }, { role: 'assistant', text: '비밀', localOnly: true }, { role: 'assistant', text: '적용했어요.\n우유', status: 'applied', localOnly: false });
+  assert.deepEqual(fromChat('응', now).history.map(turn => turn.text), ['안녕', '네', '우유', '적용했어요.\n우유']);
 });
 
 test('a long schedule feedback is cut in what the model reads, never in what the write is checked against', () => {

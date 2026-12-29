@@ -14,6 +14,7 @@ const PAGES: Readonly<Record<SettingsScreenId, readonly string[]>> = {
   account: ['app/settings/account.tsx', 'features/sync/SyncGroup.tsx'],
   appearance: ['app/appearance.tsx'],
   tabBar: ['app/tab-bar.tsx'],
+  lockScreen: ['app/resolution/lock-screen.tsx'],
   today: ['app/settings/today.tsx'],
   gestures: ['app/settings/gestures.tsx'],
   focus: ['app/settings/focus.tsx', 'features/focusGuard/QuietSetting.tsx'],
@@ -31,7 +32,9 @@ const COMMON = new Set(['뒤로', '더 보기', '취소', '저장', '삭제', '�
   '선택 안 함', '선택 해제', '습관 고르기', '집안일', '미리보기 할 일 완료', '두 번째 미리보기 할 일 완료', '집중 시작', '휴대폰 설정', '권한 허용', '모두 선택', '모두 해제',
   '연결 확인 중', '업데이트 확인 중…', '업데이트를 확인하지 못했어요.', '업데이트가 필요해요.', '최신 버전이에요.', '30분', '1시간', '2시간', '3시간', '1시간 30분', '하루',
   // Only after a backup was brought in; 없는 would answer to any word that is nowhere.
-  '계정에 없는 항목 추가']);
+  '계정에 없는 항목 추가',
+  // Only while no 다짐 is chosen, and the name of a picture.
+  '다짐 고르러 가기', '다짐이 적힌 잠금화면 미리보기']);
 const isQuestion = (text: string) => /(?:할|될|릴)까요\?$/.test(text);
 
 /** Every name a page shows: of its groups, rows, buttons and headings, and the choices of its settings. */

@@ -4,7 +4,7 @@ import { dirname, join, relative } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { keepsOwnText, noteOpen, noteTyped, noteUse, somethingOpen, unsavedText, usedSince, whileBusy, workGoingOn } from './inUse.ts';
+import { keepsOwnText, noteLayer, noteOpen, noteTyped, noteUse, onCovered, somethingOpen, unsavedText, usedSince, whileBusy, workGoingOn } from './inUse.ts';
 
 test('something is open until each of them is closed, and closing twice counts once', () => {
   const first = noteOpen(), second = noteOpen();
@@ -13,6 +13,27 @@ test('something is open until each of them is closed, and closing twice counts o
   assert.equal(somethingOpen(), true);
   second();
   assert.equal(somethingOpen(), false);
+});
+
+test('what is put over the screen is told of once, also when its Back handler is taken off and put back', async () => {
+  let told = 0;
+  const stop = onCovered(() => { told++; });
+  const page = noteLayer();
+  const sheet = noteLayer();
+  assert.equal(told, 2);
+  sheet();
+  const same = noteLayer();
+  assert.equal(told, 2);
+  await null;
+  same();
+  await null;
+  const next = noteLayer();
+  assert.equal(told, 3);
+  stop();
+  noteLayer()();
+  assert.equal(told, 3);
+  next();
+  page();
 });
 
 test('work counts until it ends, also when it fails', async () => {
@@ -110,8 +131,8 @@ test('every other text box was checked for text that outlives it', () => {
   const checked: Record<string, number> = {
     // Kept on disk while typing.
     'features/diary/MistakeNoteView.tsx': 3, 'features/diary/RewriteEditor.tsx': 1, 'features/diary/RewriteHappiness.tsx': 1,
-    'features/diary/ThoughtDiaryView.tsx': 1, 'features/insights/InsightView.tsx': 3, 'features/insights/TodayResolution.tsx': 1,
-    'features/notes/NoteScreen.tsx': 2, 'features/planning/ScheduleFeedbackCard.tsx': 1,
+    'features/diary/ThoughtDiaryView.tsx': 1, 'features/insights/InsightView.tsx': 2, 'features/insights/TodayResolution.tsx': 1,
+    'features/insights/DraftBox.tsx': 1, 'features/notes/NoteScreen.tsx': 2, 'features/planning/ScheduleFeedbackCard.tsx': 1,
     // Goes away with its box, or with the sheet around both.
     'features/dayType/DayKindEditor.tsx': 1, 'features/dayType/DayKindSettings.tsx': 1, 'features/focus/MinuteControl.tsx': 1,
     'features/growth/PracticeEditor.tsx': 4, 'features/growth/SessionEditor.tsx': 6, 'features/growth/Week.tsx': 1,

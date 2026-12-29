@@ -63,7 +63,8 @@ export function mistakeItems(store: MistakeStoreState, memos: WeeklyMemos, names
 }
 
 export const insightItems = (list: readonly Insight[]) => items('insight', [...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map(row => ({
-  id: row.id, when: Date.parse(row.createdAt), note: INSIGHT_KIND_LABEL[row.kind], text: row.text, to: diary({ section: 'insight', item: row.id }),
+  id: row.id, when: Date.parse(row.createdAt), note: INSIGHT_KIND_LABEL[row.kind], text: row.text, more: written([row.moment, row.meaning]).join('\n') || undefined,
+  to: diary({ section: 'insight', item: row.id }),
 })));
 
 export const bucketItems = (wishes: readonly BucketWish[]) => items('bucket', wishes.map(row => ({

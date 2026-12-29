@@ -23,7 +23,8 @@ export interface AskRoomError {
   detail: string | null;
 }
 
-export interface AskLastSubmit {
+/** A submitted message. It belongs to its room until it is answered, known by its text. Only in memory, and only this. */
+export interface AskRequest {
   text: string;
   previewOnly: boolean;
 }
@@ -37,7 +38,10 @@ export interface AskRoomRuntimeState {
   drafts: AskDraftAction[] | null;
   lastUsage: AskUsageInfo | null;
   error: AskRoomError | null;
-  lastSubmit: AskLastSubmit | null;
+  /** The one being answered, or the one that failed: what 다시 시도 sends. */
+  lastSubmit: AskRequest | null;
+  /** Ended without an answer, oldest first. */
+  waiting: readonly AskRequest[];
 }
 
 export interface AskGlobalSummary {
@@ -51,8 +55,7 @@ export interface RunAskInBackgroundOptions {
   privateTurn?: boolean;
   signal?: AbortSignal;
   roomId: string;
-  text: string;
-  previewOnly: boolean;
+  request: AskRequest;
   execute: (signal: AbortSignal) => Promise<AiResult<CommandReply>>;
   /**
    * Invoked after `execute` resolves whether `ask.tsx` is mounted or unmounted.
@@ -63,11 +66,6 @@ export interface RunAskInBackgroundOptions {
     result: AiResult<CommandReply>,
     context: { roomId: string; isMounted: boolean },
   ) => void | string | false | Promise<void | string | false>;
-  /** Optional callback invoked when the request fails with a non-cancellation error. */
-  onError?: (
-    error: AskRoomError,
-    context: { roomId: string; isMounted: boolean },
-  ) => void;
 }
 
 interface AskRoomEntry {
@@ -84,6 +82,7 @@ const IDLE_ROOM_STATE: AskRoomRuntimeState = Object.freeze({
   lastUsage: null,
   error: null,
   lastSubmit: null,
+  waiting: [],
 });
 
 const EMPTY_SUMMARY: AskGlobalSummary = Object.freeze({
@@ -108,7 +107,8 @@ function isIdleEntry(entry: AskRoomEntry): boolean {
     && state.drafts === null
     && state.lastUsage === null
     && state.error === null
-    && state.lastSubmit === null;
+    && state.lastSubmit === null
+    && state.waiting.length === 0;
 }
 
 function pruneIfUnused(roomId: string, entry: AskRoomEntry): void {
@@ -210,6 +210,12 @@ export function isAskScreenMounted(): boolean {
   return askScreenMountCount > 0;
 }
 
+/** True while a room holds something that is only in memory: a request without an answer, running or not, or a private answer. */
+export function isAskRoomOccupied(roomId: string): boolean {
+  const { status, lastSubmit, waiting, privateTurn } = getAskRoomRuntime(roomId);
+  return !!privateTurn || status === 'loading' || waiting.length > 0 || (status === 'error' && !!lastSubmit);
+}
+
 /** True while a room has an in-flight request or unapplied drafts waiting for user confirmation. */
 export function isAskRoomBusy(roomId: string): boolean {
   const entry = rooms.get(roomId);
@@ -246,24 +252,44 @@ export function getAskGlobalSummary(): AskGlobalSummary {
   return globalSummary;
 }
 
-/** True while a room holds something that is only in memory: a private answer, or a failed request with the text to send again. */
 export function askRoomsKeepText(): boolean {
-  return [...rooms.values()].some(({ state }) => !!state.privateTurn || (state.status === 'error' && !!state.lastSubmit));
+  return [...rooms.keys()].some(isAskRoomOccupied);
 }
 
 export function useAskGlobalSummary(): AskGlobalSummary {
   return useSyncExternalStore(subscribeGlobal, getAskGlobalSummary, getAskGlobalSummary);
 }
 
+const others = (state: AskRoomRuntimeState, text: string) => state.waiting.filter((other) => other.text !== text);
+
+const withUnanswered = (state: AskRoomRuntimeState, { text, previewOnly }: AskRequest): AskRequest[] =>
+  [...others(state, text), { text, previewOnly: previewOnly || state.waiting.some((other) => other.previewOnly && other.text === text) }];
+
+/** The request has no answer yet. From the tap that sends it until it runs, and when it ended without one, it waits for its room. */
+export function leaveUnanswered(roomId: string, request: AskRequest): AskRequest {
+  return updateRoom(roomId, (prev) => ({ ...prev, waiting: withUnanswered(prev, request) })).state.waiting.at(-1)!;
+}
+
+/** The owner made something else of it in the box. */
+export function dropUnanswered(roomId: string, text: string): void {
+  if (getAskRoomRuntime(roomId).waiting.some((other) => other.text === text)) {
+    updateRoom(roomId, (prev) => ({ ...prev, waiting: others(prev, text) }));
+  }
+}
+
 /**
  * Rooms may run concurrently while the screen is focused. Its signal
  * cancels outstanding requests on blur, without clearing completed drafts.
+ * From here on the runtime holds the request: without an answer it is left to its room.
  */
 export async function runAskInBackground(options: RunAskInBackgroundOptions): Promise<AiResult<CommandReply> | null> {
-  if (options.signal?.aborted) return null;
-  const { roomId, text, previewOnly, execute, onFinish, onError } = options;
+  const { roomId, request, execute, onFinish } = options;
+  if (options.signal?.aborted) {
+    leaveUnanswered(roomId, request);
+    return null;
+  }
+  cancelAskRoom(roomId);
   const entry = getOrCreateRoom(roomId);
-  entry.controller?.abort();
 
   const controller = new AbortController();
   // Signing out lets go of the account first and resets the rooms a little later: an answer in between belongs to nobody.
@@ -278,11 +304,12 @@ export async function runAskInBackground(options: RunAskInBackgroundOptions): Pr
   entry.draftsSeq = 0;
   entry.state = {
     status: 'loading',
-    pendingPrompt: text,
+    pendingPrompt: request.text,
     drafts: null,
     lastUsage: null,
     error: null,
-    lastSubmit: options.privateTurn ? null : { text, previewOnly },
+    lastSubmit: request,
+    waiting: others(entry.state, request.text),
   };
   emitRoom(roomId, entry);
 
@@ -293,16 +320,14 @@ export async function runAskInBackground(options: RunAskInBackgroundOptions): Pr
     result = await execute(controller.signal);
   } catch (error) {
     if (late()) return null;
-    entry.controller = null;
     const kind: AiErrorKind = error instanceof AiError ? error.kind : 'server';
     const detail = !options.privateTurn && error instanceof AiError ? error.detail : null;
     if (kind === 'cancelled') {
-      updateRoom(roomId, (prev) => ({ ...prev, status: 'idle', pendingPrompt: '', error: null }));
+      cancelAskRoom(roomId);
       return null;
     }
-    const roomError: AskRoomError = { kind, detail };
-    updateRoom(roomId, (prev) => ({ ...prev, status: 'error', pendingPrompt: '', error: roomError }));
-    onError?.(roomError, { roomId, isMounted: isAskScreenMounted() });
+    entry.controller = null;
+    updateRoom(roomId, (prev) => ({ ...prev, status: 'error', pendingPrompt: '', error: { kind, detail }, waiting: withUnanswered(prev, request) }));
     if (!isAskScreenMounted()) {
       showToast(AI_ERROR_TEXT[kind].title, {
         tone: 'error',
@@ -320,16 +345,17 @@ export async function runAskInBackground(options: RunAskInBackgroundOptions): Pr
   updateRoom(roomId, (prev) => ({
     ...prev,
     status: 'done',
-    ...(options.privateTurn ? { privateTurn: { request: text, reply: result.data.reply, at: Date.now() } } : {}),
+    ...(options.privateTurn ? { privateTurn: { request: request.text, reply: result.data.reply, at: Date.now() } } : {}),
     pendingPrompt: '',
     lastUsage: { model: result.model, usage: result.usage },
     error: null,
+    lastSubmit: null,
   }));
 
   let toastHint: void | string | false = undefined;
   if (options.privateTurn) {
     // Keep both messages and any proposal out of the persistence callback.
-    setAskRoomDrafts(roomId, result.data.actions.map((action, key) => ({ action, key, include: true })));
+    setAskRoomDrafts(roomId, result.data.actions.map((action, key) => ({ action: { ...action, localOnly: true }, key, include: true })));
     return result;
   }
   try {
@@ -354,13 +380,16 @@ export async function runAskInBackground(options: RunAskInBackgroundOptions): Pr
   return result;
 }
 
-/** Cancels any in-flight request for `roomId` and resets its loading state back to idle. */
+/** Cancels any in-flight request for `roomId` and leaves it waiting there. */
 export function cancelAskRoom(roomId: string): void {
   const entry = rooms.get(roomId);
-  if (!entry) return;
-  entry.controller?.abort();
+  if (!entry?.controller) return;
+  entry.controller.abort();
   entry.controller = null;
-  updateRoom(roomId, (prev) => ({ ...prev, status: 'idle', pendingPrompt: '', error: null }));
+  updateRoom(roomId, (prev) => ({
+    ...prev, status: 'idle', pendingPrompt: '', error: null, lastSubmit: null,
+    waiting: prev.lastSubmit ? withUnanswered(prev, prev.lastSubmit) : prev.waiting,
+  }));
 }
 
 /** Replaces the pending draft actions for `roomId`. */

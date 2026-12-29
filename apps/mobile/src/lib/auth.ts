@@ -3,17 +3,38 @@ import { AuthClient, isAuthRetryableFetchError } from '@supabase/auth-js';
 import { AppState } from 'react-native';
 
 import { env } from './env';
-import { authFetch } from './supabaseFetch';
+import { forAuthClient } from './storedSession';
+import { authFetch, isRenewal } from './supabaseFetch';
 
 export const AUTH_STORAGE_KEY = 'dayframe-auth';
+
+let renewal: Promise<unknown> = Promise.resolve();
+let asked = () => {};
+const firstAsked = new Promise<void>((resolve) => { asked = resolve; });
+const renewingFetch: typeof fetch = (input, init) => {
+  const reply = authFetch(input, init);
+  if (isRenewal(input)) {
+    // With an answer the client still has to store or remove the session. Without one it tries again by itself.
+    renewal = reply.then((response) => (response.status < 500 ? auth.getSession() : null)).catch(() => {});
+    asked();
+  }
+  return reply;
+};
 
 /** Supabase Auth without the rest of the SDK: the app talks to its own REST API for data. */
 export const auth = new AuthClient({
   url: (env.supabaseUrl || 'http://localhost') + '/auth/v1',
   headers: { apikey: env.supabaseKey, Authorization: 'Bearer ' + env.supabaseKey },
-  fetch: authFetch,
+  fetch: renewingFetch,
   storageKey: AUTH_STORAGE_KEY,
-  storage: AsyncStorage,
+  storage: {
+    getItem: async (key) => {
+      const raw = await AsyncStorage.getItem(key);
+      return key === AUTH_STORAGE_KEY ? forAuthClient(raw) : raw;
+    },
+    setItem: (key, value) => AsyncStorage.setItem(key, value),
+    removeItem: (key) => AsyncStorage.removeItem(key),
+  },
   autoRefreshToken: true,
   persistSession: true,
   detectSessionInUrl: false,
@@ -24,6 +45,13 @@ AppState.addEventListener('change', (state) => {
   if (state === 'active') void auth.startAutoRefresh();
   else void auth.stopAutoRefresh();
 });
+
+/** Resolves once the server has said whether an old session goes on, or could not be asked. At once if nothing is being renewed. */
+export async function renewed(): Promise<void> {
+  // A runtime that has just started may be about to ask.
+  await Promise.race([auth.initialize(), firstAsked]);
+  await renewal;
+}
 
 /** Thrown when the session could not be checked because the auth server was unreachable. */
 export class AuthUnreachable extends Error {
