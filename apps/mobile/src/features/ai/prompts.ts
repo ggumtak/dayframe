@@ -2,6 +2,7 @@
 //
 // System prompts are fixed strings: nothing that changes per request (the time, the data) goes in them, so
 // they stay byte-identical between requests. Everything that changes is in the user message, wrapped in tags.
+import { sendable } from './askChatModel.ts';
 import { dayTypeInstructions } from './dayTypeCommands.ts';
 import type { PlanCandidate, PlanWindow } from './plan.ts';
 import { programAi } from '../workout/program/copy.ts';
@@ -608,8 +609,8 @@ export function needsInstalledApps(
 }
 
 /** All that one request may take from its chat. What stays on this phone is out before anything is chosen, ranked or sent by it. */
-export function fromChat<T extends { role: 'user' | 'assistant'; text: string; localOnly?: boolean }>(text: string, messages: readonly T[]) {
-  const history = messages.filter(turn => !turn.localOnly);
+export function fromChat<T extends { role: 'user' | 'assistant'; text: string; status?: string; localOnly?: boolean }>(text: string, messages: readonly T[]) {
+  const history = sendable(messages);
   return {
     history, wantsApps: needsInstalledApps(text, history), wantsFeedback: needsScheduleFeedback(text, history),
     named: [text, ...history.slice(-4).map(turn => turn.text)].join('\n'),

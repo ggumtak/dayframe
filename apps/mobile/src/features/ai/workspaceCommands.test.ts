@@ -19,7 +19,7 @@ import { buildDeleteConfirmCopy, isDeleteAction, isIrreversibleDeleteAction, kep
 import { parseCommandReply } from './schemas.ts';
 import { applyWorkoutEdit, workoutAttachment } from './workoutWriting.ts';
 import { programAttachment } from './programWriting.ts';
-import { outcomeMessage } from './askChatModel.ts';
+import { outcomeMessage, parseAskChatState } from './askChatModel.ts';
 import { appsForPrompt } from './installedApps.ts';
 import { commandUserParts, fromChat, needsScheduleFeedback, planUser } from './prompts.ts';
 import { nowContext } from './time.ts';
@@ -829,7 +829,7 @@ test('nothing of a turn that stayed on this phone is anywhere in a later request
   };
   for (const text of ['응', '장 보기 추가', '설정 앱 열어 줘']) {
     for (const turn of [...private_.map(one => [one]), private_]) {
-      const all = [{ role: 'user' as const, text: '안녕' }, ...turn, { role: 'assistant' as const, text: '네' }];
+      const all = [{ role: 'user' as const, text: '안녕', localOnly: false }, ...turn, { role: 'assistant' as const, text: '네', localOnly: false }];
       assert.ok(!sent(text, all).includes(secret), text);
       assert.equal(sent(text, all), sent(text, [all[0], all.at(-1)!]), 'as if it had never been said');
     }
@@ -840,6 +840,28 @@ test('nothing of a turn that stayed on this phone is anywhere in a later request
   const ask = readFileSync(new URL('../../app/assistant/ask.tsx', import.meta.url), 'utf8');
   assert.deepEqual(ask.match(/targetRoom\.messages/g), ['targetRoom.messages']);
   assert.ok(ask.includes('fromChat(text, targetRoom.messages)'));
+});
+
+test('a conversation of 3.12.0 is judged as it is read: what may come from private words stays here, all of it stays on screen', () => {
+  const secret = '마음일기', task = '할 일 추가: ' + secret + ' 앱';
+  const read = (...messages: object[]) => parseAskChatState(JSON.stringify({ version: 2, activeRoomId: 'r', autoResetDays: 0,
+    rooms: [{ id: 'r', title: '대화', createdAt: 1, updatedAt: 9, messages: messages.map((message, at) => ({ id: 'm' + at, at: at + 1, ...message })) }] })).rooms[0].messages;
+  const open = [{ role: 'user', text: '안녕' }, { role: 'assistant', text: '네' }];
+  // Asked with 일기·돌아보기 on, put in, undone and one undo passed over: only the reply was marked then.
+  const old = [{ role: 'user', text: secret + ' 찾아 줘' }, { role: 'assistant', text: '적용 전 제안\n' + task, status: 'pending', localOnly: true },
+    { role: 'assistant', text: '적용했어요.\n' + task, status: 'applied' }, { role: 'assistant', text: '실행을 취소했어요.\n' + task, status: 'undone' },
+    { role: 'assistant', text: '그사이에 아래 항목이 모두 바뀌어서 그대로 두었어요.\n' + task }];
+  const messages = read(...open, ...old), chat = fromChat('장 보기 추가', messages);
+  assert.equal(messages.length, 7);
+  assert.deepEqual(chat.history.map(turn => turn.text), ['안녕', '네']);
+  assert.ok(!chat.wantsApps && !chat.named.includes(secret));
+  // Applied without a proposal: its turn has the reply and the outcome in one.
+  assert.deepEqual(fromChat('응', read({ role: 'user', text: '우유' }, { role: 'assistant', text: '네\n\n적용했어요.\n우유', status: 'applied' })).history.map(turn => turn.text), ['우유']);
+  // The first ones were cut off: nobody can tell what this one came from.
+  assert.deepEqual(fromChat('응', read(old[4], ...open)).history.map(turn => turn.text), ['안녕', '네']);
+  // By now each turn says it, and a restart keeps that.
+  const now = read(...open, { role: 'user', text: '우유', localOnly: false }, { role: 'assistant', text: '비밀', localOnly: true }, { role: 'assistant', text: '적용했어요.\n우유', status: 'applied', localOnly: false });
+  assert.deepEqual(fromChat('응', now).history.map(turn => turn.text), ['안녕', '네', '우유', '적용했어요.\n우유']);
 });
 
 test('a long schedule feedback is cut in what the model reads, never in what the write is checked against', () => {

@@ -329,7 +329,7 @@ export async function runAskInBackground(options: RunAskInBackgroundOptions): Pr
   let toastHint: void | string | false = undefined;
   if (options.privateTurn) {
     // Keep both messages and any proposal out of the persistence callback.
-    setAskRoomDrafts(roomId, result.data.actions.map((action, key) => ({ action, key, include: true })));
+    setAskRoomDrafts(roomId, result.data.actions.map((action, key) => ({ action: { ...action, localOnly: true }, key, include: true })));
     return result;
   }
   try {
