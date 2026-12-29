@@ -233,7 +233,7 @@ test('every way out of an account drops the workout before anything is awaited',
   assert.ok(session.indexOf('resumeWorkoutPill()') > session.indexOf('claimLocalData(next'));
   // An account that could not be opened is not left: its workout may run, and its alert is still to ring.
   assert.ok(session.includes('if (stored === null) dropWorkoutPill();'));
-  assert.match(session.slice(session.indexOf('async function storedAccount')), /catch \{\s*return undefined;/);
+  assert.ok(session.includes('.then(sessionOwner, () => undefined)'));
   assert.equal(session.match(/dropWorkoutPill\(\)/g)!.length, 5);
   assert.doesNotMatch(readFileSync(new URL('./useWorkoutPill.ts', import.meta.url), 'utf8'), /dropWorkoutPill\(|pill\.drop\(/);
 });
