@@ -118,8 +118,8 @@ export default [
   { ...base, name: 'voice-left', path: '/', steps: [quick, start, say('ready'), say('partial', '아직 말하는 중'),
     { press: 'Escape' }, { expectText: '말한 내용을 넣기 전에 화면이 닫혔어요.' }] },
   { ...base, name: 'voice-unsent', path: '/', steps: [{ measure: page => page.evaluate(() => { navigator.clipboard.writeText = async text => { window.copied = text; }; }) }, quick, start, say('ready'), say('final', '우유 사기'), { wait: 100 }, say('partial', '그리고 빵'),
-    { press: 'Escape' }, { expectText: '말한 내용이 아직 전송되지 않았어요. 복사할 수 있어요.' }, words('복사'), { wait: 300 },
-    { measure: async page => assert.equal(await page.evaluate(() => window.copied), '우유 사기 그리고 빵') }] },
+    { press: 'Escape' }, { expectText: '말한 내용이 아직 전송되지 않았어요. 복사할 수 있어요.' }, tap('복사'), { wait: 300 },
+    { measure: async page => { const copied = await page.evaluate(() => window.copied); assert.ok(copied === '우유 사기 그리고 빵', 'copied: ' + copied); } }] },
   // The shortcuts wait for the words too.
   { ...box, name: 'voice-shortcut', steps: [quick, start, say('ready'), say('final', '우유 사기'), { wait: 100 }, { press: 'Control+Enter' }, { wait: 300 },
     holds('할 일 입력', '우유 사기'), { press: 'Control+Shift+Enter' }, { wait: 300 }, holds('할 일 입력', '우유 사기')] },
