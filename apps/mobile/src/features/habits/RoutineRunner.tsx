@@ -249,6 +249,7 @@ function RoutineRunnerBody({
     });
   });
   const [timerRunning, setTimerRunning] = useState(false);
+  /** Messages stay above it: one over 이번만 건너뛰기 took the tap, and the running timer then checked the habit. */
   // Set when a step ends (`keepsGoing`); a step picked by hand starts from rest again.
   const going = useRef(false);
   // Whole seconds while the timer runs, so the runner renders once a second. The ref keeps the rest for 재개.
@@ -1120,6 +1121,8 @@ function RoutineRunnerBody({
                   <ScrollView
                     horizontal
                     showsHorizontalScrollIndicator={false}
+                    // Only as tall as it is: it took up the room a message left, and moved the timer.
+                    style={styles.track}
                     contentContainerStyle={styles.trackScroll}
                     accessibilityRole="tablist"
                     accessibilityLabel="번갈아 집중 과목 순서">
@@ -1421,6 +1424,8 @@ function RoutineRunnerBody({
               </ScrollView>
             )}
 
+            {/* In the flow: over the timer, 실행 취소 took the tap meant for 일시정지 or 초기화. */}
+            <ToastHost inFlow />
             {/* Thumb-friendly bottom actions: strictly 1 filled accent button */}
             <View style={[styles.footer, { borderTopColor: colors.border }]}>
               {showFinishedView ? (
@@ -1464,7 +1469,6 @@ function RoutineRunnerBody({
             </View>
           </View>
           <PomodoroBreakPopup inModal />
-          <ToastHost />
         </View>
       </GestureHandlerRootView>
     </Modal>
@@ -1495,9 +1499,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.md, borderRadius: radius.pill, borderWidth: 1,
   },
   trackPillLabel: { flexShrink: 1 },
+  track: { flexGrow: 0 },
   stepScroll: {
     flexGrow: 1, paddingHorizontal: space.lg, paddingTop: space.md, paddingBottom: space.xl,
-    gap: space.xl, justifyContent: 'space-between',
+    // From the top, so the timer does not move when a message comes or goes below it.
+    gap: space.xl,
   },
   focusArea: { alignItems: 'center', gap: space.sm, paddingVertical: space.lg },
   restBadge: { width: 76, height: 76, borderRadius: 38, alignItems: 'center', justifyContent: 'center' },

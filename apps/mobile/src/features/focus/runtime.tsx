@@ -251,7 +251,7 @@ const noop = () => {};
 const noopSubscribe = () => noop;
 
 // External aligned 1-second clock store so FocusRuntimeProvider never re-renders on timer ticks;
-// only leaf UI subscribers (FocusTimerDial, FocusLiveTopBar) wake up at 1Hz while a timer is actively running.
+// only leaf UI subscribers (FocusTimerDial) wake up at 1Hz while a timer is actively running.
 let focusClockNow = Date.now();
 let focusClockTicking = false;
 let focusClockTimer: ReturnType<typeof setTimeout> | null = null;

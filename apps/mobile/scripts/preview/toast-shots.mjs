@@ -72,7 +72,89 @@ const copies = { ...mine, 'dayframe-diary-section': 'thought', 'dayframe-diary-e
 const openCopies = { click: { text: '이 날짜의 다른 기록 · 2개' } };
 const newList = (message) => [{ click: { label: '새 목록 만들기' } }, { fill: { label: '목록 이름', value: '여행' } }, { press: 'Enter', noSettle: true }, message];
 
+/** Drags the toast like a finger and lets go. */
+const drag = (dx, dy, from) => ({ measure: async (page) => {
+  const toast = page.locator('[role="alert"]').first();
+  // What follows the finger is inside the alert, which stays where it is (between them the gesture, without a box).
+  const body = toast.locator('> * > *').first();
+  const start = await body.boundingBox();
+  const box = await (from ? toast.locator(`[aria-label="${from}"]`) : toast).boundingBox();
+  const x = box.x + box.width / 2; const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  for (let i = 1; i <= 8; i += 1) { await page.mouse.move(x + dx * i / 8, y + dy * i / 8); await page.waitForTimeout(30); }
+  if (Math.abs(dx) > 60) {
+    const now = await body.boundingBox();
+    assert.ok(Math.abs(now.x - start.x) > 40, 'the toast does not follow the finger');
+  }
+  await page.waitForTimeout(120);
+  await page.mouse.up();
+  await page.waitForTimeout(500);
+}, noSettle: true });
+const toasts = (count) => ({ measure: async (page) => assert.equal(await page.locator('[role="alert"]').count(), count, 'toasts'), noSettle: true });
+/** The task stays done: 실행 취소 was not pressed. */
+const stillDone = { measure: async (page) => assert.equal(await page.locator(`[aria-label="${TASK} 완료"]`).filter({ visible: true }).count(), 0, 'the undo ran'), noSettle: true };
+const plainToast = [{ press: 'r', noSettle: true }, says('새로고침 중이에요.')];
+const tapIt = { measure: async (page) => { await page.locator('[role="alert"]').first().click(); await page.waitForTimeout(500); }, noSettle: true };
+
 export default [
+  ...[['down', 0, 70], ['left', -110, 0], ['right', 110, 0]].flatMap(([way, dx, dy]) => [
+    { name: 'toast-swipe-plain-' + way, path: '/settings', steps: [...plainToast, drag(dx, dy), toasts(0)] },
+    { name: 'toast-swipe-undo-' + way, path: '/', storage: spark, steps: [complete, ...shown, drag(dx, dy), toasts(0), stillDone] },
+  ]),
+  { name: 'toast-swipe-from-undo', path: '/', storage: spark, steps: [complete, ...shown, drag(-110, 0, '실행 취소'), toasts(0), stillDone] },
+  { name: 'toast-swipe-short', path: '/', storage: spark, steps: [complete, ...shown, drag(-30, 0), toasts(1), stillDone, undo] },
+  { name: 'toast-swipe-up', path: '/', storage: spark, steps: [complete, ...shown, drag(0, -70), toasts(1)] },
+  // Up off the button and part of the way back, fast: still above where the finger came down.
+  { name: 'toast-swipe-back', path: '/', storage: spark, steps: [complete, ...shown, { measure: async (page) => {
+    const { x, y } = await page.locator('[role="alert"]').first().boundingBox();
+    await page.mouse.move(x + 30, y + 30);
+    await page.mouse.down();
+    for (let i = 1; i <= 8; i += 1) { await page.mouse.move(x + 30, y + 30 - 8 * i); await page.waitForTimeout(20); }
+    await page.waitForTimeout(150);
+    for (let i = 1; i <= 4; i += 1) await page.mouse.move(x + 30, y - 34 + 12 * i);
+    await page.mouse.up();
+    await page.waitForTimeout(400);
+  }, noSettle: true }, toasts(1)] },
+  // Out to the right and quickly back, past where it began.
+  { name: 'toast-swipe-reversed', path: '/', storage: spark, steps: [complete, ...shown, { measure: async (page) => {
+    const { x, y } = await page.locator('[role="alert"]').first().boundingBox();
+    await page.mouse.move(x + 30, y + 24);
+    await page.mouse.down();
+    for (let i = 1; i <= 8; i += 1) { await page.mouse.move(x + 30 + 10 * i, y + 24); await page.waitForTimeout(20); }
+    await page.waitForTimeout(150);
+    for (let i = 1; i <= 10; i += 1) await page.mouse.move(x + 110 - 10 * i, y + 24);
+    await page.mouse.up();
+    await page.waitForTimeout(400);
+  }, noSettle: true }, toasts(1), stillDone] },
+  // A second finger beside the one on 실행 취소: nothing is pressed and nothing is closed.
+  { name: 'toast-two-fingers', path: '/', storage: spark, steps: [complete, ...shown, { measure: async (page) => {
+    const toast = await page.locator('[role="alert"]').first().boundingBox();
+    const button = await page.getByRole('button', { name: '실행 취소', exact: true }).last().boundingBox();
+    const a = { x: button.x + button.width / 2, y: button.y + 24, id: 1 }; const b = { x: toast.x + 40, y: toast.y + 24, id: 2 };
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+    await touch('touchStart', [a]); await page.waitForTimeout(60);
+    await touch('touchStart', [a, b]); await page.waitForTimeout(60);
+    await touch('touchEnd', [a]); await page.waitForTimeout(60);
+    await touch('touchEnd', []); await page.waitForTimeout(400);
+  }, noSettle: true }, toasts(1), stillDone] },
+  // Another task is checked while the finger is down: its message is not the one being swiped.
+  { name: 'toast-swipe-replaced', path: '/', storage: spark, steps: [complete, ...shown, { measure: async (page) => {
+    const toast = page.locator('[role="alert"]').first();
+    const { x, y } = await toast.boundingBox();
+    await page.mouse.move(x + 30, y + 20);
+    await page.mouse.down();
+    const before = await toast.textContent();
+    const next = page.locator('[role="checkbox"][aria-label$=" 완료"][aria-checked="false"]').filter({ visible: true }).first();
+    await next.evaluate(el => el.click());
+    await page.waitForTimeout(600);
+    assert.notEqual(await toast.textContent(), before, 'the second message did not come');
+    for (let i = 1; i <= 8; i += 1) { await page.mouse.move(x + 30 - 14 * i, y + 20); await page.waitForTimeout(30); }
+    await page.mouse.up();
+    await page.waitForTimeout(400);
+  }, noSettle: true }, toasts(1)] },
+  { name: 'toast-tap-plain', path: '/settings', steps: [...plainToast, tapIt, toasts(0)] },
   { name: 'toast-plain', path: '/settings', steps: [{ press: 'r', noSettle: true }, says('새로고침 중이에요.')] },
   { name: 'toast-none-refresh', path: '/', steps: [{ press: 'r', noSettle: true }, onlySpoken('새로고침 중이에요.')] },
   { name: 'toast-none-list', path: '/inbox', steps: newList(onlySpoken('#여행 목록을 만들었어요.')) },

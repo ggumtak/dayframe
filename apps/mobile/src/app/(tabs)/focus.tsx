@@ -386,7 +386,7 @@ export default function Focus() {
   const {
     running, isPaused, isRunningStopwatch, rest, onBreak, target, activeTarget, durationOverride, effectiveMinutes,
     day, timeZone, todayStats, pomodoroRoundsToday, targetName, pickTargetPending, clearPickTargetPending,
-    setTarget, setDurationOverride, targetMode, setTargetMode, start, startFor, togglePause, extendFiveMin, shortenFiveMin, extendBreak, stop,
+    setTarget, setDurationOverride, targetMode, setTargetMode, start, startFor, togglePause, extendFiveMin, shortenFiveMin, extendBreak, stop, completeFromPill,
     endRest, plan, skipPlan, runningSet, countedSets,
   } = status;
   const prefs = targetMode ? { ...savedPrefs, mode: targetMode } : savedPrefs;
@@ -1046,6 +1046,13 @@ export default function Focus() {
           <ScrollView style={{ maxHeight: menuMaxHeight }}>
             {running && !isRunningStopwatch ? (
               <AdjustRows paused={isPaused} onShorten={fromMenu(shortenFiveMin)} onExtend={fromMenu(extendFiveMin)} />
+            ) : null}
+            {/* 완료 starts the break, and the ring of a habit only checks it in: the two ways to end that do neither. */}
+            {running && linkedHabit ? (
+              <Row icon="check-circle" label="습관 완료" detail="집중도 함께 완료" onPress={fromMenu(() => completeFromPill())} />
+            ) : null}
+            {running && !isRunningStopwatch ? (
+              <Row icon="square" label="기록하고 끝내기" detail="휴식 없이" onPress={fromMenu(() => stop('completed', { skipRest: true }))} />
             ) : null}
             <Row icon="bar-chart-2" label="집중 기록 보기" onPress={fromMenu(openRecords)} />
             {canConfigure ? (
