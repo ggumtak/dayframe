@@ -141,7 +141,7 @@ export function ErrorDetail({ detail, align = 'center' }: { detail: string | nul
 }
 
 export function AiErrorView({ kind, detail, onRetry, onLeave, secondaryAction }: {
-  kind: AiErrorKind; detail?: string | null; onRetry: () => void; onLeave?: () => void;
+  kind: AiErrorKind; detail?: string | null; onRetry?: () => void; onLeave?: () => void;
   secondaryAction?: { label: string; icon?: IconName; onPress: () => void };
 }) {
   const text = AI_ERROR_TEXT[kind];
@@ -152,7 +152,7 @@ export function AiErrorView({ kind, detail, onRetry, onLeave, secondaryAction }:
       action={(
         <View style={{ gap: space.sm, marginTop: space.sm, alignSelf: 'stretch', paddingHorizontal: space.xl }}>
           {KEY_PROBLEMS.includes(kind) ? <Button label="에일리 설정" icon="key" onPress={() => { onLeave?.(); router.push(AI_ROUTES.key); }} /> : null}
-          <Button label="다시 시도" icon="refresh-cw" kind={KEY_PROBLEMS.includes(kind) ? 'secondary' : 'primary'} onPress={onRetry} />
+          {onRetry ? <Button label="다시 시도" icon="refresh-cw" kind={KEY_PROBLEMS.includes(kind) ? 'secondary' : 'primary'} onPress={onRetry} /> : null}
           {secondaryAction ? (
             <Button label={secondaryAction.label} icon={secondaryAction.icon} kind="secondary" onPress={secondaryAction.onPress} />
           ) : null}
