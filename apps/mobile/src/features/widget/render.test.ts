@@ -33,8 +33,9 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   export const requestWidgetUpdate = async ({ widgetName, renderWidget }) => { state.draw(widgetName, renderWidget()); }, recordStorage = { getItem: async () => null, removeItem: async () => {} };
   const noop = () => null, same = props => props;
   export const resolutionWidget = ({ face }) => face;
+  export const cancelOccurrence = async () => { await state.withdraw?.(); };
   export { noop as movedOccurrenceSlot, noop as nextOccurrence, noop as occurrenceFloor, noop as recurrence, noop as setFocusSessionMod, noop as moveFocusEnd, noop as startClosedFocus, noop as endLinkedRest,
-    noop as cancelHabitAlert, noop as cancelOccurrence, noop as cancelAlert, noop as scheduleAlert,
+    noop as cancelHabitAlert, noop as cancelAlert, noop as scheduleAlert,
     same as calendarWidget, noop as focusWidget, same as habitsWidget, noop as quickAddWidget, same as todayWidget, noop as upcomingWidget };
   export const AppState = { addEventListener() {} }, EMPTY_SESSION_MOD = {}, getCalendars = () => [{ timeZone: state.zone ?? 'Asia/Seoul' }];
 `);
@@ -47,6 +48,7 @@ let tap: (text: string) => Promise<void>;
 let send: () => Promise<void>;
 let click: (clickAction: string, clickActionData?: object) => Promise<void>;
 let render: typeof import('./render.ts');
+let widgetAlerts: typeof import('./events.ts').widgetAlerts;
 before(async () => {
   const src = new URL('../../', import.meta.url).href;
   const hooks = registerHooks({ resolve(name, context, next) {
@@ -57,6 +59,7 @@ before(async () => {
   } });
   try {
     render = await import('./render.ts');
+    ({ widgetAlerts } = await import('./events.ts'));
     const { widgetTaskHandler, retryPendingQuickAdds } = render;
     const { ACTIONS } = await import('./names.ts');
     send = retryPendingQuickAdds;
@@ -318,6 +321,23 @@ for (const ended of ['refused', 'done', 'moved'] as const) {
     assert.deepEqual([state.disk.get('dayframe-widget'), updated], [theirs, 0]);
   });
 }
+
+test('an account that leaves while a moved task’s old alert is withdrawn gets no new one', async () => {
+  server();
+  Object.assign(state.api, { task: async () => row('a'), updateTask: async () => row('a') });
+  const alerts: string[] = [], before = widgetAlerts.forTask;
+  widgetAlerts.forTask = async ({ id }) => { alerts.push(id); };
+  try {
+    await click('POSTPONE', { id: 'a', occurrence: '2026-12-29T00:00:00Z' });
+    assert.deepEqual(alerts, ['a']);
+    state.withdraw = render.leaveAccount;
+    await click('POSTPONE', { id: 'a', occurrence: '2026-12-29T00:00:00Z' });
+    assert.deepEqual(alerts, ['a']);
+  } finally {
+    state.withdraw = undefined;
+    widgetAlerts.forTask = before;
+  }
+});
 
 test('a changed time zone reaches the widget although the runtime stays', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-29T12:30:00Z') });

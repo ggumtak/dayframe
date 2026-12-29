@@ -1028,6 +1028,7 @@ async function postponeTask(id: string, occurrence: string, prefs: WidgetRenderP
     if (left()) return;
     const cancelTarget = occurrence || task.due_at;
     if (cancelTarget) await cancelOccurrence(id, cancelTarget);
+    if (left()) return;
     await widgetAlerts.forTask?.(updated).catch(() => {});
     await update((current) => withTask(current, id, updated));
     externalChange();
