@@ -106,7 +106,7 @@ function keepRows(base: unknown, mine: unknown, theirs: unknown, merged: unknown
   return changed || added.length ? [...rows, ...added] : merged;
 }
 
-const insights: Lists = { limits: { text: MAX_INSIGHT_CHARS }, split: (row, texts) => ({ ...row, ...texts }) };
+const insights: Lists = { limits: { text: MAX_INSIGHT_CHARS, moment: MAX_INSIGHT_CHARS, meaning: MAX_INSIGHT_CHARS }, split: (row, texts) => ({ ...row, ...texts }) };
 // A note goes to the to-do made from the template, and the server takes 10,000 letters there.
 const templates: Lists = { limits: { notes: 10_000 }, split: insights.split };
 

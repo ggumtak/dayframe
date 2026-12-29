@@ -1,0 +1,37 @@
+import { hasWriting, lineText } from '../../../../../packages/shared/resolutionLines';
+import { parseRecordDate } from '../../../../../packages/shared/recordDate';
+
+import { activeResolution } from './model';
+import { insights, resolutionLines, resolutionSelection } from './store';
+
+/** What stands beside the day's 다짐 anywhere: on 할 일, a widget or the lock screen. Reads memory only. */
+export interface DailyResolution { id: string; text: string; yesterday: string | null }
+
+export function dayBefore(day: string): string {
+  const date = parseRecordDate(day);
+  if (!date) return '';
+  date.setUTCDate(date.getUTCDate() - 1);
+  return date.toISOString().slice(0, 10);
+}
+
+/** `day`: local YYYY-MM-DD. Null while no 다짐 is chosen. Yesterday's line is there only when it was about this 다짐. */
+export function dailyResolution(day: string): DailyResolution | null {
+  const item = activeResolution(insights.get(), resolutionSelection.get());
+  if (!item) return null;
+  const line = resolutionLines.get()[dayBefore(day)];
+  return { id: item.id, text: item.text, yesterday: line?.resolutionId === item.id && hasWriting(line) ? lineText(line) : null };
+}
+
+const stores = [insights, resolutionSelection, resolutionLines];
+
+export function subscribeDaily(listener: () => void): () => void {
+  const off = stores.map(store => store.subscribe(listener));
+  return () => { off.forEach(stop => stop()); };
+}
+
+/** For a caller that may run before the records are read. Rejects when one can't be read. */
+export async function dailyReady(): Promise<void> {
+  await Promise.all(stores.map(store => store.getWhenReady()));
+}
+
+export const eveningDone = (day: string): boolean => hasWriting(resolutionLines.get()[day]);

@@ -3,7 +3,10 @@ import { test } from 'node:test';
 
 import { canUndoClear, sameSelection, saveInsightDraft } from './resolutionDraft.ts';
 import { mergeRecord } from '../sync/records.ts';
-import { activeResolution, activeResolutionKey, assistantInsights, type Insight, parseInsights, parseSelection, searchInsights, shouldShowInsightSearch, sortInsights } from './model.ts';
+import {
+  activeResolution, activeResolutionKey, assistantInsights, type Insight, insightLink, isVideoLink, parseInsights, parseSelection, patchInsight, searchInsights,
+  sharedWriting, shouldShowInsightSearch, sortInsights,
+} from './model.ts';
 
 const make = (id: string, createdAt: string, extra: Partial<Insight> = {}): Insight =>
   ({ id, kind: 'insight', text: id, createdAt, ...extra });
@@ -134,4 +137,38 @@ test('표시 해제 실행 취소 runs only for the same account while the clear
   assert.ok(!canUndoClear(previous, cleared, { owner: 'me', marker: { id: 'b', at: '2026-12-22T01:00:06.000Z' } }));
   assert.ok(!canUndoClear(previous, cleared, { owner: 'me', marker: { id: null, at: '2026-12-22T01:00:07.000Z' } }));
   assert.ok(!canUndoClear({ id: null, at: previous.at }, cleared, { owner: 'me', marker }));
+});
+
+test('the words beside the text are saved on their own and never make an entry lose something', () => {
+  const opened = make('a', first, { text: '말', moment: '버스에서' });
+  const save = (list: Insight[], draft: Parameters<typeof saveInsightDraft>[2]) => saveInsightDraft(list, opened, draft, () => 'copy', second);
+  assert.deepEqual(save([opened], { text: '말', moment: '버스에서', meaning: ' 천천히 ' }).list, [{ ...opened, meaning: '천천히' }]);
+  const { moment: _, ...bare } = opened;
+  assert.deepEqual(save([opened], { text: '말', moment: '' }).list, [bare]);
+  assert.equal(save([opened], { text: '말', moment: '버스에서' }).separate, false);
+  // A field that was not shown stays, also when only the text is changed.
+  assert.deepEqual(save([opened], '새 말').list, [{ ...opened, text: '새 말' }]);
+  const elsewhere = [{ ...opened, moment: '기차에서' }];
+  assert.deepEqual(save(elsewhere, { text: '새 말', moment: '버스에서' }).list, [{ ...elsewhere[0], text: '새 말' }]);
+  assert.deepEqual(save(elsewhere, { text: '말', moment: '집에서' }),
+    { list: [...elsewhere, { ...opened, id: 'copy', moment: '집에서', createdAt: second }], separate: true });
+  assert.deepEqual(save(elsewhere, { text: '말', moment: '' }).list, elsewhere);
+  assert.deepEqual(patchInsight({ ...opened, link: 'https://a.b/c' }, { link: 'not a link', text: '' }), opened);
+  assert.deepEqual(searchInsights([opened], '버스 말'), [opened]);
+  assert.deepEqual(parseInsights(JSON.stringify([{ ...opened, moment: 1, later: 2 }])), [{ ...bare, later: 2 }]);
+});
+
+test('two devices that wrote beside the same 깨달음 keep both, and an older app keeps the fields it does not know', () => {
+  const base = [{ ...make('a', first, { text: '말' }) }], key = 'dayframe-insights-v1';
+  const merge = (mine: object, theirs: object) => mergeRecord(key, base as never, [{ ...base[0], ...mine }] as never, [{ ...base[0], ...theirs }] as never);
+  assert.deepEqual(merge({ moment: '버스에서' }, { meaning: '천천히' }), [{ ...base[0], meaning: '천천히', moment: '버스에서' }]);
+});
+
+test('what another app shares is split into its words and its address', () => {
+  assert.deepEqual(sharedWriting('https://youtu.be/abc?si=1'), { text: '', link: 'https://youtu.be/abc?si=1' });
+  assert.deepEqual(sharedWriting('좋은 말\r\nhttps://www.youtube.com/watch?v=1\u0000'), { text: '좋은 말', link: 'https://www.youtube.com/watch?v=1' });
+  assert.deepEqual(sharedWriting('그냥 글'), { text: '그냥 글' });
+  assert.equal(sharedWriting('https://a.b/1 https://a.b/2').link, undefined);
+  assert.equal(insightLink('javascript:alert(1)'), undefined);
+  assert.ok(isVideoLink('https://m.youtube.com/watch?v=1') && !isVideoLink('https://notyoutube.com/x'));
 });

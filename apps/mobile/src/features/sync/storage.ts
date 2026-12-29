@@ -2,6 +2,7 @@ import { meditationPages } from '../meditation/state.ts';
 import {
   feedbackDomain, importedFeedback, parseFeedback, receiveFeedback, type SentFeedback,
 } from '../../../../../packages/shared/scheduleFeedback.ts';
+import { resolutionLinesKey } from '../../../../../packages/shared/resolutionLines.ts';
 import { bucketDiskKey, bucketRecord, type BucketState, loadBucket, receiveBucket } from '../bucket/state.ts';
 import { memoCopies } from '../diary/weeklyMemo.ts';
 
@@ -76,8 +77,8 @@ interface Replica {
 }
 
 const allowed = new Set(recordKeys);
-const preserveIfMissing = new Set([weeklyMemoKey, legacyMemoCopiesKey, mistakeMemoKey, activeResolutionKey, feedbackDomain]);
-const appliedDomains = new Set([rewriteKey, weeklyMemoKey, legacyMemoCopiesKey, activeResolutionKey, feedbackDomain, taskAppsKey, taskPomosKey].filter(key => allowed.has(key)));
+const preserveIfMissing = new Set([weeklyMemoKey, legacyMemoCopiesKey, mistakeMemoKey, activeResolutionKey, feedbackDomain, resolutionLinesKey]);
+const appliedDomains = new Set([rewriteKey, weeklyMemoKey, legacyMemoCopiesKey, activeResolutionKey, feedbackDomain, resolutionLinesKey, taskAppsKey, taskPomosKey].filter(key => allowed.has(key)));
 const needsAppliedMarker = (key: string) => appliedDomains.has(domainOf(key));
 const ownerKey = 'account-sync/mirror-owner';
 const basePrefix = (id: string) => 'account-sync/base/' + id + '/';
@@ -85,9 +86,9 @@ const shadow = (id: string, key: string) => 'account-sync/local/' + id + '/' + k
 const unreadableKey = (id: string) => 'account-sync/unreadable/' + id;
 const quarantinePrefix = (id: string, key: string) => 'account-sync/quarantine/' + id + '/' + key + '/';
 const sentKey = (id: string) => 'account-sync/sent/' + id;
-// Older builds change mirror-owner without moving records they don't know. Keep the resolution and schedule
+// Older builds change mirror-owner without moving records they don't know. Keep the resolution, its lines and schedule
 // feedback, and what a task opens and its 뽀모도로, in their owner's shadow even while signed in, using the normal wire key in memory.
-const scopedKeys = [feedbackDomain, taskAppsKey, taskPomosKey];
+const scopedKeys = [feedbackDomain, taskAppsKey, taskPomosKey, resolutionLinesKey];
 export const ownerKeys: ReadonlySet<string> = new Set([activeResolutionKey, ...scopedKeys]);
 const mirrorKeys = recordKeys.filter(key => !ownerKeys.has(key));
 const diskKey = (id: string, key: string) => ownerKeys.has(key) ? shadow(id, key) : key;

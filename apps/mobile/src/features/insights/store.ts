@@ -4,10 +4,16 @@ import { createLocalStore } from '@/lib/localStore';
 import { warnLocalWrite } from '@/lib/toast';
 
 import {
-  activeResolution, activeResolutionKey, type Insight, type InsightKind, MAX_INSIGHT_CHARS,
+  hydrateLines, type LineWriting, parseLines, type ResolutionLines, resolutionLinesKey, writeLine,
+} from '../../../../../packages/shared/resolutionLines';
+
+import {
+  activeResolution, activeResolutionKey, type Insight, type InsightExtras, insightExtras, type InsightKind, MAX_INSIGHT_CHARS,
   nextSelection, parseInsights, parseSelection, type ResolutionSelection,
 } from './model';
-import { canUndoClear, type InsightPatch, patchInsight, type ResolutionTarget, sameSelection, saveInsightDraft } from './resolutionDraft';
+import {
+  canUndoClear, type InsightPatch, type InsightWriting, patchInsight, type ResolutionTarget, sameSelection, saveInsightDraft,
+} from './resolutionDraft';
 
 export const INSIGHTS_KEY = 'dayframe-insights-v1';
 
@@ -19,10 +25,10 @@ export const insights = createLocalStore<Insight[]>({
 });
 
 /** Saves a new entry and returns it, or null for empty text. */
-export function addInsight(kind: InsightKind, text: string): Insight | null {
+export function addInsight(kind: InsightKind, text: string, extras: InsightExtras = {}): Insight | null {
   const body = text.trim().slice(0, MAX_INSIGHT_CHARS);
   if (!body) return null;
-  const item: Insight = { id: uuid(), kind, text: body, createdAt: new Date().toISOString() };
+  const item: Insight = { id: uuid(), kind, text: body, createdAt: new Date().toISOString(), ...insightExtras(extras) };
   insights.set((list) => [...list, item]);
   return item;
 }
@@ -81,7 +87,25 @@ export function clearResolution(expected: ResolutionSelection): (() => boolean) 
   };
 }
 
-export function saveInsightText(opened: Insight, draft: string, patch?: Pick<InsightPatch, 'pinned' | 'kind'>): boolean {
+/** 오늘의 한 줄, one a day. Synced by day like the schedule feedback. */
+export const resolutionLines = createLocalStore<ResolutionLines>({
+  key: resolutionLinesKey, initial: {}, accountScoped: true, parse: raw => parseLines(JSON.parse(raw)), mergeOnHydrate: hydrateLines,
+  onError: warnLocalWrite,
+});
+
+/** Empty texts clear the day. Returns its 실행 취소, which leaves a line changed since alone. */
+export function saveLine(day: string, writing: LineWriting): () => boolean {
+  const owner = claimedAccountId(), before = resolutionLines.get()[day];
+  resolutionLines.set(map => writeLine(map, day, writing));
+  const saved = resolutionLines.get()[day];
+  return () => {
+    if (claimedAccountId() !== owner || resolutionLines.get()[day]?.at !== saved?.at) return false;
+    resolutionLines.set(map => writeLine(map, day, before ?? { ...writing, situation: '', action: '' }));
+    return true;
+  };
+}
+
+export function saveInsightText(opened: Insight, draft: string | InsightWriting, patch?: Pick<InsightPatch, 'pinned' | 'kind'>): boolean {
   let separate = false;
   insights.set(list => {
     const saved = saveInsightDraft(list, opened, draft, uuid, new Date().toISOString(), patch);

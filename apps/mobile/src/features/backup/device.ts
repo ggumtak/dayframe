@@ -4,6 +4,7 @@ import { parseRecordDate } from '../../../../../packages/shared/recordDate.ts';
 import {
   addFeedbackCopies, cleanFeedbacks, feedbackDomain, parseFeedback,
 } from '../../../../../packages/shared/scheduleFeedback.ts';
+import { cleanLines, importLine, parseLine, resolutionLinesKey } from '../../../../../packages/shared/resolutionLines.ts';
 import { emptySteps, isStepKey, readSteps, unionSteps } from '../../../../../packages/shared/habitSteps.ts';
 import { MAX_MESSAGES_PER_ROOM, MAX_ROOMS, parseAskChatState } from '../ai/askChatModel.ts';
 import { currentModel } from '../ai/models.ts';
@@ -16,7 +17,7 @@ import { normalizeFocusPrefs } from '../focus/model.ts';
 import { isGrowthKey, readPage } from '../growth/model.ts';
 import { exportPages, importPage, type Book } from '../growth/state.ts';
 import { importSteps, type StepBook } from '../habitSteps/state.ts';
-import { activeResolutionKey, parseInsights, parseSelection } from '../insights/model.ts';
+import { activeResolutionKey, insightExtras, parseInsights, parseSelection } from '../insights/model.ts';
 import { exportNotes, importNotes, isNoteKey, type NoteBook, readNote } from '../notes/state.ts';
 import { isPlanningDraftKey, isPlanningExtraKey, readPlanningDraft, readPlanningExtra } from '../planning/extras.ts';
 import { isPlanningKey, readPlanning } from '../planning/state.ts';
@@ -154,6 +155,10 @@ const notes: Record<string, (raw: string) => object | undefined> = {
     const map = cleanFeedbacks(JSON.parse(raw));
     return Object.keys(map).length ? map : undefined;
   },
+  [resolutionLinesKey]: raw => {
+    const map = cleanLines(JSON.parse(raw));
+    return Object.keys(map).length ? map : undefined;
+  },
   [rewriteKey]: raw => {
     const rewrites = parseRewriteMap(raw);
     return Object.keys(rewrites).length ? rewrites : undefined;
@@ -199,8 +204,8 @@ const lists: Record<string, (v: Json[], raw: string) => unknown[]> = {
   'dayframe-routine-durations-v1': normalizeDurations,
   'dayframe-pomodoro-rotations-v1': v => normalizeRotationGroups(v).map(g => ({ ...g, items: g.items.map(subject) })),
   'dayframe-saved-filters-v1': (_, raw) => parseSavedFilters(raw),
-  'dayframe-insights-v1': (_, raw) => parseInsights(raw).map(({ id, kind, text, createdAt, pinned }) =>
-    ({ id, kind, text, createdAt, ...(pinned === true ? { pinned } : {}) })),
+  'dayframe-insights-v1': (_, raw) => parseInsights(raw).map(({ id, kind, text, createdAt, pinned, ...rest }) =>
+    ({ id, kind, text, createdAt, ...(pinned === true ? { pinned } : {}), ...insightExtras(rest) })),
   'dayframe-break-ideas-v1': v => v.filter(object).filter(item => text(item.id) && text(item.text)).map(item => pick(item, ['id', 'text'])),
   'dayframe-checklist-templates': v => v.filter(object).filter(t => text(t.id) && text(t.title) && Array.isArray(t.items)).map(t => ({
     ...pick(t, ['id', 'title', 'icon', 'notes']), items: strings(t.items), tags: Array.isArray(t.tags) ? strings(t.tags) : undefined,
@@ -351,6 +356,9 @@ function mergeRows(key: string, local: Json, incoming: Json): Json {
       // The file's text joins the copies. It never replaces a text, a clear or a copy kept here.
       const here = parseFeedback(id, prior), there = parseFeedback(id, next);
       if (here && there) merged[id] = addFeedbackCopies(here, [...there.otherTexts ?? [], there.content]);
+    } else if (key === resolutionLinesKey) {
+      const here = parseLine(id, prior), there = parseLine(id, next);
+      if (here && there) merged[id] = importLine(here, there) as unknown as Json;
     } else if (key === rewriteKey) {
       const here = parseRewriteDay(id, prior);
       const there = parseRewriteDay(id, next);

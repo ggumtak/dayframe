@@ -38,6 +38,7 @@ import { deviceTimeZone, logicalToday } from '@/lib/dates';
 import { reloadAccountLocalStores } from '@/lib/localStore';
 import type { HabitLog } from '@/lib/shared';
 
+import { resolutionLinesKey } from '../../../../../packages/shared/resolutionLines';
 import { feedbackDomain } from '../../../../../packages/shared/scheduleFeedback';
 import { mergeDevice, planStepImport } from './device';
 import { type BackupFile, type BackupServerData, buildBackup, isDeviceStoreKey } from './format';
@@ -103,7 +104,7 @@ async function deviceData(owner: string): Promise<Record<string, string>> {
 }
 
 // The diary is asked by itself (`readyDiary`), day by day.
-const writing = [rewriteKey, 'dayframe-mistake-notes-v1', mistakeMemoKey, weeklyMemoKey, feedbackDomain, 'dayframe-insights-v1'];
+const writing = [rewriteKey, 'dayframe-mistake-notes-v1', mistakeMemoKey, weeklyMemoKey, feedbackDomain, resolutionLinesKey, 'dayframe-insights-v1'];
 
 /** Whether any other writing on this device is broken or incomplete: such a row is left out of the file. */
 async function writingLost(): Promise<boolean> {
