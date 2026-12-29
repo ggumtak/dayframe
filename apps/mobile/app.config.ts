@@ -101,7 +101,9 @@ const config: ExpoConfig = {
     ['expo-localization', { supportedLocales: { android: ['ko'] } }],
     ['expo-font', {
       android: {
-        fonts: [{
+        // The 다짐's 명조 goes to assets/fonts, where the app, its widget and the lock screen picture all read it
+        // (scripts/font/myeongjo.mjs).
+        fonts: ['./assets/fonts/DayframeMyeongjo.ttf', {
           fontFamily: 'Pretendard',
           fontDefinitions: [
             { path: './assets/fonts/Pretendard-Regular.otf', weight: 400 },
