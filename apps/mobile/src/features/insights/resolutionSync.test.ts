@@ -152,3 +152,39 @@ test('another account and an older app never take or delete the lines', async ()
   await one.restart('a', 'b');
   assert.equal(await text(one), '나는 내 것');
 });
+
+test('a day that can no longer be read stays as it is, never goes over the good one, and a missing line is no removal', async () => {
+  const host = server(), label = name('one'), one = await phone(label), disk = disks[label];
+  await one.write({ action: '하나' });
+  await one.sync(host);
+  const good = structuredClone(host.rows.get(key)!), stored = [...disk.keys()].find(at => at.includes(resolutionLinesKey) && disk.get(at)!.includes('하나') && disk.get(at)!.includes(day))!;
+  assert.ok(stored);
+  // Every copy of the record on this phone loses its time. The acknowledged row is another record.
+  const broken = (raw: string) => raw.replace(/"at":"[^"]+"/, '"at":"어제"');
+  const record = await one.storage.recordStorage.getItem(resolutionLinesKey);
+  for (const [at, raw] of disk) if (raw === record) disk.set(at, broken(raw));
+  await one.restart('a', 'a');
+  await one.sync(host);
+  assert.deepEqual(host.rows.get(key), good, 'the server keeps the writing');
+  // Another day written beside it leaves it alone too.
+  await one.storage.recordStorage.setItem(resolutionLinesKey, JSON.stringify(writeLine(await one.read(), '2026-12-27', null, { resolutionId: 'r', situation: '', action: '둘', kept: true }, 'x')));
+  await one.sync(host);
+  assert.deepEqual(host.rows.get(key), good);
+  assert.equal(say(host.rows.get(resolutionLinesKey + '/2026-12-27')!.payload), '나는 둘');
+
+  // A sibling this phone lost without a mark comes back from the server; only a clear takes it off.
+  const pair = server(), two = await phone(name('two')), three = await phone(name('three'));
+  await two.write({ action: '하나' });
+  await two.sync(pair);
+  await three.write({ action: '둘' });
+  await three.sync(pair);
+  await two.sync(pair);
+  const map = await two.read();
+  await two.storage.recordStorage.setItem(resolutionLinesKey, JSON.stringify({ [day]: { edits: map[day].edits.slice(1) } }));
+  await two.sync(pair);
+  assert.equal(pair.rows.get(key)!.payload.edits.length, 2);
+  assert.deepEqual(await two.read(), map);
+  await two.write({});
+  await two.sync(pair);
+  assert.equal(dayLines(pair.rows.get(key)!.payload).length, 1);
+});

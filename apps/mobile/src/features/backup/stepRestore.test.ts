@@ -31,7 +31,8 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   export const recordDisk = { getAllKeys: () => Object.keys(state.stored ?? {}), multiGet: () => Object.entries(state.stored ?? {}), getStrict: () => null, setItem: (k,v) => state.device[k] = v },
     restoreRecord = (_,k,prev,v) => state.device[k] = v, restorePreference = restoreRecord,
     preferenceKeys = [], recordKeys = [], diaryKey = 'diary', rewriteKey = 'rewrite',
-    mistakeMemoKey = 'mistake memo', weeklyMemoKey = 'weekly memo', feedbackDomain = 'feedback', resolutionLinesKey = 'lines';
+    mistakeMemoKey = 'mistake memo', weeklyMemoKey = 'weekly memo', feedbackDomain = 'feedback', resolutionLinesKey = 'lines',
+    unpack = none, brokenDay = () => false;
   export const backupApi = () => ({ me: () => null, habits: () => state.live.habits, projects: empty, sections: empty,
     tasks: empty, taskTags: empty, tags: empty, completionsSince: empty, focusSessions: empty, habitLogs: empty,
     insert: (table, rows) => state.sent[table] = rows });

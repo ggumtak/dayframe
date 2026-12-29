@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  cleanLines, dayLines, hydrateLines, importLineDay, type LineDay, lineText, type LineWriting, linesOf, mergeLineDays, parseLines,
+  dayLines, hydrateLines, importLineDay, type LineDay, lineText, type LineWriting, linesOf, mergeLineDays, parseLines,
   resolutionLinesKey, writeLine,
 } from '../../../../../packages/shared/resolutionLines.ts';
 import { mergeDevice, sanitizeDevice } from '../backup/device.ts';
@@ -173,8 +173,8 @@ test('a backup carries lines and the fields beside a 깨달음', () => {
   assert.deepEqual(JSON.parse(file[resolutionLinesKey]), { [day]: a });
   assert.deepEqual(JSON.parse(file['dayframe-insights-v1']), [insight, { id: 'j', kind: 'resolve', text: '말', createdAt: at }]);
   assert.equal(sanitizeDevice({ [resolutionLinesKey]: '{}' })[resolutionLinesKey], undefined);
-  assert.deepEqual(JSON.parse(mergeDevice({}, file)[resolutionLinesKey]), { [day]: a });
-  assert.deepEqual(cleanLines({ [day]: { edits: [{ ...a.edits[0], action: '나\u0000' }] } })[day].edits[0].action, '나');
+  // Always as new edits of its own, also into an empty phone.
+  assert.deepEqual(JSON.parse(mergeDevice({}, file)[resolutionLinesKey]), { [day]: { edits: [{ ...a.edits[0], id: 'file-a' }] } });
 });
 
 test('restoring never replaces, clears or drops a line of this phone, and fills only what is empty', () => {
@@ -204,6 +204,49 @@ test('restoring never replaces, clears or drops a line of this phone, and fills 
   assert.deepEqual(mergeDevice({ [resolutionLinesKey]: written }, file), {});
 });
 
+test('a line changed offline and restored on an empty phone never takes the older one off the server', () => {
+  const a = first('a', say('', '하나')), b = edit(a, 'b', say('', '둘'));
+  const file = sanitizeDevice({ [resolutionLinesKey]: JSON.stringify({ [day]: b }) });
+  for (const here of [{}, { [resolutionLinesKey]: '{}' }] as Record<string, string>[]) {
+    const restored = parseLines(JSON.parse(mergeDevice(here, file)[resolutionLinesKey]))[day];
+    assert.deepEqual([restored.gone, restored.edits[0].from], [undefined, undefined]);
+    assert.deepEqual(texts(both(a, restored)).sort(), ['나는 둘', '나는 하나']);
+  }
+  // Two phones changed one blank each: what the file says is the joined sentence, not its two halves.
+  const c = first('c', say('가', '나')), joined = both(edit(c, 'd', say('다', '나')), edit(c, 'e', say('가', '라')));
+  assert.deepEqual(texts(joined), ['다 때, 나는 라']);
+  const halves = sanitizeDevice({ [resolutionLinesKey]: JSON.stringify({ [day]: joined }) });
+  const beside = parseLines(JSON.parse(mergeDevice({ [resolutionLinesKey]: JSON.stringify({ [day]: a }) }, halves)[resolutionLinesKey]))[day];
+  assert.deepEqual(texts(beside).sort(), ['나는 하나', '다 때, 나는 라']);
+});
+
+test('restored lines and the choice follow their 다짐 to the ID it gets here', () => {
+  const list = 'dayframe-insights-v1', chosen = 'dayframe-active-resolution-v1', at = '2026-12-01T00:00:00.000Z';
+  const item = { id: 'r', kind: 'resolve', text: '천천히', createdAt: at }, other = { ...item, id: 's', text: '물 마시기' };
+  const file = sanitizeDevice({ [list]: JSON.stringify([item, other]), [chosen]: JSON.stringify({ id: 'r', at }),
+    [resolutionLinesKey]: JSON.stringify({ [day]: both(first('a', say('가', '나')), first('b', say('', '셋', { resolutionId: 's' }))) }) });
+  const here = { [list]: JSON.stringify([{ ...item, kind: 'insight', text: '여기서 고친 말' }]) };
+  const written = mergeDevice(here, file), items = JSON.parse(written[list]) as { id: string; text: string }[];
+  const own = items.find(row => row.text === '천천히')!.id;
+  assert.notEqual(own, 'r');
+  assert.equal(JSON.parse(written[chosen]).id, own);
+  assert.deepEqual(dayLines(parseLines(JSON.parse(written[resolutionLinesKey]))[day]).map(line => [line.resolutionId, line.action]).sort(), [[own, '나'], ['s', '셋']].sort());
+  // Restored once more it finds its way again and adds nothing.
+  assert.deepEqual(mergeDevice({ ...here, ...written }, file), {});
+});
+
+test('no letter the server refuses gets in from a file, in a text or an ID', () => {
+  const bad = '\u0000\ud800', list = 'dayframe-insights-v1', chosen = 'dayframe-active-resolution-v1', at = '2026-12-01T00:00:00.000Z';
+  const file = sanitizeDevice({
+    [list]: JSON.stringify([{ id: 'r' + bad, kind: 'resolve', text: '말' + bad, createdAt: at, moment: '곳' + bad, meaning: bad + '뜻' }]),
+    [chosen]: JSON.stringify({ id: 'r' + bad, at }),
+    [resolutionLinesKey]: JSON.stringify({ [day]: { edits: [{ ...first('a', say('가')).edits[0], id: 'a' + bad, resolutionId: 'r' + bad, from: ['x' + bad], since: { situation: 'x' + bad } }] } }),
+  });
+  assert.deepEqual(Object.keys(file).sort(), [chosen, list, resolutionLinesKey].sort());
+  assert.doesNotMatch(Object.values(file).join(), /\\u0000|\\ud800|\u0000/i);
+  assert.deepEqual([JSON.parse(file[chosen]).id, JSON.parse(file[list])[0].id, JSON.parse(file[resolutionLinesKey])[day].edits[0].resolutionId], ['r', 'r', 'r']);
+});
+
 test('restoring fills the empty fields of a 깨달음 that is here and keeps a different one beside it', () => {
   const key = 'dayframe-insights-v1', bare = { id: 'i', kind: 'insight', text: '말', createdAt: '2026-12-01T00:00:00.000Z' };
   const full = { ...bare, moment: '버스에서', meaning: '천천히', link: 'https://youtu.be/x' };
@@ -227,4 +270,5 @@ test('the lines of one 다짐, oldest first', () => {
   const map = { '2026-12-27': a, '2026-12-21': a, '2026-12-20': a, '2026-12-25': other, '2026-12-26': edit(a, 'x', say('', '')) };
   assert.deepEqual(linesOf(map, 'r', '2026-12-21').map(row => row.day), ['2026-12-21', '2026-12-27']);
   assert.equal(linesOf(map, 'r').length, 3);
+  assert.deepEqual(linesOf(map, 'r', '2026-12-20', '2026-12-21').map(row => row.day), ['2026-12-20', '2026-12-21']);
 });

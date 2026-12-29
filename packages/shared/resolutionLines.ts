@@ -57,6 +57,12 @@ function parseEdit(value: unknown): LineEdit[] {
     ...(parents.length ? { from: parents } : {}), ...(Object.keys(kept).length ? { since: kept } : {}) }];
 }
 
+/** A line kept outside its day. */
+export function readLine(value: unknown): ResolutionLine | null {
+  const [edit] = parseEdit(value), own = edit && ids((value as Record<string, unknown>).ids);
+  return own?.length ? { ...edit, ids: own } : null;
+}
+
 /** The one form of a row: dead edits left out, the rest by ID, `gone` only what no live edit names. */
 function dayOf(edits: LineEdit[], dead: Set<string>): LineDay {
   const live = new Map<string, LineEdit>();
@@ -76,6 +82,13 @@ export function parseLineDay(day: string, value: unknown): LineDay | null {
   const edits = value.edits.flatMap(parseEdit), gone = 'gone' in value ? ids(value.gone) : [];
   return dayOf(edits, new Set(deadOf({ edits, gone })));
 }
+
+/** Whether all of a stored day can be read. One that can't must not pass for a day with less written on it. */
+export const isLineDay = (day: string, value: unknown): boolean => {
+  const { edits, gone } = (value ?? {}) as Partial<Record<keyof LineDay, unknown>>;
+  const areIds = (list: unknown) => list === undefined || (Array.isArray(list) && list.every(isId));
+  return !!parseRecordDate(day) && Array.isArray(edits) && areIds(gone) && edits.every(edit => parseEdit(edit).length && areIds(edit.from));
+};
 
 export function parseLines(value: unknown): ResolutionLines {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
@@ -167,20 +180,21 @@ export function lineText({ situation, action, kept }: Pick<LineWriting, 'situati
   return first && second ? first + ', ' + second : first || second;
 }
 
+const snapshot = ({ id, resolutionId, situation, action, kept, at }: LineEdit): LineEdit => ({ id, resolutionId, situation, action, kept, at });
+
 /**
- * From a backup file: never replaces, clears or drops a line here. An empty blank of the same line is filled, and other
- * writing stands beside it. The names it gives are the same for the same file, so restoring twice adds nothing.
+ * From a backup file: never replaces, clears or drops a line here or on the server. An empty blank of the same line is
+ * filled, and other writing stands beside it as a new edit that came from none. The names it gives are the same for the
+ * same file, so restoring twice adds nothing.
  */
 export function importLineDay(here: LineDay, file: LineDay): LineDay {
   let row = here;
-  for (const theirs of file.edits.filter(hasWriting)) {
-    if (row.edits.some(edit => edit.id === theirs.id)) continue;
+  for (const theirs of dayLines(file)) {
     const own = dayLines(row).find(line => line.resolutionId === theirs.resolutionId
       && BLANKS.some(blank => line[blank].trim() && sameBlank(line, theirs, blank))
       && BLANKS.every(blank => !line[blank].trim() || !theirs[blank].trim() || sameBlank(line, theirs, blank)));
-    const { from: _from, since: _since, ...copy } = theirs;
     if (!own) {
-      row = mergeLineDays(row, { edits: [{ ...copy, id: 'file-' + theirs.id }] });
+      row = mergeLineDays(row, { edits: [{ ...snapshot(theirs), id: 'file-' + theirs.id }] });
       continue;
     }
     const filled = { ...own, situation: own.situation.trim() ? own.situation : theirs.situation,
@@ -190,18 +204,16 @@ export function importLineDay(here: LineDay, file: LineDay): LineDay {
   return row;
 }
 
-/** What a backup file may hold: written days only, and nothing the server would refuse. */
+/** What a backup file holds: what the written days say, not how they came about. */
 export function cleanLines(value: unknown): ResolutionLines {
   return Object.fromEntries(Object.entries(parseLines(value)).flatMap(([day, row]) => {
-    const edits = row.edits.filter(hasWriting).map(({ id, resolutionId, situation, action, kept, at, from, since }) => ({
-      id: cleanFeedbackText(id), resolutionId: cleanFeedbackText(resolutionId), situation: cleanFeedbackText(situation), action: cleanFeedbackText(action), kept, at,
-      ...(from && { from }), ...(since && { since }) }));
-    return edits.length ? [[day, { edits }]] : [];
+    const edits = dayLines(row).map(snapshot);
+    return edits.length ? [[day, dayOf(edits, new Set())]] : [];
   }));
 }
 
-/** What was written for one 다짐 from `first` on, oldest first; all of it without one. */
-export function linesOf(map: ResolutionLines, resolutionId: string, first = ''): { day: string; line: ResolutionLine }[] {
-  return Object.keys(map).filter(day => day >= first).sort()
+/** What was written for one 다짐 from `first` to `last`, oldest first; all of it without them. */
+export function linesOf(map: ResolutionLines, resolutionId: string, first = '', last = '9'): { day: string; line: ResolutionLine }[] {
+  return Object.keys(map).filter(day => day >= first && day <= last).sort()
     .flatMap(day => dayLines(map[day]).filter(line => line.resolutionId === resolutionId).map(line => ({ day, line })));
 }

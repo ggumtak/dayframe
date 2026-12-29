@@ -27,7 +27,7 @@ import { exportWorkouts, importWorkout, isWorkoutKey } from '@/features/workout/
 import { exportPrograms, isProgramBackupKey, restoreProgramBackup } from '@/features/workout/program/backup';
 import { exportSkin, importSkin, isSkinKey, skinKey } from '@/features/skin/state';
 import { recordDisk } from '@/features/sync/disk';
-import { diaryKey, mistakeMemoKey, recordKeys, rewriteKey, weeklyMemoKey } from '@/features/sync/records';
+import { brokenDay, diaryKey, mistakeMemoKey, recordKeys, rewriteKey, unpack, weeklyMemoKey } from '@/features/sync/records';
 import {
   accessNotes, notesProtection, accessEbooks, ebookProtection, accessSteps, stepProtection, accessGrowth, accessMeditation, accessPlanning, accessPlanningDrafts, accessPlanningExtras, accessReading, accessSkin, accessWorkoutPair, accessWorkouts,
   ownerKeys, recordStorage, restoreRecord, saveRecordEdits,
@@ -112,6 +112,7 @@ async function writingLost(): Promise<boolean> {
     try {
       const raw = await recordStorage.getWhole(key);
       if (raw !== null) JSON.parse(raw);
+      if (Object.entries(unpack(key, raw)).some(([day, value]) => brokenDay(day, value))) return true;
     } catch {
       return true;
     }

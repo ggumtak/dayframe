@@ -2,7 +2,7 @@ import { meditationKey, readMeditation } from '../meditation/state.ts';
 import { parseTaskPomo } from '../../../../../packages/shared/taskPomodoro.ts';
 import { parseRecordDate } from '../../../../../packages/shared/recordDate.ts';
 import {
-  addFeedbackCopies, cleanFeedbacks, feedbackDomain, parseFeedback,
+  addFeedbackCopies, cleanFeedbackText, cleanFeedbacks, feedbackDomain, parseFeedback,
 } from '../../../../../packages/shared/scheduleFeedback.ts';
 import { cleanLines, importLineDay, parseLineDay, resolutionLinesKey } from '../../../../../packages/shared/resolutionLines.ts';
 import { emptySteps, isStepKey, readSteps, unionSteps } from '../../../../../packages/shared/habitSteps.ts';
@@ -218,7 +218,12 @@ export function transferableDeviceKey(key: string): boolean {
   return key === meditationKey || key === askChatKey || key === mistakeMemoKey || [plain, preferences, notes, maps, lists].some(group => Object.hasOwn(group, key));
 }
 
+const INSIGHTS_KEY = 'dayframe-insights-v1';
+/** Checked by the server letter by letter: one it refuses, in a text or an ID, would hold up every sync. */
+const written = new Set([INSIGHTS_KEY, activeResolutionKey, resolutionLinesKey]);
+
 function sanitize(key: string, raw: string): string | null | undefined {
+  if (written.has(key)) raw = JSON.stringify(JSON.parse(raw, (_, value) => text(value) ? cleanFeedbackText(value) : value));
   if (plain[key]) return plain[key](raw) ? raw : null;
   // Avoid a second whole-map parse of the largest values.
   if (notes[key]) return JSON.stringify(notes[key](raw));
@@ -319,20 +324,35 @@ function append(local: Json[], incoming: Json[], limit = Infinity): Json[] {
   return result;
 }
 
+/** `row` says all that `item` does. */
+const holds = (row: Json | undefined, item: Row): row is Row =>
+  row !== undefined && object(row) && row.text === item.text && INSIGHT_EXTRAS.every(name => !item[name] || row[name] === item[name]);
+
+/** The file's 다짐 that got another ID here, because its own says something else on this phone. */
+function movedInsights(here: string | undefined, file: string | undefined): Map<Json, string> {
+  try {
+    const incoming = (JSON.parse(file ?? '[]') as Json[]).filter(object), result = importInsights(JSON.parse(here ?? '[]') as Json[], incoming);
+    const byId = new Map(result.map(row => [object(row) ? row.id : null, row]));
+    return new Map(incoming.flatMap(item => {
+      const at = holds(byId.get(item.id), item) ? undefined : result.find(row => holds(row, item));
+      return at !== undefined && object(at) ? [[item.id, String(at.id)]] : [];
+    }));
+  } catch { return new Map(); }
+}
+
 /**
  * A 깨달음 that is here and in the file: what was not written here is filled in. Words that differ stay as they are, and
  * the file's stand beside them as an entry of their own, the same one each time.
  */
 function importInsights(local: Json[], incoming: Json[]): Json[] {
   const result = [...local];
-  const has = (row: Json, item: Row) => object(row) && row.text === item.text && INSIGHT_EXTRAS.every(name => !item[name] || row[name] === item[name]);
   for (const item of incoming.filter(object)) {
     const at = result.findIndex(row => object(row) && row.id === item.id), here = result[at];
     if (!object(here)) result.push(item);
     else if (here.text === item.text && INSIGHT_EXTRAS.every(name => !here[name] || !item[name] || here[name] === item[name])) {
       const fill = INSIGHT_EXTRAS.filter(name => !here[name] && item[name]);
       if (fill.length) result[at] = { ...here, ...Object.fromEntries(fill.map(name => [name, item[name]])) };
-    } else if (!result.some(row => has(row, item))) {
+    } else if (!result.some(row => holds(row, item))) {
       const { pinned: _pinned, ...copy } = item;
       let id = 'file-' + String(item.id);
       while (result.some(row => object(row) && row.id === id)) id += '-2';
@@ -343,7 +363,7 @@ function importInsights(local: Json[], incoming: Json[]): Json[] {
 }
 
 function mergeRows(key: string, local: Json, incoming: Json): Json {
-  if (key === 'dayframe-insights-v1' && Array.isArray(local) && Array.isArray(incoming)) return importInsights(local, incoming);
+  if (key === INSIGHTS_KEY && Array.isArray(local) && Array.isArray(incoming)) return importInsights(local, incoming);
   if (Array.isArray(local) && Array.isArray(incoming)) {
     const limit = key === 'dayframe-recent-searches-v1' ? 10 : key === 'dayframe-dismissed-completions-v1' ? 500 : Infinity;
     return append(local, incoming, limit);
@@ -366,6 +386,11 @@ function mergeRows(key: string, local: Json, incoming: Json): Json {
   const merged = { ...local };
   for (const [id, next] of Object.entries(incoming)) {
     const prior = local[id];
+    if (key === resolutionLinesKey) {
+      const here = prior === undefined ? { edits: [] } : parseLineDay(id, prior), there = parseLineDay(id, next);
+      if (here && there) merged[id] = importLineDay(here, there) as unknown as Json;
+      continue;
+    }
     if (key === 'dayframe-day-type-v1' && id === 'hiddenBuiltins') continue;
     if (!Object.hasOwn(local, id)) {
       // Parsers add empty containers to legacy rows, e.g. reviews or eveningIds.
@@ -380,9 +405,6 @@ function mergeRows(key: string, local: Json, incoming: Json): Json {
       // The file's text joins the copies. It never replaces a text, a clear or a copy kept here.
       const here = parseFeedback(id, prior), there = parseFeedback(id, next);
       if (here && there) merged[id] = addFeedbackCopies(here, [...there.otherTexts ?? [], there.content]);
-    } else if (key === resolutionLinesKey) {
-      const here = parseLineDay(id, prior), there = parseLineDay(id, next);
-      if (here && there) merged[id] = importLineDay(here, there) as unknown as Json;
     } else if (key === rewriteKey) {
       const here = parseRewriteDay(id, prior);
       const there = parseRewriteDay(id, next);
@@ -436,6 +458,11 @@ export function mergeDevice(current: Device, incoming: Device): Device {
       clean[legacyMemoCopiesKey] = JSON.stringify(memoCopies(JSON.parse(clean[legacyMemoCopiesKey] ?? '[]'), [other]));
     }
   }
+  // What the file says about a 다짐 follows it to the ID it gets here.
+  const moved = movedInsights(current[INSIGHTS_KEY], clean[INSIGHTS_KEY]);
+  if (moved.size) for (const [key, name] of [[resolutionLinesKey, 'resolutionId'], [activeResolutionKey, 'id']]) {
+    if (clean[key]) clean[key] = JSON.stringify(JSON.parse(clean[key], (field, value) => field === name ? moved.get(value) ?? value : value));
+  }
   for (const [key, raw] of Object.entries(clean)) {
     if (isStepKey(key)) {
       const prior = current[key] === undefined ? emptySteps : readSteps(key, JSON.parse(current[key]));
@@ -474,7 +501,7 @@ export function mergeDevice(current: Device, incoming: Device): Device {
       continue;
     }
     if (!Object.hasOwn(current, key)) {
-      writes[key] = raw;
+      writes[key] = key === resolutionLinesKey ? JSON.stringify(mergeRows(key, {}, JSON.parse(raw))) : raw;
       continue;
     }
     if (current[key] === raw || plain[key] || key === mistakeMemoKey || key === activeResolutionKey) continue;

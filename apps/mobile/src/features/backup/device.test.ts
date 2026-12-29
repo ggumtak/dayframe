@@ -68,7 +68,9 @@ test('every transferable store round-trips, including sparse legacy rows with no
   const device = Object.fromEntries(Object.entries(fixture).map(([key, v]) => ['dayframe-' + key, typeof v === 'string' ? v : json(v)]));
   const clean = sanitizeDevice(device);
   assert.deepEqual(Object.keys(clean).sort(), [...preferenceKeys, ...recordKeys].filter(transferableDeviceKey).sort());
-  assert.deepEqual(mergeDevice({}, clean), clean);
+  const lines = 'dayframe-resolution-lines-v1';
+  // A line comes in as an edit of its own.
+  assert.deepEqual(mergeDevice({}, clean), { ...clean, [lines]: clean[lines].replace('"id":"e"', '"id":"file-e"') });
   assert.deepEqual(mergeDevice(clean, device), {});
   assert.deepEqual(mergeDevice(device, clean), {});
 });
