@@ -121,8 +121,8 @@ const styles = StyleSheet.create({
   choices: { gap: space.sm },
   strip: { minHeight: SIZE, flexDirection: 'row', alignItems: 'center', gap: space.sm, borderRadius: radius.md, paddingLeft: space.md },
   stacked: { flexDirection: 'column', alignItems: 'stretch', gap: 0 },
-  whole: { flex: 0, paddingBottom: 0 },
-  words: { flex: 1, paddingVertical: space.sm, paddingRight: space.sm, gap: 2 },
+  whole: { flexGrow: 0, flexShrink: 0, flexBasis: 'auto', paddingBottom: 0 },
+  words: { flexGrow: 1, flexShrink: 1, flexBasis: 0, paddingVertical: space.sm, paddingRight: space.sm, gap: 2 },
   actions: { flexDirection: 'row', marginLeft: 'auto' },
   action: { minWidth: SIZE, minHeight: SIZE, paddingHorizontal: space.md, alignItems: 'center', justifyContent: 'center' },
 });
