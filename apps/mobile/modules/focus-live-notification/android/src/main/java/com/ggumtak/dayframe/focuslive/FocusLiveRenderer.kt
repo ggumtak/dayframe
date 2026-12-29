@@ -253,6 +253,8 @@ internal object FocusLiveRenderer {
   fun returnPill(app: Context) {
     val saved = listOfNotNull(if (appDraws) null else loadSlot(app, routine = false), loadSlot(app, routine = true))
     if (saved.isEmpty()) return
+    // Over: a clock set back later must not bring it back.
+    saved.filter { pillEnded(it, System.currentTimeMillis()) }.forEach { keepOnPill(app, it.routine, onPill = false) }
     val manager = app.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
     val state = pillToReturn(saved, System.currentTimeMillis()) { slot ->
       leftOnPill(app, slot.routine) || manager.activeNotifications.any { it.id == notificationId(slot.routine) }
@@ -329,7 +331,7 @@ internal object FocusLiveRenderer {
     val wrong = shownSlots(app).filter { !pillEnded(it, now) && !fitsPill(it) }
     if (wrong.isEmpty()) return
     for (state in wrong) {
-      if (drawAgain(chip, known(state)) { posted(app, state.routine) }) runCatching { post(app, state) }
+      if (drawAgain(chip, known(state) || leftOnPill(app, state.routine)) { posted(app, state.routine) }) runCatching { post(app, state) }
       // Swiped away: how it was drawn no longer counts, or it would seem to have its chip when the pill goes.
       else chipDrawn -= state.routine
     }
