@@ -86,7 +86,7 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
   { screen: 'appearance', label: '완료 효과', keywords: ['에일리', '체크', '반짝임', '축하', '애니메이션', '미리보기'] },
   { screen: 'appearance', label: '화면 간격', keywords: ['목록 밀도', '표시 밀도', '컴팩트', '좁게', '여유롭게', '간격', 'density', '화면 미리보기'] },
 
-  { screen: 'lockScreen', label: '잠금화면에 적용하기', keywords: ['잠금화면 배경', '배경화면', '창문 빛', '내 사진', '다짐'] },
+  { screen: 'lockScreen', label: '잠금화면에 적용하기', keywords: ['잠금화면 배경', '배경화면', '창문 빛', '내 사진', '다짐', '그만 쓰기', '다시 적용하기', '홈 화면 배경으로 맞추기', '휴대폰에서 배경 고르기'] },
 
   { screen: 'tabBar', label: '탭 표시 · 숨김', at: '탭 구성', keywords: ['숨긴 탭', '탭 숨기기', '하단 메뉴', '탭 구성'] },
   { screen: 'tabBar', label: '탭 순서', at: '탭 구성', keywords: ['순서 바꾸기', '탭 이동'] },
