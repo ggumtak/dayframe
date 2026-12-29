@@ -17,7 +17,7 @@ const NOTIFICATION_TASK = 'dayframe-notification-actions';
 /** Android may stop this run as soon as the work ends, so what a session that ended leaves behind is cleared up first. */
 const whileSignedIn = (work: () => Promise<void>) => whileBusy(async () => {
   await clearIfSignedOut();
-  try { await work(); } finally { await clearIfSignedOut(); }
+  try { await work(); } finally { await clearIfSignedOut(true); }
 });
 
 TaskManager.defineTask<Notifications.NotificationTaskPayload>(NOTIFICATION_TASK, async ({ data }) => {

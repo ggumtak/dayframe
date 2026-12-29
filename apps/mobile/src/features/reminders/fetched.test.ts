@@ -15,12 +15,12 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   const read = async key => { if (state.unreadable === key) throw new Error('SQLITE_BUSY'); return state.disk.get(key) ?? null; };
   const write = async (key, value) => { state.disk.set(key, value); }, remove = async key => { state.disk.delete(key); };
   export default { getItem: read, setItem: write, removeItem: remove, multiGet: keys => Promise.all(keys.map(async key => [key, await read(key)])),
-    forget: async () => { state.asked++; await state.forgetting; return state.cleared; },
+    forget: async () => { state.asked++; await state.forgetting; return state.cleared; }, setTurns: async () => {},
     defineTask: (_, run) => { state.button = run; }, disarmIdleInstall: () => { state.disarmed++; } };
   export const defineTask = (_, run) => { state.button = run; };
   export const recordStorage = { getItem: read, getWhole: read, setItem: write, removeItem: remove };
   export const AUTH_STORAGE_KEY = 'dayframe-auth', registerAccountStoreReset = () => {};
-  export const auth = { getSession: async () => ({ data: { session: { user: { id: await state.session } } } }) };
+  export const auth = { initialize: async () => { await state.renewing; }, getSession: async () => ({ data: { session: { user: { id: await state.session } } } }) };
   export const accountApi = () => state.api;
   export const api = new Proxy({}, { get: (_, name) => (...args) => state.api[name](...args) });
   export { ApiFailure } from '${new URL('../../lib/apiErrors.ts', import.meta.url).href}';
@@ -99,7 +99,7 @@ let list: Task[];
 beforeEach(async () => {
   list = [];
   // Someone is signed in again after whatever the test before did.
-  Object.assign(state, { disk: new Map(), unreadable: '', shown: [], asked: 0, forgetting: null, cleared: true, launcherFails: false });
+  Object.assign(state, { disk: new Map(), unreadable: '', shown: [], asked: 0, forgetting: null, renewing: null, cleared: true, launcherFails: false });
   accounts.accountHere();
   await new Promise(setImmediate);
   Object.assign(state, { unreadable: '', granted: true, session: 'me', scheduling: null, alerts: new Map(), log: [], ids: 0, disarmed: 0,
@@ -336,6 +336,26 @@ test('a session the server ends while the app is closed leaves nothing of the ac
   await work;
   assert.deepEqual([state.asked, early], [1, false]);
   nothingLeft();
+});
+
+test('a session whose end is told only after the work is done is cleared up all the same', async () => {
+  mine();
+  state.renewing = new Promise<void>(resolve => { setTimeout(() => { state.disk.delete('dayframe-auth'); resolve(); }, 30); });
+  await state.widget({ widgetInfo: { widgetName: 'Resolution' }, widgetAction: 'WIDGET_UPDATE', renderWidget: () => {} });
+  nothingLeft();
+});
+
+test('an answer that never comes holds the work up for seconds, not for ever, and clears nothing', async (t) => {
+  const milk = mine();
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  state.renewing = new Promise(() => {});
+  let ended = false;
+  const work = state.widget({ widgetInfo: { widgetName: 'Resolution' }, widgetAction: 'WIDGET_UPDATE', renderWidget: () => {} }).then(() => { ended = true; });
+  for (let i = 0; i < 20; i++) await new Promise(setImmediate);
+  assert.equal(ended, false);
+  t.mock.timers.tick(10_000);
+  await work;
+  assert.deepEqual([state.asked, planned()], [0, [alertOf(milk)]]);
 });
 
 test('a clearing that was cut off is finished before anything is drawn again, and then only once', async () => {

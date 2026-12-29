@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState } from 'react-native';
 
 import { clearReminders } from '@/features/reminders/notify';
-import { AUTH_STORAGE_KEY } from '@/lib/auth';
+import { auth, AUTH_STORAGE_KEY } from '@/lib/auth';
 import { registerAccountStoreReset } from '@/lib/localStore';
 import { showToast } from '@/lib/toast';
 
@@ -42,11 +42,22 @@ export function accountHere(): void {
   void joinAccount().catch(() => {});
 }
 
+const ANSWER_WAIT = 10_000;
+/** A run that Android starts renews an old session first, and the answer can come after the work is done. Offline it may never. */
+function renewed(): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ANSWER_WAIT);
+    void auth.initialize().catch(() => {}).then(() => { clearTimeout(timer); resolve(); });
+  });
+}
+
 /**
- * Around work Android starts while no screen may be there to hear of a sign-out: the server may have ended the session
- * during that work, or during an earlier one that was cut off before it had cleared up. Resolves once nothing is under way.
+ * Before and after (`done`) work Android starts while no screen may be there to hear of a sign-out: the server may have
+ * ended the session during that work, or during an earlier one that was cut off before it had cleared up. Resolves once
+ * nothing is under way.
  */
-export async function clearIfSignedOut(): Promise<void> {
+export async function clearIfSignedOut(done = false): Promise<void> {
+  if (done) await renewed();
   await clearing;
   if (gone) return;
   // Unreadable is not signed out.
