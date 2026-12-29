@@ -5,7 +5,8 @@
   <application>
     <!-- 공유 > Dayframe: keeps the text and opens the app, which takes it from there. MainActivity and its links stay as they are. -->
     <activity android:name=".ShareActivity" android:exported="true" android:label="@string/dayframe_resolution_share"
-        android:theme="@android:style/Theme.NoDisplay" android:excludeFromRecents="true" android:taskAffinity="">
+        android:theme="@android:style/Theme.Translucent.NoTitleBar" android:excludeFromRecents="true" android:taskAffinity=""
+        android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|density|keyboard|keyboardHidden">
       <intent-filter>
         <action android:name="android.intent.action.SEND" />
         <category android:name="android.intent.category.DEFAULT" />

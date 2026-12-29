@@ -24,8 +24,8 @@ const native = (state, shared = []) => `(() => {
     turnOn: said('turnOn', () => { Object.assign(state, { on: true, ours: true, replaced: false }); return true; }),
     turnOff: said('turnOff', () => { state.on = false; }), pickPhoto: said('pickPhoto', () => { state.hasPhoto = true; return true; }),
     usePhoto: said('usePhoto', (on) => { state.photo = on; }), preview: async (text, photo) => picture(text, photo),
-    clearPicture: said('clearPicture', () => { state.ours = false; }), forget: said('forget'), openWallpapers: said('openWallpapers'),
-    setTurns: said('setTurns'), waitingShared: () => [...shared], dropShared: (count) => { shared.splice(0, count); }, addListener: () => ({ remove() {} }),
+    clearPicture: said('clearPicture', () => { state.ours = false; return true; }), forget: said('forget', () => true), openWallpapers: said('openWallpapers'),
+    setTurns: said('setTurns'), waitingShared: async () => shared.map((text, i) => ({ id: String(i), text })), dropShared: said('dropShared'), addListener: () => ({ remove() {} }),
   } } };
 })();`;
 const button = (page, label) => page.getByRole('button', { name: label, exact: true }).filter({ visible: true }).last();
@@ -52,7 +52,13 @@ const cases = [
   } },
   { name: 'replaced', state: { on: true, replaced: true } },
   { name: 'none', state: {}, bare: true },
+  { name: 'none-on', state: { on: true, ours: true }, bare: true, measure: async (page) => {
+    await button(page, '그만 쓰기').click();
+    await button(page, '그만 쓰기').waitFor({ state: 'detached', timeout: 4000 });
+    assert.deepEqual((await calls(page)).at(-1), ['turnOff']);
+  } },
   { name: 'unsupported', state: { supported: false } },
+  { name: 'unsupported-on', state: { supported: false, on: true, replaced: true }, measure: (page) => button(page, '그만 쓰기').waitFor({ timeout: 4000 }) },
 ];
 const base = (width) => ({ viewport: { width, height: 780 } });
 export default [

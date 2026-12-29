@@ -13,6 +13,7 @@ import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.Executor
 
 /** The parts of the 다짐 outside the app: the lock screen picture ([LockScreen]), the widget's clock ([DayAlarms]) and text shared to it ([Shared]). */
 class ResolutionModule : Module() {
@@ -44,7 +45,14 @@ class ResolutionModule : Module() {
     AsyncFunction("turnOff") { promise: Promise -> work(promise) { LockScreen.turnOff(it) } }
     AsyncFunction("usePhoto") { on: Boolean, promise: Promise -> work(promise) { LockScreen.usePhoto(it, on) } }
     AsyncFunction("clearPicture") { promise: Promise -> work(promise) { LockScreen.clearPicture(it) } }
-    AsyncFunction("forget") { promise: Promise -> work(promise) { LockScreen.forget(it) } }
+    AsyncFunction("forget") { promise: Promise ->
+      work(promise) {
+        val left = runCatching { Shared.signedOut(it) }
+        val cleared = LockScreen.forget(it)
+        left.getOrThrow()
+        cleared
+      }
+    }
     AsyncFunction("preview") { text: String?, photo: Boolean, width: Int, promise: Promise ->
       work(promise) {
         val picture = LockScreen.preview(it, text, photo, width.coerceIn(120, 1080))
@@ -77,7 +85,10 @@ class ResolutionModule : Module() {
       picking = null
       val uri = result.data?.data
       if (result.resultCode != Activity.RESULT_OK || uri == null) promise.resolve(false)
-      else work(promise) { LockScreen.savePhoto(it, uri); true }
+      else {
+        val ticket = LockScreen.photoTicket()
+        work(promise, importing) { LockScreen.savePhoto(it, uri, ticket); true }
+      }
     }
 
     // Where the phone's own lock screen pictures are chosen.
@@ -86,13 +97,15 @@ class ResolutionModule : Module() {
     }
 
     Function("setTurns") { day: Int, evening: Int -> DayAlarms.setTurns(context, day, evening) }
-    Function("waitingShared") { Shared.waiting(context) }
-    Function("dropShared") { count: Int -> Shared.drop(context, count) }
+    AsyncFunction("waitingShared") { account: String, promise: Promise ->
+      work(promise, Shared.filing) { app -> Shared.signedIn(app, account).map { mapOf("id" to it.id, "text" to it.text) } }
+    }
+    AsyncFunction("dropShared") { ids: List<String>, promise: Promise -> work(promise, Shared.filing) { Shared.drop(it, ids) } }
   }
 
-  private fun work(promise: Promise, run: (Context) -> Any?) {
+  private fun work(promise: Promise, on: Executor = drawing, run: (Context) -> Any?) {
     val app = context
-    drawing.execute {
+    on.execute {
       try {
         val result = run(app)
         promise.resolve(if (result is Unit) null else result)

@@ -3,6 +3,7 @@ package com.ggumtak.dayframe.resolution
 import java.util.Calendar
 import java.util.TimeZone
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -77,6 +78,85 @@ class WallRulesTest {
     assertEquals("문장 하나", Shared.textOf("앱 이름", "문장 하나"))
     assertEquals("제목만", Shared.textOf("제목만", null))
     assertNull(Shared.textOf(" ", ""))
-    assertEquals(19_999, Shared.textOf(null, "가".repeat(19_999) + "🙂")!!.length)
+    // Never cut here: the capture screen does, and says so.
+    assertEquals(300_000, Shared.textOf(null, "가".repeat(300_000))!!.length)
+  }
+
+  @Test fun onlyAKnownAndEqualNumberIsOurs() {
+    assertTrue(WallRules.mine(7, 7))
+    assertFalse(WallRules.mine(7, 8))
+    assertFalse(WallRules.mine(7, null))
+    assertFalse(WallRules.mine(7, -1))
+    for (unknown in intArrayOf(0, -1)) assertFalse(WallRules.mine(unknown, unknown))
+  }
+
+  @Test fun aRefusedPictureIsTriedThreeTimesMoreAndThenTheNextMorning() {
+    val now = at(seoul, 29, 9)
+    val gaps = (1..3).map { WallRules.retryAt(it, now, seoul) - now }
+    assertEquals(listOf(5L, 30L, 120L).map { it * 60_000 }, gaps)
+    for (failed in 4..6) assertEquals(at(seoul, 30, 5), WallRules.retryAt(failed, now, seoul))
+  }
+
+  @Test fun onlyTheRefusedPictureWaits() {
+    val now = at(seoul, 29, 9)
+    val later = at(seoul, 30, 5)
+    assertEquals(later, WallRules.heldUntil("wall 1 가", "wall 1 가", later, now))
+    assertEquals(0L, WallRules.heldUntil("wall 1 가", "wall 2 가", later, now))
+    assertEquals(0L, WallRules.heldUntil(null, "wall 1 가", 0, now))
+    assertEquals(0L, WallRules.heldUntil("wall 1 가", "wall 1 가", now, now))
+    // The clock was set back by days.
+    assertEquals(0L, WallRules.heldUntil("wall 1 가", "wall 1 가", later, at(seoul, 20, 9)))
+  }
+
+  @Test fun aTurnWhoseAlarmIsLateCountsAsCome() {
+    val turn = at(seoul, 29, 21)
+    assertTrue(WallRules.passed(turn, at(seoul, 29, 21, 1)))
+    assertTrue(WallRules.passed(turn, turn))
+    assertFalse(WallRules.passed(turn, turn - 1))
+    assertFalse(WallRules.passed(0, turn))
+  }
+
+  @Test fun aPhotoIsNeverReadLargerThanTheBudget() {
+    fun pixels(w: Int, h: Int, screenW: Int = 1080, screenH: Int = 2400): Long {
+      val step = WallRules.sample(w, h, screenW, screenH)
+      assertEquals(step, Integer.highestOneBit(step))
+      return ((w + step - 1L) / step) * ((h + step - 1L) / step)
+    }
+    for ((w, h) in listOf(24_000 to 2_000, 2_000 to 60_000, 16_320 to 12_240, 4_096 to 4_097, 65_535 to 65_535, 1 to 1))
+      assertTrue("$w x $h", pixels(w, h) <= WallRules.MAX_PIXELS)
+    // A usual photo keeps all the screen can show, and a small preview takes little.
+    assertEquals(1, WallRules.sample(4_000, 3_000, 1080, 2400))
+    assertEquals(2, WallRules.sample(8_160, 6_120, 1080, 2400))
+    assertTrue(pixels(1080, 2400, 540, 1200) <= 540L * 1200)
+  }
+
+  @Test fun thePartKeptHasTheScreensShape() {
+    assertEquals(Area(11_550, 0, 900, 2_000), WallRules.middle(24_000, 2_000, 1080, 2400))
+    assertEquals(Area(0, 28_889, 1_000, 2_222), WallRules.middle(1_000, 60_000, 1080, 2400))
+    assertEquals(Area(0, 0, 1080, 2400), WallRules.middle(1080, 2400, 1080, 2400))
+  }
+
+  @Test fun aShareBelongsToWhoWasSignedInWhenItCame() {
+    val mixed = Shares().plus("1", "아무도")!!.signedIn("A").plus("2", "가")!!.signedOut().plus("3", "그 뒤")!!
+    // B gets what came while nobody was signed in, and never A's.
+    val b = mixed.signedIn("B")
+    assertEquals(listOf("3"), b.of("B").map { it.id })
+    assertEquals(listOf("1", "2"), b.signedOut().signedIn("A").of("A").map { it.id })
+  }
+
+  @Test fun aShareLeavesByItsNumberOnly() {
+    val two = Shares("A").plus("1", "같은 글")!!.plus("2", "같은 글")!!
+    assertEquals(listOf("2"), two.without(listOf("1", "9")).of("A").map { it.id })
+    assertEquals("A", two.without(listOf("1", "2")).account)
+  }
+
+  @Test fun aFullListRefusesTheNewShareAndKeepsTheOld() {
+    var shares = Shares("A")
+    repeat(Shares.MAX_WAITING) { shares = shares.plus("$it", "글")!! }
+    assertNull(shares.plus("more", "글"))
+    assertEquals(Shares.MAX_WAITING, shares.of("A").size)
+    val long = Shares("A").plus("1", "가".repeat(Shares.MAX_CHARS - 1))!!
+    assertNull(long.plus("2", "가나"))
+    assertEquals(2, long.plus("2", "가")!!.texts.size)
   }
 }

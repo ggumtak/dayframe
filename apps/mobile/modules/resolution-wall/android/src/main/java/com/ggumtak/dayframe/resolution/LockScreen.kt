@@ -2,193 +2,254 @@ package com.ggumtak.dayframe.resolution
 
 import android.app.WallpaperManager
 import android.content.Context
-import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.ImageDecoder
+import android.graphics.Paint
 import android.graphics.Point
+import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.os.Build
 import android.util.Log
 import android.view.Display
 import java.io.File
+import java.io.IOException
 import java.util.TimeZone
+import java.util.concurrent.atomic.AtomicInteger
+import org.json.JSONObject
+
+/** What is known about the lock screen picture. */
+internal data class Wall(
+  val on: Boolean = false,
+  val text: String? = null,
+  val photo: Boolean = false,
+  /** What the picture put up last was drawn from. */
+  val drawn: String? = null,
+  /** Android's number for that picture, 0 without one. Another number there means the owner has put up their own since. */
+  val id: Int = 0,
+  /** The picture Android refused last, how often, and when to try it again. */
+  val tried: String? = null,
+  val failed: Int = 0,
+  val retryAt: Long = 0,
+)
 
 /**
  * The 다짐 on the lock screen. JavaScript names the text; from then on the picture is redrawn here once a day, also with
  * the app closed. Only ever the lock screen's own picture (FLAG_LOCK): on a phone where both screens show one, Android
  * gives the lock screen a copy of its own and the home screen keeps what it had.
+ *
+ * Without the owner asking, a picture is changed or cleared only while it is certainly the one put up here ([ours]).
  */
 internal object LockScreen {
   private const val TAG = "DayframeResolution"
-  private const val KEY_ON = "on"
-  private const val KEY_TEXT = "text"
-  private const val KEY_PHOTO = "photo"
-  /** What the picture now on the lock screen was drawn from. */
-  private const val KEY_DRAWN = "drawn"
-  /** Android's number for our picture. Another number there means the owner has since put up a picture of their own. */
-  private const val KEY_ID = "id"
+  private val kept = Kept("resolution-lock.json", Wall(), { json ->
+    Wall(json.optBoolean("on"), json.text("text"), json.optBoolean("photo"), json.text("drawn"), json.optInt("id"),
+      json.text("tried"), json.optInt("failed"), json.optLong("retryAt"))
+  }, {
+    JSONObject().put("on", it.on).put("text", it.text).put("photo", it.photo).put("drawn", it.drawn).put("id", it.id)
+      .put("tried", it.tried).put("failed", it.failed).put("retryAt", it.retryAt)
+  })
+  /** Goes up when an account leaves, so a photo still being copied for it is not kept. */
+  private val owners = AtomicInteger()
 
-  private fun prefs(context: Context): SharedPreferences = context.getSharedPreferences("resolution-lock", Context.MODE_PRIVATE)
-  /** The owner's photo is theirs and large: it stays out of the phone's cloud backup. */
+  /** Off when it cannot be read: nothing is drawn then, and no write goes over it. */
+  private fun state(context: Context) = runCatching { kept.read(context) }.getOrDefault(Wall())
   private fun photoFile(context: Context) = File(context.noBackupFilesDir, "resolution-photo.jpg")
+  private fun photoCopy(context: Context) = File(context.noBackupFilesDir, "resolution-photo.tmp")
   private fun manager(context: Context) = WallpaperManager.getInstance(context.applicationContext)
 
   fun supported(context: Context): Boolean =
     runCatching { manager(context).let { it.isWallpaperSupported && it.isSetWallpaperAllowed } }.getOrDefault(false)
 
-  fun isOn(context: Context) = prefs(context).getBoolean(KEY_ON, false)
+  fun isOn(context: Context) = state(context).on
   fun hasPhoto(context: Context) = photoFile(context).exists()
-  fun usesPhoto(context: Context) = prefs(context).getBoolean(KEY_PHOTO, false) && hasPhoto(context)
+  fun usesPhoto(context: Context) = state(context).photo && hasPhoto(context)
 
-  /** Whether the picture on the lock screen is the one drawn here. */
-  fun ours(context: Context): Boolean {
-    val id = prefs(context).getInt(KEY_ID, 0)
-    return id > 0 && lockId(context) == id
-  }
+  /** Null: Android did not say. */
+  private fun lockId(context: Context): Int? = runCatching { manager(context).getWallpaperId(WallpaperManager.FLAG_LOCK) }.getOrNull()
 
-  /** Drawn once, but the owner has put up another picture since. It is left alone until they ask again. */
-  fun replaced(context: Context) = prefs(context).getInt(KEY_ID, 0) > 0 && !ours(context)
+  /** Whether the picture on the lock screen is certainly the one put up here. */
+  fun ours(context: Context) = WallRules.mine(state(context).id, lockId(context))
 
-  private fun lockId(context: Context) = runCatching { manager(context).getWallpaperId(WallpaperManager.FLAG_LOCK) }.getOrDefault(0)
+  /** Switched on, but the owner's own picture is there, or it is unknown whose. It is left alone until they ask again. */
+  fun replaced(context: Context) = isOn(context) && !ours(context)
 
   /** Null: no 다짐 is chosen, and the picture stays as it is. */
   @Synchronized
   fun setText(context: Context, text: String?) {
-    val prefs = prefs(context)
-    if (prefs.getString(KEY_TEXT, null) != text) prefs.edit().putString(KEY_TEXT, text).apply()
+    kept.write(context, kept.read(context).copy(text = text))
     sync(context)
   }
 
   @Synchronized
-  fun turnOn(context: Context): Boolean {
-    prefs(context).edit().putBoolean(KEY_ON, true).apply()
-    val done = sync(context, asked = true)
-    if (!done) prefs(context).edit().putBoolean(KEY_ON, false).apply()
-    return done
-  }
+  fun turnOn(context: Context): Boolean = sync(context, asked = true)
 
-  /** Stops the changes. The picture itself stays until the owner picks another or calls [clearPicture]. */
+  /** Stops the changes, or throws. The picture itself stays until the owner picks another or calls [clearPicture]. */
   @Synchronized
   fun turnOff(context: Context) {
-    prefs(context).edit().putBoolean(KEY_ON, false).apply()
+    kept.write(context, kept.read(context).copy(on = false))
     DayAlarms.plan(context)
   }
 
   @Synchronized
   fun usePhoto(context: Context, on: Boolean) {
-    prefs(context).edit().putBoolean(KEY_PHOTO, on && hasPhoto(context)).apply()
+    kept.write(context, kept.read(context).copy(photo = on && hasPhoto(context)))
     sync(context)
   }
 
   /**
-   * Draws and sets the picture if anything about it changed. `asked`: the owner wants it now, whatever is there.
-   * Returns false only when Android refused it.
+   * Draws and sets the picture if anything about it changed. `asked`: the owner wants it now, whatever is there, and it
+   * is switched on together with the picture's number once it is up. Returns false when the picture was not set.
    */
   @Synchronized
   fun sync(context: Context, asked: Boolean = false): Boolean {
     val app = context.applicationContext
-    val prefs = prefs(app)
-    val text = prefs.getString(KEY_TEXT, null)
-    if (!prefs.getBoolean(KEY_ON, false) || text.isNullOrBlank() || (!asked && replaced(app))) {
+    val now = System.currentTimeMillis()
+    val state = state(app)
+    val wanted = wanted(app, state, now)
+    val change = wanted != null && (asked || state.on && ours(app) && state.drawn != wanted
+      && WallRules.heldUntil(state.tried, wanted, state.retryAt, now) == 0L)
+    if (!change || wanted == null) {
       DayAlarms.plan(app)
-      return true
+      return !asked
     }
-    val day = WallRules.pictureDay(System.currentTimeMillis(), TimeZone.getDefault())
-    // Our wall has new light every day; the owner's photo stays as they took it.
-    val drawn = if (usesPhoto(app)) "photo ${photoFile(app).lastModified()} $text" else "wall $day $text"
-    var done = true
-    if (asked || prefs.getString(KEY_DRAWN, null) != drawn) {
-      done = runCatching {
-        val size = screen(app)
-        val picture = render(app, text, usesPhoto(app), day, size.x, size.y)
-        try { put(app, picture, drawn) } finally { picture.recycle() }
-      }.onFailure { Log.w(TAG, "The lock screen picture was not set", it) }.getOrDefault(false)
+    val done = runCatching {
+      val size = screen(app)
+      val picture = render(app, state.text, usesPhoto(app), day(now), size.x, size.y)
+      try { put(app, picture, wanted, asked) } finally { picture.recycle() }
+    }.onFailure { Log.w(TAG, "The lock screen picture was not set", it) }.getOrDefault(false)
+    if (!done && state.on) runCatching {
+      val failed = if (state.tried == wanted) state.failed + 1 else 1
+      kept.write(app, state.copy(tried = wanted, failed = failed, retryAt = WallRules.retryAt(failed, now, TimeZone.getDefault())))
     }
     DayAlarms.plan(app)
     return done
   }
 
-  private fun put(context: Context, picture: Bitmap, drawn: String): Boolean {
+  private fun day(now: Long) = WallRules.pictureDay(now, TimeZone.getDefault())
+
+  /** Names the picture that belongs there now. Our wall has new light every day; the owner's photo stays as they took it. */
+  private fun wanted(context: Context, state: Wall, now: Long): String? = when {
+    state.text.isNullOrBlank() -> null
+    state.photo && hasPhoto(context) -> "photo ${photoFile(context).lastModified()} ${state.text}"
+    else -> "wall ${day(now)} ${state.text}"
+  }
+
+  private fun put(context: Context, picture: Bitmap, drawn: String, asked: Boolean): Boolean {
+    // The owner may have put up a picture of their own while this one was drawn.
+    if (!asked && !ours(context)) return true
     // Not in the wallpaper backup: the text is the owner's own.
-    val set = manager(context).setBitmap(picture, null, false, WallpaperManager.FLAG_LOCK)
-    if (set == 0) return false
-    prefs(context).edit().putString(KEY_DRAWN, drawn).putInt(KEY_ID, maxOf(0, lockId(context))).apply()
+    val id = manager(context).setBitmap(picture, null, false, WallpaperManager.FLAG_LOCK)
+    if (id <= 0) return false
+    kept.write(context, kept.read(context).copy(on = true, drawn = drawn, id = id, tried = null, failed = 0, retryAt = 0))
     return true
   }
 
-  /** Whether a day's new light is still to come. */
-  fun changesDaily(context: Context) =
-    isOn(context) && !usesPhoto(context) && !prefs(context).getString(KEY_TEXT, null).isNullOrBlank() && !replaced(context)
-
-  /** Whether today's picture is not up yet, such as after a night with the phone off. */
-  fun due(context: Context): Boolean = changesDaily(context) &&
-    prefs(context).getString(KEY_DRAWN, "")?.startsWith("wall ${WallRules.pictureDay(System.currentTimeMillis(), TimeZone.getDefault())} ") == false
-
-  /** Takes our picture off the lock screen, which then shows what the phone shows without one. */
-  @Synchronized
-  fun clearPicture(context: Context) {
-    val app = context.applicationContext
-    // A phone that does not number its pictures cannot tell whose it is: then the one drawn here counts as still there.
-    val unknown = prefs(app).let { it.contains(KEY_DRAWN) && it.getInt(KEY_ID, 0) == 0 }
-    if (ours(app) || unknown) {
-      runCatching { manager(app).clear(WallpaperManager.FLAG_LOCK) }
-      // A phone that will not clear it gets the wall without a word on it.
-      if (ours(app)) runCatching {
-        val size = screen(app)
-        val wall = render(app, null, false, 0, size.x, size.y)
-        try { manager(app).setBitmap(wall, null, false, WallpaperManager.FLAG_LOCK) } finally { wall.recycle() }
-      }
-    }
-    prefs(app).edit().remove(KEY_ID).remove(KEY_DRAWN).apply()
+  /** When the picture is to be drawn next with the app closed, or null. */
+  fun nextLight(context: Context, now: Long): Long? {
+    val state = state(context)
+    if (!state.on || usesPhoto(context) || !ours(context)) return null
+    val wanted = wanted(context, state, now) ?: return null
+    if (state.drawn == wanted) return WallRules.next(now, WallRules.NEW_LIGHT_HOUR, TimeZone.getDefault())
+    return maxOf(now + 60_000L, WallRules.heldUntil(state.tried, wanted, state.retryAt, now))
   }
 
-  /** Signed out, or another account: nothing of the last one stays on the lock screen or in the app. */
+  /**
+   * Takes our picture off the lock screen, which then shows what the phone shows without one. False when it is still
+   * there, or that is unknown: its number is kept, so a later try still knows it.
+   */
   @Synchronized
-  fun forget(context: Context) {
-    prefs(context).edit().putBoolean(KEY_ON, false).remove(KEY_TEXT).remove(KEY_PHOTO).commit()
+  fun clearPicture(context: Context): Boolean {
+    val app = context.applicationContext
+    val state = kept.read(app)
+    if (state.id <= 0) return true
+    val before = lockId(app) ?: return false
+    if (WallRules.mine(state.id, before)) {
+      runCatching { manager(app).clear(WallpaperManager.FLAG_LOCK) }.onFailure { Log.w(TAG, "The lock screen picture was not cleared", it) }
+      val after = lockId(app)
+      if (after == null || WallRules.mine(state.id, after)) return false
+    }
+    kept.write(app, state.copy(id = 0, drawn = null))
+    return true
+  }
+
+  /** Signed out, or another account: nothing of the last one stays on the lock screen or in the app. False: the picture is still there. */
+  @Synchronized
+  fun forget(context: Context): Boolean {
+    owners.incrementAndGet()
+    // Off first: whatever fails after this, nothing is drawn again.
+    val off = runCatching { kept.write(context, Wall(id = kept.read(context).id)) }
     photoFile(context).delete()
-    clearPicture(context)
+    photoCopy(context).delete()
+    val cleared = clearPicture(context)
     DayAlarms.plan(context)
+    off.getOrThrow()
+    return cleared
   }
 
   fun preview(context: Context, text: String?, photo: Boolean, width: Int): Bitmap {
     val size = screen(context)
-    val day = WallRules.pictureDay(System.currentTimeMillis(), TimeZone.getDefault())
-    return render(context, text, photo, day, width, width * size.y / size.x)
+    return render(context, text, photo, day(System.currentTimeMillis()), width, width * size.y / size.x)
   }
 
   private fun render(context: Context, text: String?, photo: Boolean, day: Long, width: Int, height: Int): Bitmap {
-    val own = if (photo) BitmapFactory.decodeFile(photoFile(context).path) else null
+    val own = if (photo) read(width, height) { BitmapFactory.decodeFile(photoFile(context).path, it) } else null
     try { return WallPicture.draw(context, text, own, day, width, height) } finally { own?.recycle() }
   }
 
-  /** Keeps a copy no larger than the screen needs. Replaces the last one only once it is whole. */
-  fun savePhoto(context: Context, uri: Uri) {
+  fun photoTicket() = owners.get()
+
+  /** Keeps what the screen shows of the photo, no larger than the screen. Replaces the last one only once it is whole. */
+  fun savePhoto(context: Context, uri: Uri, ticket: Int) {
     val size = screen(context)
-    val copy = File(context.noBackupFilesDir, "resolution-photo.tmp")
-    val photo = decode(context, uri, size.x, size.y)
-    try { copy.outputStream().use { photo.compress(Bitmap.CompressFormat.JPEG, 92, it) } } finally { photo.recycle() }
-    synchronized(this) { if (!copy.renameTo(photoFile(context))) throw java.io.IOException("The photo was not kept") }
+    val copy = photoCopy(context)
+    try {
+      val photo = onScreen(decode(context, uri, size.x, size.y), size)
+      try {
+        val whole = copy.outputStream().use { val done = photo.compress(Bitmap.CompressFormat.JPEG, 92, it); it.fd.sync(); done }
+        if (!whole) throw IOException("The photo was not written")
+      } finally {
+        photo.recycle()
+      }
+      synchronized(this) { if (ticket != owners.get() || !copy.renameTo(photoFile(context))) throw IOException("The photo was not kept") }
+    } finally {
+      copy.delete()
+    }
   }
 
   private fun decode(context: Context, uri: Uri, width: Int, height: Int): Bitmap {
-    // The smallest scale that still covers the screen.
-    fun share(w: Int, h: Int) = minOf(1f, maxOf(width / w.toFloat(), height / h.toFloat()))
     if (Build.VERSION.SDK_INT >= 28) {
       return ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
         decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-        val scale = share(info.size.width, info.size.height)
-        decoder.setTargetSize(maxOf(1, (info.size.width * scale).toInt()), maxOf(1, (info.size.height * scale).toInt()))
+        decoder.setTargetSampleSize(WallRules.sample(info.size.width, info.size.height, width, height))
       }
     }
-    fun open() = context.contentResolver.openInputStream(uri) ?: throw java.io.FileNotFoundException()
+    return read(width, height) { options ->
+      (context.contentResolver.openInputStream(uri) ?: throw java.io.FileNotFoundException()).use { BitmapFactory.decodeStream(it, null, options) }
+    } ?: throw IOException("Not a picture")
+  }
+
+  /** Reads the size first, then no more of the picture than `width` by `height` needs. */
+  private fun read(width: Int, height: Int, from: (BitmapFactory.Options) -> Bitmap?): Bitmap? {
     val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    open().use { BitmapFactory.decodeStream(it, null, options) }
+    from(options)
+    if (options.outWidth <= 0 || options.outHeight <= 0) return null
     options.inJustDecodeBounds = false
-    options.inSampleSize = Integer.highestOneBit(maxOf(1, (1 / share(options.outWidth, options.outHeight)).toInt()))
-    return open().use { BitmapFactory.decodeStream(it, null, options) } ?: throw java.io.IOException("Not a picture")
+    options.inSampleSize = WallRules.sample(options.outWidth, options.outHeight, width, height)
+    return from(options)
+  }
+
+  private fun onScreen(photo: Bitmap, screen: Point): Bitmap {
+    val part = WallRules.middle(photo.width, photo.height, screen.x, screen.y)
+    try {
+      val out = Bitmap.createBitmap(minOf(screen.x, part.width), minOf(screen.y, part.height), Bitmap.Config.ARGB_8888)
+      Canvas(out).drawBitmap(photo, Rect(part.x, part.y, part.x + part.width, part.y + part.height), Rect(0, 0, out.width, out.height), Paint(Paint.FILTER_BITMAP_FLAG))
+      return out
+    } finally {
+      photo.recycle()
+    }
   }
 
   /** The display's real size, upright. */

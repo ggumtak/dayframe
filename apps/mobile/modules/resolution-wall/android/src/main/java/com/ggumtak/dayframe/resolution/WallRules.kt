@@ -11,11 +11,17 @@ internal data class Light(val x: Float, val y: Float, val turn: Float, val warmt
 /** Text broken into lines at `size`, a share of the picture's width. */
 internal data class Setting(val lines: List<String>, val size: Float)
 
+/** A part of a picture, in its own pixels. */
+internal data class Area(val x: Int, val y: Int, val width: Int, val height: Int)
+
 /** What the picture looks like and when the next one is due, apart from Android so it can be tested. */
 internal object WallRules {
   /** The picture changes in the early morning, seldom in front of the owner's eyes. */
   const val NEW_LIGHT_HOUR = 5
   const val LINE_HEIGHT = 1.55f
+  /** The most of a photo held in memory, about 64 MB. */
+  const val MAX_PIXELS = 4096L * 4096L
+  private val RETRY_MINUTES = intArrayOf(5, 30, 120)
   private const val LINE_WIDTH = 0.76f
   /** How much of the height the text may take, below the clock and above the notifications. */
   private const val TEXT_HEIGHT = 0.28f
@@ -31,6 +37,40 @@ internal object WallRules {
   /** The day a picture drawn at `now` belongs to, counted in days since 1970. */
   fun pictureDay(now: Long, zone: TimeZone): Long =
     Math.floorDiv(now + zone.getOffset(now) - NEW_LIGHT_HOUR * 3_600_000L, 86_400_000L)
+
+  /** Whether the picture numbered `current` is the one put up here, numbered `stored`. Anything unknown is the owner's. */
+  fun mine(stored: Int, current: Int?) = stored > 0 && stored == current
+
+  /** When a picture Android refused `failed` times is tried again: three times with growing gaps, then with the next day's light. */
+  fun retryAt(failed: Int, now: Long, zone: TimeZone): Long =
+    RETRY_MINUTES.getOrNull(failed - 1)?.let { now + it * 60_000L } ?: next(now, NEW_LIGHT_HOUR, zone)
+
+  /** `retryAt` while `wanted` still has to wait for it, else 0. Another picture need not wait, nor one after the clock was set back. */
+  fun heldUntil(tried: String?, wanted: String, retryAt: Long, now: Long): Long =
+    if (tried == wanted && retryAt > now && retryAt - now <= 25 * 3_600_000L) retryAt else 0L
+
+  /** Whether the widget's turn planned for `planned` has come, though its alarm may still be on its way. */
+  fun passed(planned: Long, now: Long) = planned in 1..now
+
+  /**
+   * How many times smaller a picture is read: still covering the screen where it can, and never more than [MAX_PIXELS].
+   * Powers of two, the only steps every decoder takes as they are.
+   */
+  fun sample(width: Int, height: Int, screenWidth: Int, screenHeight: Int): Int {
+    var step = 1
+    while (width / (step * 2) >= screenWidth && height / (step * 2) >= screenHeight) step *= 2
+    fun part(size: Int) = (size.toLong() + step - 1) / step
+    while (part(width) * part(height) > MAX_PIXELS) step *= 2
+    return step
+  }
+
+  /** The largest part in the middle of a picture that has the screen's shape. */
+  fun middle(width: Int, height: Int, screenWidth: Int, screenHeight: Int): Area {
+    val wide = width.toLong() * screenHeight > height.toLong() * screenWidth
+    val w = if (wide) maxOf(1, (height.toLong() * screenWidth / screenHeight).toInt()) else width
+    val h = if (wide) height else maxOf(1, (width.toLong() * screenHeight / screenWidth).toInt())
+    return Area((width - w) / 2, (height - h) / 2, w, h)
+  }
 
   /** The next time the clock in `zone` shows `hour`:00, strictly after `now`. */
   fun next(now: Long, hour: Int, zone: TimeZone): Long {

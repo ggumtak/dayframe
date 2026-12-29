@@ -5,7 +5,9 @@ import { Button, Segmented, Txt } from '@/components/ui';
 import { dailyResolution } from '@/features/insights/daily';
 import { insights, resolutionSelection } from '@/features/insights/store';
 import { LinkRow, SettingsGroup, SettingsPage } from '@/features/settings/SettingsKit';
-import { deviceTimeZone, logicalToday } from '@/lib/dates';
+import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { useLogicalTodayKey } from '@/lib/clock';
+import { deviceTimeZone } from '@/lib/dates';
 import { showToast } from '@/lib/toast';
 import { radius, space, useTheme } from '@/theme';
 
@@ -17,7 +19,8 @@ const WIDTH = 540;
 export default function LockScreenScreen() {
   insights.useValue();
   resolutionSelection.useValue();
-  const text = dailyResolution(logicalToday(deviceTimeZone()).toString())?.text ?? null;
+  const { dayStartHour } = usePersonalPrefs();
+  const text = dailyResolution(useLogicalTodayKey(dayStartHour, deviceTimeZone()))?.text ?? null;
   const [state, setState] = useState<LockScreenState | null>(() => resolutionWall?.lockScreen() ?? null);
   const [photo, setPhoto] = useState(!!state?.photo);
   const [busy, setBusy] = useState(false);
@@ -29,7 +32,7 @@ export default function LockScreenScreen() {
     return () => app.remove();
   }, [refresh]);
 
-  if (!resolutionWall || !state?.supported) {
+  if (!resolutionWall || !state || (!state.supported && !state.on)) {
     return (
       <SettingsPage title="잠금화면 다짐">
         <Txt tone="muted">이 휴대폰에서는 앱이 잠금화면 배경을 바꿀 수 없어요.</Txt>
@@ -65,21 +68,34 @@ export default function LockScreenScreen() {
   }, '사진을 열지 못했어요. 다른 사진을 골라 주세요.');
 
   const showing = state.on && !state.replaced;
+  // There whenever it is on, whatever else is missing: without a 다짐 the next one chosen would change the lock screen again.
+  const stop = state.on ? <Button label="그만 쓰기" kind="secondary" disabled={busy}
+    onPress={() => run(() => wall.turnOff(), '변경 내용이 저장되지 않아 잠금화면이 계속 바뀌어요. 다시 시도해 주세요.')} /> : null;
+  if (!state.supported) {
+    return (
+      <SettingsPage title="잠금화면 다짐">
+        <Txt tone="muted">이 휴대폰에서는 앱이 잠금화면 배경을 바꿀 수 없어요.</Txt>
+        {stop}
+      </SettingsPage>
+    );
+  }
   return (
     <SettingsPage title="잠금화면 다짐">
       <Preview text={text} photo={photo} version={picked} />
       {text === null ? (
-        <SettingsGroup list>
-          <LinkRow icon="sun" label="다짐 고르러 가기" detail="아직 고른 다짐이 없어요." href="/diary?section=insight" navigate />
-        </SettingsGroup>
+        <>
+          <SettingsGroup list>
+            <LinkRow icon="sun" label="다짐 고르러 가기" detail="아직 고른 다짐이 없어요." href="/diary?section=insight" navigate />
+          </SettingsGroup>
+          {stop}
+        </>
       ) : (
         <View style={styles.choices}>
           <Segmented value={photo ? 'photo' : 'wall'} onChange={(value) => { if ((value === 'photo') !== photo) void choose(value === 'photo'); }}
             options={[{ value: 'wall', label: '창문 빛' }, { value: 'photo', label: '내 사진' }]} />
           {photo ? <Button label="사진 바꾸기" kind="ghost" disabled={busy} onPress={() => choose(true, true)} /> : null}
-          {showing ? <Button label="그만 쓰기" kind="secondary" disabled={busy}
-            onPress={() => run(() => wall.turnOff(), '잠금화면에 적용하지 못했어요. 다시 시도해 주세요.')} />
-            : <Button label={state.on ? '다시 적용하기' : '잠금화면에 적용하기'} kind="primary" disabled={busy} onPress={putUp} />}
+          {showing ? null : <Button label={state.on ? '다시 적용하기' : '잠금화면에 적용하기'} kind="primary" disabled={busy} onPress={putUp} />}
+          {stop}
           <Txt variant="small" tone="muted">{
             showing ? (photo ? '다짐을 바꾸면 사진 위 글도 함께 바뀌어요.' : '다짐을 바꾸면 배경도 함께 바뀌어요. 빛은 하루에 한 번 조금씩 옮겨 가요.')
               : (state.on ? '잠금화면을 다른 배경으로 바꾸셔서 그대로 두었어요. ' : '')
@@ -90,7 +106,7 @@ export default function LockScreenScreen() {
       {!state.on && state.ours ? (
         <SettingsGroup list note="이제 자동으로 바뀌지 않아요. 마지막 배경은 잠금화면에 그대로 남아 있어요.">
           <LinkRow icon="home" label="홈 화면 배경으로 맞추기" disabled={busy}
-            onPress={() => run(() => wall.clearPicture(), '잠금화면에 적용하지 못했어요. 다시 시도해 주세요.')} />
+            onPress={() => run(async () => { if (!await wall.clearPicture()) throw new Error('still there'); }, '잠금화면 다짐 배경을 지우지 못했어요. 휴대폰 설정에서 다른 배경을 골라 주세요.')} />
           <LinkRow icon="image" label="휴대폰에서 배경 고르기" external onPress={() => { try { wall.openWallpapers(); } catch { /* No such screen on this phone. */ } }} />
         </SettingsGroup>
       ) : null}
