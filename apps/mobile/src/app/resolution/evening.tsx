@@ -93,7 +93,7 @@ function Evening({ day, past, resolutionId, written, saying, onBegin }: {
             maxLength={Math.max(MAX_LINE_CHARS, saved.situation.length)} accessibilityLabel={copy.situationLabel} placeholder={copy.situationHint} />
           <Txt style={styles.word}>{copy.when}</Txt>
         </View>
-        <View style={styles.line}>
+        <View style={[styles.line, styles.top]}>
           <Txt style={styles.word}>{copy.lead[mode]}</Txt>
           <DraftField ref={action} draftKey={`evening:${day}:action`} saved={saved.action} onText={text => note('action', text)} {...input}
             maxLength={Math.max(MAX_LINE_CHARS, saved.action.length)} accessibilityLabel={copy.actionLabel[mode]} placeholder={copy.actionHint[mode]} />
@@ -111,6 +111,7 @@ const styles = StyleSheet.create({
   center: { textAlign: 'center' },
   card: { gap: space.md },
   line: { flexDirection: 'row', alignItems: 'flex-end', gap: space.sm },
+  top: { alignItems: 'flex-start' },
   word: { paddingVertical: space.sm },
   input: {
     ...(type.body as object), fontFamily, flex: 1, minWidth: 0, minHeight: 40, paddingHorizontal: 0, paddingVertical: space.sm, borderBottomWidth: 1,
