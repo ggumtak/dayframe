@@ -10,8 +10,8 @@ export interface ChatMessage {
   text: string;
   /** Optional status tag for assistant outcome summaries (e.g. 'applied' | 'pending' | 'undone'). */
   status?: ChatMessageStatus;
-  /** A reply based on a one-time writing attachment is kept out of subsequent model requests. */
-  localOnly?: true;
+  /** Whether it is kept out of later model requests, for the private words it may hold. Up to 3.12.0 only a true one was stored, and not every one. */
+  localOnly?: boolean;
 }
 
 export interface ChatRoom {
@@ -171,6 +171,18 @@ function appendOrderedMessages(existing: readonly ChatMessage[], incoming: reado
   return orderedMessages([...existing, ...incoming]);
 }
 
+/**
+ * What a later request may carry of a chat. A turn that says nothing about it is from 3.12.0 or before: its question goes with
+ * the reply, and what became of a proposal, which never stands right after a question or has a status, may be about anything.
+ */
+export function sendable<T extends Pick<ChatMessage, 'role' | 'localOnly'> & { status?: string }>(messages: readonly T[]): T[] {
+  return messages.filter(({ role, status, localOnly }, index) => {
+    if (localOnly !== undefined) return !localOnly;
+    if (role === 'user') return !(messages[index + 1]?.role === 'assistant' && messages[index + 1].localOnly);
+    return messages[index - 1]?.role === 'user' && status !== 'applied' && status !== 'undone';
+  });
+}
+
 function parseMessages(raw: unknown): ChatMessage[] {
   if (!Array.isArray(raw)) return [];
   const parsed: ChatMessage[] = [];
@@ -185,7 +197,7 @@ function parseMessages(raw: unknown): ChatMessage[] {
       at: item.at,
       role: item.role,
       text: item.text,
-      ...(item.localOnly === true ? { localOnly: true as const } : {}),
+      ...(typeof item.localOnly === 'boolean' ? { localOnly: item.localOnly } : {}),
       ...(isMessageStatus(item.status) ? { status: item.status } : {}),
     };
     parsed.push(message);

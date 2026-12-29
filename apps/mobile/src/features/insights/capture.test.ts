@@ -27,6 +27,22 @@ test('a share that is only part of what is written is no repeat', () => {
   assert.equal(takeShared({ text: '앞\n\n웃었다\n\n뒤', link: '' }, '웃었다').text, '앞\n\n웃었다\n\n뒤');
 });
 
+test('실행 취소 of 새로 적기 has the shared text once, as it was edited since', () => {
+  const quote = '아주 긴 문장을 그대로 옮겨 적은 글'.repeat(20), fresh = { ...EMPTY_NOTE, text: quote };
+  const text = (before: string, now: string) => undoStartOver({ ...EMPTY_NOTE, text: before }, fresh, { ...fresh, text: now }).text;
+  const before = '예전 글\n\n' + quote;
+  assert.equal(text(before, quote), before);
+  for (const now of [quote + ' 추가', '앞 ' + quote, '앞 ' + quote + ' 뒤', quote.slice(0, 90) + '고침' + quote.slice(92)]) {
+    assert.equal(text(before, now), '예전 글\n\n' + now);
+    assert.equal(text(before + '\n\n덧붙인 말', now), '예전 글\n\n' + now + '\n\n덧붙인 말', 'in its place');
+  }
+  // Something else was written instead of it, or nothing: the shared text comes back too.
+  assert.equal(text(before, '전혀 다른 말'), before + '\n\n전혀 다른 말');
+  assert.equal(text(before, ''), before);
+  // `$&` is text like any other.
+  assert.equal(text(before, quote + ' $& $1'), '예전 글\n\n' + quote + ' $& $1');
+});
+
 test('실행 취소 of 새로 적기 gives the old text back and keeps whatever was written since', () => {
   const before = { ...EMPTY_NOTE, text: '예전 글', link, moment: '버스에서' }, fresh = { ...EMPTY_NOTE, text: '새 공유', shares: ['1'] };
   assert.deepEqual(undoStartOver(before, fresh, fresh), { ...before, shares: ['1'] });

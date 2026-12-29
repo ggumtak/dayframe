@@ -10,7 +10,7 @@ import { createDraftStore } from '@/lib/draftStore';
 import { insights, resolutionLines } from './store';
 import { savesOver, useSaving } from './useSaving';
 import {
-  BOX, type Draft, type Drafts, noteKey, parseDrafts, readNote, sameDraft, targetOf, tidyDrafts, withOldBox,
+  BOX, type Draft, type Drafts, isBlank, noteKey, parseDrafts, readNote, sameDraft, targetOf, tidyDrafts, withOldBox,
 } from './writingDraftsModel';
 
 /** 오늘의 한 줄, 깨달음 적기, the 깨달음 box and the notes beside a 깨달음, left without saving. */
@@ -80,7 +80,7 @@ export function useDraft<T extends Draft>(key: string, saved: T, left: T | null)
   const store = useCallback((change: (all: Drafts) => Drafts) => {
     if (owner && claimedAccountId() === owner) drafts.set(change);
   }, [owner]);
-  const hold = useCallback((all: Drafts, value: T): Drafts => sameDraft(value, base) ? without(all, [key]) : { ...all, [key]: value }, [base, key]);
+  const hold = useCallback((all: Drafts, value: T): Drafts => sameDraft(value, base) || isBlank(value) ? without(all, [key]) : { ...all, [key]: value }, [base, key]);
   const keep = useCallback(() => {
     clearTimeout(timer.current);
     const { value, touched } = live.current;
@@ -147,7 +147,18 @@ export function useDraft<T extends Draft>(key: string, saved: T, left: T | null)
       keep();
     };
   }, [keep]);
-  // Covered: a new one of this screen may open from the store.
-  useFocusEffect(useCallback(() => keep, [keep]));
-  return { ...now, saving, shown, type, amend, settle, save, drop, run };
+  const front = useRef(false);
+  useFocusEffect(useCallback(() => {
+    front.current = true;
+    return () => {
+      front.current = false;
+      // Covered: a new one of this screen may open from the store.
+      keep();
+    };
+  }, [keep]));
+  /** After a save: `close` leaves the page in front. One lying under another page stays there and gets rid of its saved words. */
+  const finish = useCallback((close: () => void, retire: () => void) => {
+    if (shown.current) (front.current ? close : retire)();
+  }, [shown]);
+  return { ...now, saving, shown, finish, type, amend, settle, save, drop, run };
 }

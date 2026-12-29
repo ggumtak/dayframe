@@ -42,7 +42,7 @@ function Capture({ left }: { left: NoteDraft | null }) {
   const { colors } = useTheme();
   const params = useLocalSearchParams<{ text?: string | string[]; shares?: string | string[] }>();
   const text = one(params.text), shares = one(params.shares);
-  const { value, round, resumed, saving, shown, type, amend: change, settle, save: saveDraft } = useDraft(CAPTURE, EMPTY_NOTE, left);
+  const { value, round, resumed, saving, finish, type, amend: change, settle, save: saveDraft } = useDraft(CAPTURE, EMPTY_NOTE, left);
   const { speech, box } = useDraftVoice(BOXES, value, CAPTURE);
   const speaking = useVoiceBusy(speech);
   const [fresh, setFresh] = useState(false), [taking, setTaking] = useState(false);
@@ -116,9 +116,10 @@ function Capture({ left }: { left: NoteDraft | null }) {
     if (saved) {
       haptic.success();
       showToast(copy.captured, { why: 'unseen' });
+      const empty = () => { amend(() => EMPTY_NOTE); setFresh(true); };
       // A share that came meanwhile gets an empty page.
-      if (queue.current.length) amend(() => EMPTY_NOTE);
-      else if (shown.current) safeBack();
+      if (queue.current.length) empty();
+      else finish(safeBack, empty);
     }
     if (queue.current.length) void take();
   };

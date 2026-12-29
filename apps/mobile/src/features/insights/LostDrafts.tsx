@@ -5,12 +5,13 @@ import { showToast } from '@/lib/toast';
 import { space } from '@/theme';
 
 import * as copy from './copy';
+import { insights } from './store';
 import { dropDrafts, useDrafts } from './writingDrafts';
-import { lostTexts } from './writingDraftsModel';
+import { goneFrom, lostTexts } from './writingDraftsModel';
 
 /** Unsaved writing that no box can take back, to be read and copied. */
 export function LostDrafts() {
-  return lostTexts(useDrafts()).map(([key, text]) => (
+  return lostTexts(useDrafts(), goneFrom(insights.useValue())).map(([key, text]) => (
     <Card key={key} style={styles.card}>
       <Txt variant="small" tone="muted">{copy.lost}</Txt>
       <Txt selectable>{text}</Txt>

@@ -17,7 +17,7 @@ import { insights, resolutionLines, resolutionSelection, saveLine } from '@/feat
 import { useResolutionsReady } from '@/features/insights/useDaily';
 import { Settled } from '@/features/insights/useSaving';
 import { useDraft, useDrafts, useDraftsReady } from '@/features/insights/writingDrafts';
-import { type EveningDraft, type EveningPage, eveningPage, lastUnsavedEvening, otherLines, targetOf } from '@/features/insights/writingDraftsModel';
+import { type EveningDraft, type EveningPage, eveningPage, goneFrom, isOrphan, lastUnsavedEvening, otherLines, targetOf } from '@/features/insights/writingDraftsModel';
 import { useSubmitShortcut } from '@/features/keyboard';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { stillListening, useVoiceBusy, voice } from '@/features/voice/useVoice';
@@ -37,35 +37,37 @@ export default function EveningRoute() {
   const today = useLogicalTodayKey(usePersonalPrefs().dayStartHour);
   // What was begun stays, past midnight too, until this screen is sent to another line (there is only one of it).
   const [begun, setBegun] = useState<{ route: string; page: EveningPage }>();
-  const route = [day, line].join(), going = begun?.route === route ? begun : undefined;
+  const route = [day, line].join(), list = insights.useValue(), gone = goneFrom(list);
+  // Its 다짐 deleted meanwhile: `LostDrafts` has what was written, and nothing is saved under it.
+  const going = begun?.route === route && !isOrphan(begun.page.saved, gone) ? begun : undefined;
   if (begun && !going) setBegun(undefined);
-  const list = insights.useValue(), selection = resolutionSelection.useValue(), rows = resolutionLines.useValue(), drafts = useDrafts();
+  const selection = resolutionSelection.useValue(), rows = resolutionLines.useValue(), drafts = useDrafts();
   // A day already written opens as itself, even when another day start or time zone has put it ahead of today.
   const asked = typeof day === 'string' && parseRecordDate(day) && (day <= today || rows[day]) ? day : undefined;
   const date = going?.page.saved.day ?? asked ?? today;
   const ready = [useResolutionsReady(), useDraftsReady()].every(Boolean);
   const wait = <SayingScreen title={copy.eveningTitle}><DraftsUnread /><Loading /></SayingScreen>;
   if (!account || !ready) return wait;
-  const page = going?.page ?? eveningPage(date, rows[date], drafts, activeResolution(list, selection)?.id, asked && line);
+  const page = going?.page ?? eveningPage(date, rows[date], drafts, activeResolution(list, selection)?.id, asked && line, gone);
   if (!page) return <SayingScreen title={copy.eveningTitle}><LostDrafts /><NoResolution target={{ selection }} /></SayingScreen>;
   // What is shown above the boxes is what they are saved under: another choice opens another page until writing has begun.
   const { resolutionId } = page.left ?? page.saved;
   return (
     <Settled key={[account.id, route, date].join()} target={targetOf(page.key)} wait={wait}>
       <Evening key={[page.key, resolutionId, ...page.saved.before?.ids ?? []].join()} past={date !== today} page={page} others={otherLines(rows[date], page)}
-        saying={list.find(item => item.id === resolutionId)?.text} onBegin={() => { if (!going) setBegun({ route, page }); }} />
+        saying={list.find(item => item.id === resolutionId)?.text} onBegin={() => { if (!going) setBegun({ route, page }); }} onRetire={() => setBegun(undefined)} />
     </Settled>
   );
 }
 
 const BLANKS = ['situation', 'action'] as const;
 
-function Evening({ past, page, others, saying, onBegin }: {
-  past: boolean; page: EveningPage; others: ResolutionLine[]; saying?: string; onBegin: () => void;
+function Evening({ past, page, others, saying, onBegin, onRetire }: {
+  past: boolean; page: EveningPage; others: ResolutionLine[]; saying?: string; onBegin: () => void; onRetire: () => void;
 }) {
   const { colors } = useTheme();
   const { day, before } = page.saved;
-  const { value, round, saving, shown, type, save: saveDraft } = useDraft(page.key, page.saved, page.left);
+  const { value, round, saving, finish, type, save: saveDraft } = useDraft(page.key, page.saved, page.left);
   const mode = value.kept ? 'kept' : 'missed', other = value.kept ? 'missed' : 'kept';
   const write = (patch: Partial<EveningDraft>) => { type(patch); onBegin(); };
   const { speech, box } = useDraftVoice(BLANKS, value, [page.key, page.saved.resolutionId].join());
@@ -73,7 +75,7 @@ function Evening({ past, page, others, saying, onBegin }: {
   const blank = (name: typeof BLANKS[number]) => ({
     ...box(name), value: value[name], onText: (text: string) => write({ [name]: text }),
   });
-  const unsaved = lastUnsavedEvening(useDrafts(), day);
+  const unsaved = lastUnsavedEvening(useDrafts(), day, goneFrom(insights.useValue()));
 
   const canSave = !saving && (hasWriting(value) || !!before);
   const save = async () => {
@@ -85,7 +87,7 @@ function Evening({ past, page, others, saying, onBegin }: {
     haptic.success();
     if (hasWriting(value)) showToast(copy.written, { why: 'unseen' });
     else showToast(copy.cleared, { actionLabel: '실행 취소', onAction: () => { undo?.().catch(saveFailed); } });
-    if (shown.current) safeBack();
+    finish(safeBack, onRetire);
   };
   useSubmitShortcut(() => void save(), { canSubmit: canSave && !speaking });
   const input = {

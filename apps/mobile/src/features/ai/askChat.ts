@@ -59,7 +59,8 @@ function stampMessages(room: ChatRoom | undefined, messages: readonly NewChatMes
     at: baseAt + index,
     role: message.role,
     text: message.text,
-    ...(message.localOnly ? { localOnly: true as const } : {}),
+    // Always said, so that it is told from the turns of older versions.
+    localOnly: !!message.localOnly,
     ...(message.status ? { status: message.status } : {}),
   }));
 }
