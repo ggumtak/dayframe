@@ -1,10 +1,12 @@
 import { type ReactNode, type RefObject, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { Keyboard, Platform, StyleSheet, TextInput, type TextInputInstance, useWindowDimensions, View } from 'react-native';
+import { AppState, Keyboard, Platform, StyleSheet, TextInput, type TextInputInstance, useWindowDimensions, View } from 'react-native';
 
 import { Button, Chip, IconButton, Txt } from '@/components/ui';
 import { claimedAccountId } from '@/data/client';
-import { useSubmitShortcut } from '@/features/keyboard';
+import { useScreenFocused, useSubmitShortcut } from '@/features/keyboard';
 import { onRecordFlush, recordOwner } from '@/features/sync/storage';
+import { VoiceButton, VoiceStrip } from '@/features/voice/VoiceInput';
+import { useVoice, useVoiceBusy, voice } from '@/features/voice/useVoice';
 import { showToast } from '@/lib/toast';
 import { radius, space, type, useTheme } from '@/theme';
 
@@ -42,6 +44,8 @@ export function RewriteEditor({ date, entry, autoFocus, actions, originalRow, ou
   const [hint, setHint] = useState('');
   const [owner] = useState(claimedAccountId);
   const input = useRef<TextInputInstance>(null);
+  const speech = useVoice(input, { max: MAX_DIARY_CHARS, active: useScreenFocused() });
+  const speaking = useVoiceBusy(speech);
   const base = useRef(entry ?? null);
   const draft = useRef(stored);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -88,6 +92,8 @@ export function RewriteEditor({ date, entry, autoFocus, actions, originalRow, ou
     setCanSubmit(!!text.trim());
     discard();
     timer.current = setTimeout(flush, 300);
+    // The last spoken words come after the app has left the screen, where timers stand still.
+    if (AppState.currentState === 'background') flush();
   }
 
   function insert(text: string) {
@@ -112,7 +118,7 @@ export function RewriteEditor({ date, entry, autoFocus, actions, originalRow, ou
   }
 
   function finish() {
-    if (!draft.current.trim()) return;
+    if (!draft.current.trim() || speaking) return;
     if (claimedAccountId() !== owner) {
       showToast('계정이 바뀌어 저장하지 못했어요.', { tone: 'error' });
       return;
@@ -122,20 +128,25 @@ export function RewriteEditor({ date, entry, autoFocus, actions, originalRow, ou
       return;
     }
     const action = covered ? 'save' : 'cover';
+    voice?.done(speech);
     commit(action);
     if (covered) Keyboard.dismiss();
     onFinish(action, !covered && base.current?.original === draft.current ? base.current : undefined);
   }
-  useSubmitShortcut(finish, { canSubmit, field: input });
+  useSubmitShortcut(finish, { canSubmit: canSubmit && !speaking, field: input });
 
   const label = covered ? '다시 쓴 글' : '솔직한 마음';
   return (
     <>
       <View style={styles.heading}>
         <Txt variant="section">{covered ? '다르게 보면' : '있는 그대로'}</Txt>
-        {onMenu ? <IconButton name="more-horizontal" label="초안 더 보기" size={18} color={colors.textMuted}
-          onPress={onMenu} /> : null}
+        <View style={styles.tools}>
+          <VoiceButton target={speech} />
+          {onMenu ? <IconButton name="more-horizontal" label="초안 더 보기" size={18} color={colors.textMuted}
+            onPress={onMenu} /> : null}
+        </View>
       </View>
+      <VoiceStrip target={speech} />
       <View>
         <TextInput ref={input} {...inputProps} autoFocus={autoFocus} onChangeText={change} onBlur={flush}
           placeholder={covered ? '좋은 쪽으로 한 줄' : '속상했던 일이나 마음 한 줄'}
@@ -168,7 +179,7 @@ export function RewriteEditor({ date, entry, autoFocus, actions, originalRow, ou
         </View>
       ) : null}
       <Button label={covered ? editing ? '수정 저장' : '한 줄 남기기' : '내용 가리기'}
-        disabled={!canSubmit} onPress={finish} />
+        disabled={!canSubmit || speaking} onPress={finish} />
       {editing ? <Button kind="ghost" label="닫기" onPress={() => { flush(); onCloseEdit(); }} /> : null}
     </>
   );
@@ -180,4 +191,5 @@ const styles = StyleSheet.create({
   editor: { ...type.body, lineHeight: DIARY_EDITOR_LINE_HEIGHT, borderRadius: radius.md, borderWidth: 1, padding: space.md },
   starters: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   starter: { minHeight: 38 },
+  tools: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
 });

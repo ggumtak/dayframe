@@ -43,10 +43,11 @@ test('rewrite and happiness edits with the account record store', async suite =>
       './rewriteStore': store,
       './model': await import('./model.ts'), './rewrite': await import('./rewrite.ts'),
       './useWritingInput': { useWritingInput: () => ({ inputProps: {}, typedText: noop, replaceText: noop }) },
-      '@/features/keyboard': { useSubmitShortcut: noop },
+      '@/features/keyboard': { useScreenFocused: () => true, useSubmitShortcut: noop },
+      '@/features/voice/useVoice': { useVoice: noop, useVoiceBusy: () => false },
       '@/theme': { space: {}, type: {}, radius: {}, useTheme: () => ({ colors: {} }) },
       'react-native': {
-        Platform: { OS: 'android', select: () => ({}) }, StyleSheet: { create: identity },
+        AppState: { currentState: 'active' }, Platform: { OS: 'android', select: () => ({}) }, StyleSheet: { create: identity },
         useWindowDimensions: () => ({ height: 800, fontScale: 1 }),
       },
       react: {

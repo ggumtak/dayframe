@@ -35,6 +35,9 @@ import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useMinute } from '@/lib/clock';
 import { showCopied } from '@/lib/copiedToast';
 import { Temporal } from '@/lib/dates';
+import { useScreenFocused } from '@/features/keyboard';
+import { VoiceButton, VoiceStrip } from '@/features/voice/VoiceInput';
+import { useVoice } from '@/features/voice/useVoice';
 import { haptic } from '@/lib/haptics';
 import { showToast } from '@/lib/toast';
 import { fontFamily, radius, space, type, useTheme } from '@/theme';
@@ -174,6 +177,7 @@ interface DayBlockHandle {
   discard: () => void;
   focus: () => void;
   isFocused: () => boolean;
+  input: () => TextInputInstance | null;
   getDraft: () => string;
   insertPrompt: (prompt: string) => void;
   applyReview: (content: string) => void;
@@ -439,6 +443,8 @@ function DiaryEditor({
     onDraftLengthChange(dateIso, text.length);
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(flush, AUTOSAVE_DELAY_MS);
+    // The last spoken words come after the app has left the screen, where timers stand still.
+    if (AppState.currentState === 'background') flush();
   }, [dateIso, flush, onDraftLengthChange, typedText]);
 
   const moveCaret = useCallback((pos: number) => {
@@ -543,6 +549,7 @@ function DiaryEditor({
       discard,
       focus: () => inputRef.current?.focus(),
       isFocused: () => Boolean(inputRef.current?.isFocused()),
+      input: () => inputRef.current,
       getDraft: () => draftRef.current,
       insertPrompt,
       applyReview: content => {
@@ -1118,6 +1125,8 @@ export function ThoughtDiaryView({
     return displayDateRef.current;
   }, []);
 
+  const speech = useVoice(() => handlesRef.current.get(resolveTargetDateIso())?.input() ?? null, { max: MAX_DIARY_CHARS, active: useScreenFocused() });
+
   const handleQuickInsert = useCallback((kind: DiaryQuickInsertKind) => {
     haptic.tap();
     const currentHHMM = formatCurrentHHMM(Temporal.Now.instant(), timeZone);
@@ -1533,6 +1542,7 @@ export function ThoughtDiaryView({
       </View>
 
       {/* Slim one-tap writing toolbar anchored cleanly above the keyboard */}
+      <VoiceStrip target={speech} style={styles.voiceStrip} />
       <View style={[styles.quickBar, { borderTopColor: colors.border, backgroundColor: colors.background }]}>
         <View style={styles.quickBarLeft}>
           <DiaryQuickBarTimestamp timeZone={timeZone} onPress={handleTimestampInsert} />
@@ -1576,6 +1586,7 @@ export function ThoughtDiaryView({
             displayDateIso={displayDateIso}
             storedLength={diaryMap[displayDateIso]?.content.length ?? 0}
           />
+          <VoiceButton target={speech} />
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="키보드 내리기"
@@ -1756,14 +1767,15 @@ const styles = StyleSheet.create({
   blankPrompt: { position: 'absolute', top: 0, left: 0, right: 0 },
   blankRoom: { opacity: 0, pointerEvents: 'none' },
   blankChip: { alignSelf: 'flex-start', marginTop: space.sm },
+  voiceStrip: { marginHorizontal: space.sm, marginBottom: space.xs },
   quickBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     flexWrap: 'wrap',
     gap: space.xs,
-    paddingHorizontal: space.sm,
-    paddingVertical: 7,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
   quickBarLeft: {
@@ -1771,7 +1783,7 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     flexShrink: 1,
     alignItems: 'center',
-    gap: 6,
+    gap: 4,
   },
   quickBarRight: {
     flexDirection: 'row',
@@ -1785,12 +1797,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 4,
-    paddingHorizontal: 8,
+    paddingHorizontal: 6,
     minHeight: 34,
     borderRadius: radius.sm,
   },
   dismissKey: {
-    paddingHorizontal: 8,
+    paddingHorizontal: 6,
     minHeight: 34,
     borderRadius: radius.sm,
     alignItems: 'center',
