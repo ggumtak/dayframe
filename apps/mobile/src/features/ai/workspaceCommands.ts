@@ -96,6 +96,7 @@ export interface Workspace {
   diaries: DiaryEntry[];
   mistakes: MistakeEntry[];
   insights: Insight[];
+  allInsights?: WritingContext['allInsights'];
   /** 하루의 다짐 and 다음 주 한 가지 다짐 as they are now. Absent: neither can be changed. */
   resolution?: WritingContext['resolution'];
   commitments?: WritingContext['commitments'];
@@ -378,7 +379,7 @@ export function parseWorkspaceOperation(
     const entry = w.insights.find(row => row.id === id);
     if (!entry) return null;
     const title = snippet(entry.text);
-    const whole = entry.text.length > title.length && writingCopy.replaces(entry.text);
+    const whole = entry.text !== title && writingCopy.replaces(entry.text);
     if (kind === 'delete_insight') return only() ? { kind, entry, title, detail: [entry.kind === 'resolve' ? '다짐 삭제' : '깨달음 삭제', whole,
       ...(['moment', 'meaning'] as const).map(name => entry[name] && `${writingCopy[name]}: "${entry[name]}"`), entry.link].filter(Boolean).join(' · ') } : null;
     if (!fields.size || !only('insight_kind', 'insight_text', 'pinned', 'insight_moment', 'insight_meaning')) return null;

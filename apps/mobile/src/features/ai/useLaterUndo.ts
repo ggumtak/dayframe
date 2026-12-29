@@ -5,6 +5,7 @@ import type { Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 
 import { appendChatToRoom, getRoomById } from './askChat';
+import { outcomeMessage } from './askChatModel';
 import { type AppliedItem, type AppliedPlace, appliedPlaces, laterUndo, type LaterUndo, runLaterUndo } from './laterUndo';
 import { laterUndoCopy } from './laterUndoCopy';
 import { createUndoHolder } from './undoHolder';
@@ -12,10 +13,10 @@ import { refreshForUndo } from './undoRefresh';
 import { readWorld } from './undoWorld';
 import { undoFailed } from './writingCopy';
 
-export interface AppliedChange { roomId: string; messageId: string; places: AppliedPlace[]; undo: LaterUndo | null; toast: string }
+export interface AppliedChange { roomId: string; messageId: string; places: AppliedPlace[]; undo: LaterUndo | null; toast: string; actions: AppliedItem['action'][] }
 
 /** Undoes the change and says so in its chat. Returns why nothing was tried, when it may be tried again. */
-async function undoChange(owner: string, { undo, roomId }: AppliedChange, inChat: boolean): Promise<string | null> {
+async function undoChange(owner: string, { undo, roomId, actions }: AppliedChange, inChat: boolean): Promise<string | null> {
   if (!undo || claimedAccountId() !== owner) return null;
   const wait = await refreshForUndo(undo);
   if (wait) return wait;
@@ -27,7 +28,7 @@ async function undoChange(owner: string, { undo, roomId }: AppliedChange, inChat
     undone.length ? laterUndoCopy.undone + '\n' + lines(undone) : '',
     left.length ? (undone.length || failed.length ? laterUndoCopy.left : laterUndoCopy.allLeft) + '\n' + lines(left) : '',
   ].filter(Boolean).join('\n\n');
-  if (text) appendChatToRoom(roomId, { role: 'assistant', text, ...(undone.length ? { status: 'undone' as const } : {}) });
+  if (text) appendChatToRoom(roomId, outcomeMessage(actions, text, undone.length ? 'undone' : undefined));
   if (failed.length || (left.length && !inChat)) showToast(undoFailed, { tone: 'error' });
   return null;
 }
@@ -65,7 +66,7 @@ export function useLaterUndo(owner: string | undefined) {
     const messageId = getRoomById(roomId)?.messages.at(-1)?.id;
     const world = owner && messageId ? await readWorld(owner) : null;
     return world && messageId
-      ? { roomId, messageId, undo: undoable ? laterUndo(world, items, before) : null, places: appliedPlaces(world, items), toast } : null;
+      ? { roomId, messageId, undo: undoable ? laterUndo(world, items, before) : null, places: appliedPlaces(world, items), toast, actions: items.map(item => item.action) } : null;
   }, inFront), [owner, holder]);
 
   return useMemo(() => ({ change, busy, keep, run: holder.run }), [change, busy, keep, holder]);

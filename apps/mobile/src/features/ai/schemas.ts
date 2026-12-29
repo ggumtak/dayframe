@@ -430,6 +430,8 @@ export interface CommandInstalledApp { package: string; label: string }
 export interface CommandCustomDayKind { id: string; label: string; shortLabel?: string; builtin?: boolean }
 
 export interface CommandAction {
+  /** Proposed in a turn that stays on this phone. So does all that is said about it later. */
+  localOnly?: true;
   stepProposal?: Proposal;
   operation?: WorkspaceOperation;
   kind: CommandActionKind;

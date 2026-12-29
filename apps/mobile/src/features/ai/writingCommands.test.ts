@@ -23,7 +23,7 @@ const base: WritingContext = {
   resolution: { id: 'r', at }, commitments: { '2026-12-26': '한 번 더 보기' },
   mistakes: [{ id: 'm1', date: today, rawText: '우산을 두고 옴', taskId: 't1' } as MistakeEntry, { id: 'm2', date: today, rawText: '늦잠' } as MistakeEntry],
   tasks: [{ id: 't1', name: '우산 찾기' }, { id: 't2', name: '알람 맞추기' }], habits: [{ id: 'h1', name: '스트레칭' }, { id: 'h2', name: '독서' }, { id: 'h3', name: '옛 습관', archived: true }],
-  newId: () => 'new', shown: () => true,
+  newId: () => 'new', shown: () => true, allInsights: [{ id: 'r', kind: 'resolve', text: '일찍 자기', createdAt: at }, { id: 's', kind: 'resolve', text: '천천히 먹기', createdAt: at }],
 };
 const run = (kind: string, id: string, fields: Record<string, unknown> = {}, writing?: WritingTargets, more: Partial<WritingContext> = {}) => {
   assert.ok(isWritingKind(kind));
@@ -45,6 +45,8 @@ test('깨달음 적기: keeps where it was met and what it means, and needs the 
   assert.ok(add?.kind === 'capture_insight');
   assert.deepEqual({ ...add.item, createdAt: '' }, { id: 'new', kind: 'resolve', text: '천천히 가도 된다', createdAt: '', moment: '버스에서' });
   assert.match(add.detail, /^다짐 · 그때 나는: 버스에서/, 'which of the two it will be is on the card');
+  // Spaces and lines the title leaves out are saved, so they are on the card.
+  for (const text of ['천천히\n걷자', '천천히  걷자', '가'.repeat(61)]) assert.ok(run('capture_insight', '', { insight_text: text })?.detail.includes(text), text);
   for (const fields of [{}, { insight_moment: '버스에서' }, { insight_text: '글', insight_moment: 'clear' }, { insight_text: '글', insight_kind: 'x' }]) {
     assert.equal(run('capture_insight', '', fields), null, JSON.stringify(fields));
   }
@@ -77,6 +79,12 @@ test('오늘의 한 줄: one blank is enough, an earlier line keeps its 다짐, 
   const two = { '2026-12-22': { edits: [...lines['2026-12-22'].edits, { id: 'f', resolutionId: 'r', situation: '', action: '일찍 누웠다', kept: true, at: '2026-12-19T00:00:00.000Z' }] } };
   const own = run('set_resolution_line', '', { date: '2026-12-22', line_action: '불을 껐다' }, undefined, { lines: two });
   assert.ok(own?.kind === 'set_resolution_line' && own.before?.id === 'f' && own.writing.resolutionId === 'r');
+  // One that is too old for the prompt is still named. Without its 다짐, or with a 깨달음 in its place, there is no card.
+  const older = [{ id: 's', kind: 'resolve' as const, text: '천천히 먹기', createdAt: at }];
+  const fix = (allInsights?: WritingContext['allInsights']) => (['set_resolution_line', 'delete_resolution_line'] as const).map(kind =>
+    run(kind, '', { date: '2026-12-22', ...(kind === 'set_resolution_line' && { line_action: '물부터' }) }, undefined, { lines, insights: [], allInsights })?.detail);
+  for (const detail of fix(older)) assert.match(detail!, /^'천천히 먹기' 다짐의/);
+  for (const all of [undefined, [], [{ ...older[0], kind: 'insight' as const }]]) assert.deepEqual(fix(all), [undefined, undefined]);
   const refused: [string, Record<string, unknown>, Partial<WritingContext>][] = [
     ['set_resolution_line', { line_action: '글' }, {}], ['set_resolution_line', {}, { lines }],
     ['set_resolution_line', { line_action: '글' }, { lines, resolution: null }],

@@ -39,6 +39,8 @@ export interface WritingTargets {
 }
 export interface WritingContext {
   insights: readonly Insight[];
+  /** Every one on this phone, only to check what is named against. Never in a prompt. */
+  allInsights?: readonly Insight[];
   resolution?: ResolutionSelection | null;
   /** 오늘의 한 줄 by day. Absent while unread: none can be changed. */
   lines?: ResolutionLines;
@@ -74,7 +76,7 @@ type Kind = WritingOperation['kind'];
 /** The 다짐 of a line as the card named it. Under the same ID it can say something else by the time it is approved. */
 export type LineAbout = Pick<Insight, 'id' | 'kind' | 'text'>;
 export function lineAbout(insights: readonly Insight[], id: string): LineAbout | null {
-  const item = insights.find(row => row.id === id);
+  const item = insights.find(row => row.id === id && row.kind === 'resolve');
   return item ? { id, kind: item.kind, text: item.text } : null;
 }
 export const isWritingKind = (kind: string): kind is Kind => Object.hasOwn(writingLabels, kind);
@@ -164,7 +166,7 @@ function parse(kind: Kind, id: string, fields: ReadonlyMap<string, string>, w: W
       const text = wholeText(fields.get('insight_text'), 'insight_text', MAX_INSIGHT_CHARS), type = fields.get('insight_kind') ?? 'insight';
       if ((type !== 'insight' && type !== 'commitment') || ['insight_moment', 'insight_meaning'].some(key => fields.get(key) === 'clear')) return null;
       const { patch, detail } = extrasPatch(key => fields.get(key));
-      return { kind, title: snippet(text), detail: lines(INSIGHT_KIND_LABEL[type === 'commitment' ? 'resolve' : 'insight'], text.length > 60 && text, ...detail), item: { id: w.newId(), kind: type === 'commitment' ? 'resolve' : 'insight', text,
+      return { kind, title: snippet(text), detail: lines(INSIGHT_KIND_LABEL[type === 'commitment' ? 'resolve' : 'insight'], text !== snippet(text) && text, ...detail), item: { id: w.newId(), kind: type === 'commitment' ? 'resolve' : 'insight', text,
         createdAt: new Date(now).toISOString(), ...insightExtras(patch) } };
     }
     case 'set_resolution_line':
@@ -175,7 +177,9 @@ function parse(kind: Kind, id: string, fields: ReadonlyMap<string, string>, w: W
       // An earlier line keeps the 다짐 it was written for.
       const before = rows.find(row => row.resolutionId === active?.id) ?? rows[0], resolutionId = before?.resolutionId ?? active?.id;
       if (!resolutionId) return null;
-      const about = lineAbout(w.insights, resolutionId), of = about && copy.about(about.text);
+      const about = lineAbout(w.allInsights ?? [], resolutionId);
+      if (!about) return null;
+      const of = copy.about(about.text);
       if (kind === 'delete_resolution_line') {
         return before ? { kind, date, before, about, writing: { resolutionId, situation: '', action: '', kept: before.kept }, title: date, detail: lines(of, copy.blanksOf(before)) } : null;
       }

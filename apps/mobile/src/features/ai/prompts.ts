@@ -607,6 +607,15 @@ export function needsInstalledApps(
   return recent.some((turn) => INSTALLED_APPS_RE.test(turn.role === 'assistant' ? withFormerNames(turn.text) : turn.text));
 }
 
+/** All that one request may take from its chat. What stays on this phone is out before anything is chosen, ranked or sent by it. */
+export function fromChat<T extends { role: 'user' | 'assistant'; text: string; localOnly?: boolean }>(text: string, messages: readonly T[]) {
+  const history = messages.filter(turn => !turn.localOnly);
+  return {
+    history, wantsApps: needsInstalledApps(text, history), wantsFeedback: needsScheduleFeedback(text, history),
+    named: [text, ...history.slice(-4).map(turn => turn.text)].join('\n'),
+  };
+}
+
 const MEDIUM_EFFORT_RE =
   /계획|정리|분석|최적화|추천|리뷰|회고|비교|일정\s*짜|루틴\s*짜|루틴\s*설계|시간표|스케줄\s*짜|배치|조정|재배치|전체|모두|전부|다\s*바꿔|다\s*옮겨|교차\s*뽀모도로|번갈아|로테이션|연결해|이어서|패턴|어떻게\s*하면|개선|조언|피드백|습관\s*갤러리|plan|optimi[sz]|analy[sz]|review|compar|schedul|routine|recommend/i;
 

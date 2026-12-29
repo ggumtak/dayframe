@@ -19,7 +19,9 @@ import { buildDeleteConfirmCopy, isDeleteAction, isIrreversibleDeleteAction, kep
 import { parseCommandReply } from './schemas.ts';
 import { applyWorkoutEdit, workoutAttachment } from './workoutWriting.ts';
 import { programAttachment } from './programWriting.ts';
-import { commandUserParts, needsScheduleFeedback, planUser } from './prompts.ts';
+import { outcomeMessage } from './askChatModel.ts';
+import { appsForPrompt } from './installedApps.ts';
+import { commandUserParts, fromChat, needsScheduleFeedback, planUser } from './prompts.ts';
 import { nowContext } from './time.ts';
 import { planningAssist } from './planningCommands.ts';
 import type { Habit } from '../../lib/shared.ts';
@@ -40,7 +42,7 @@ const workspace: Workspace = {
   filters: [{ id: 'f', name: '필터', icon: 'flag', quickFilters: ['p1'], query: '', pinned: true, includeCompleted: false }],
   diaries: [diary],
   mistakes: addMistakeEntry(EMPTY_MISTAKE_STATE, { id: 'm', date, rawText: '개인 실수 원문', nowIso }).entries,
-  insights: [{ id: 'i', text: '몸을 잘 돌보기', kind: 'resolve', createdAt: nowIso }],
+  insights: [{ id: 'i', text: '몸을 잘 돌보기', kind: 'resolve', createdAt: nowIso }], allInsights: [{ id: 'i', text: '몸을 잘 돌보기', kind: 'resolve', createdAt: nowIso }],
   dayData: { calendar: { kinds: {}, week: {}, auto: [], custom: [{ id: 'x', label: 'X' }] }, meta: {} },
   shareWriting: false,
 };
@@ -194,6 +196,8 @@ test('writing beside an insight and the evening lines reach the prompt, and are 
   const long = { id: 'l', kind: 'insight' as const, text: '가'.repeat(100), createdAt: date, moment: '버스에서', meaning: '천천히', link: 'https://youtu.be/x' };
   const gone = parseWorkspaceOperation('delete_insight', 'l', new Map(), { ...quiet, insights: [long] }, date)!.detail;
   for (const part of [long.text, long.moment, long.meaning, long.link]) assert.ok(gone.includes(part), part);
+  const broken = parseWorkspaceOperation('update_insight', 'l', new Map([['insight_text', '천천히 걷자']]), { ...quiet, insights: [{ ...long, text: '천천히\n걷자' }] }, date)!;
+  assert.ok(broken.detail.startsWith('천천히 걷자 · ') && broken.detail.includes('"천천히\n걷자"'), 'a line break taken out is a change to see');
   assert.ok(parseWorkspaceOperation('update_insight', 'l', new Map([['insight_text', '새 글']]), { ...quiet, insights: [long] }, date)!.detail.includes(long.text));
 });
 
@@ -801,6 +805,41 @@ test('outgoing Ask and Plan prompts require fresh writing consent, including pla
     assert.equal(plan.includes(feedback[1].text), share);
   }
   assert.doesNotMatch(ask('응 그대로 저장해 줘', false), /private-|scheduleFeedback/);
+});
+
+test('nothing of a turn that stayed on this phone is anywhere in a later request', async () => {
+  const secret = '마음일기', words = '내일 계획에 ' + secret + ' 앱', kept = [{ localOnly: true as const }];
+  const private_ = [
+    { role: 'user' as const, text: words, localOnly: true }, { role: 'assistant' as const, text: words, localOnly: true },
+    { ...outcomeMessage(kept, '적용 전 제안\n' + words), status: 'pending' }, outcomeMessage(kept, words, 'applied'), outcomeMessage(kept, words, 'undone'),
+    // An undo that was skipped, and the steps of a habit that were read out.
+    outcomeMessage(kept, words), { role: 'assistant' as const, text: words + ' 단계', localOnly: true },
+  ];
+  // More apps than fit: this one is only sent when something ranks it first.
+  const apps = [...Array.from({ length: 90 }, (_, i) => ({ package: 'com.a' + i, label: '도구' + i })), { package: 'com.mind', label: secret }];
+  const sent = (text: string, messages: Parameters<typeof fromChat>[1]) => {
+    const chat = fromChat(text, messages);
+    const { prefix, dynamic } = commandUserParts(text, nowContext(Temporal.Instant.from(nowIso), 'UTC', 0), {
+      tasks: [], habits: [], listNames: [], history: chat.history, shareWriting: false,
+      ...(chat.wantsApps && { installedApps: appsForPrompt(apps, chat.named, new Set(), 80) }),
+      workspace: workspacePrompt({ ...planned, allInsights: [{ id: 'old', kind: 'resolve', text: secret, createdAt: date }], shareWriting: false, planningAssist: assist({
+        feedback: chat.wantsFeedback ? [{ date, owner: 'paper', text: secret }] : undefined }) }),
+    });
+    return prefix + dynamic;
+  };
+  for (const text of ['응', '장 보기 추가', '설정 앱 열어 줘']) {
+    for (const turn of [...private_.map(one => [one]), private_]) {
+      const all = [{ role: 'user' as const, text: '안녕' }, ...turn, { role: 'assistant' as const, text: '네' }];
+      assert.ok(!sent(text, all).includes(secret), text);
+      assert.equal(sent(text, all), sent(text, [all[0], all.at(-1)!]), 'as if it had never been said');
+    }
+  }
+  assert.ok(sent('응', [{ role: 'user', text: words }]).includes(secret), 'the fixture would show it');
+  // The screen has no other way to the messages.
+  const { readFileSync } = await import('node:fs');
+  const ask = readFileSync(new URL('../../app/assistant/ask.tsx', import.meta.url), 'utf8');
+  assert.deepEqual(ask.match(/targetRoom\.messages/g), ['targetRoom.messages']);
+  assert.ok(ask.includes('fromChat(text, targetRoom.messages)'));
 });
 
 test('a long schedule feedback is cut in what the model reads, never in what the write is checked against', () => {

@@ -115,10 +115,9 @@ export function askChatStateEquals(a: AskChatState, b: AskChatState): boolean {
   return true;
 }
 
-/** What came of a proposal stays as local as the proposal itself. */
-export function followsLocal(room: ChatRoom | undefined, messages: readonly Pick<ChatMessage, 'role' | 'status'>[]): boolean {
-  return messages.every(({ role, status }) => role === 'assistant' && (status === 'applied' || status === 'undone'))
-    && !!room?.messages.filter(({ role }) => role === 'assistant').at(-1)?.localOnly;
+/** What came of proposals, also what an undo left. As local as the proposals themselves. */
+export function outcomeMessage(actions: readonly { localOnly?: true }[], text: string, status?: ChatMessageStatus) {
+  return { role: 'assistant' as const, text, ...(status && { status }), ...(actions.some(action => action.localOnly) && { localOnly: true as const }) };
 }
 
 function orderedMessages(messages: readonly ChatMessage[]): ChatMessage[] {

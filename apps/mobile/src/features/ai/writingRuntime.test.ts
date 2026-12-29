@@ -174,6 +174,8 @@ test('one approved change lands on the item it was shown for, and 실행 취소 
   for (const change of [() => updateInsights([{ id: resolve.id, text: '늦게 자기' }]), () => updateInsights([{ id: resolve.id, kind: 'insight' }]), () => removeInsight(resolve.id)]) {
     change();
     assert.equal(await applyWriting('A', edit, today), null);
+    // Nor by a card that named none: missing on both sides is no match.
+    assert.equal(await applyWriting('A', { ...edit, about: null }, today), null);
     assert.equal(await applyWriting('A', { ...edit, date: '2026-12-22', before: undefined }, today), null);
     removeInsight(resolve.id);
     restoreInsight(resolve);

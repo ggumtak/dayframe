@@ -65,8 +65,8 @@ export async function applyWriting(owner: string, op: WritingOperation, today: s
       const { before, writing } = op;
       const [map, list, selection] = await Promise.all([resolutionLines.getWhenReady(), insights.getWhenReady(), resolutionSelection.getWhenReady()]);
       if (op.date > today || claimedAccountId() !== owner) return null;
-      // Another 다짐 by now, by its ID or by its words: neither a new line nor a change may land there.
-      if (!same(lineAbout(list, writing.resolutionId), op.about)) return null;
+      // Another 다짐 by now, by its ID or by its words, or none: neither a new line nor a change may land there.
+      if (!op.about || !same(lineAbout(list, writing.resolutionId), op.about)) return null;
       const rows = dayLines(map[op.date]);
       // The very line of the card. A new one only on a day still empty, and for the 다짐 that still stands.
       if (before ? !rows.some(row => same(row.ids, before.ids)) : rows.length || activeResolution(list, selection)?.id !== writing.resolutionId) return null;
