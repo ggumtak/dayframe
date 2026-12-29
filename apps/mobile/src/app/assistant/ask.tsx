@@ -15,7 +15,7 @@ import { showCopied } from '@/lib/copiedToast';
 import { uuid } from '@/lib/ids';
 import * as Clipboard from 'expo-clipboard';
 import { useLocalSearchParams } from 'expo-router';
-import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Dimensions,
@@ -75,14 +75,18 @@ import {
 } from '@/features/ai/askChat';
 import { outcomeMessage } from '@/features/ai/askChatModel';
 import {
+  type AskChoice,
   type AskDraftAction,
+  type AskRequest,
   cancelAskRoom,
   clearAskRoomRuntime,
   getAskRoomRuntime,
   isAskRoomBusy,
+  leaveUnanswered,
   registerAskScreenMount,
   runAskInBackground,
   setAskRoomDrafts,
+  takeUnanswered,
   updateAskRoomDrafts,
   useAskGlobalSummary,
   useAskRoomRuntime,
@@ -153,8 +157,8 @@ import { type Workspace, workspacePrompt } from '@/features/ai/workspaceCommands
 import { applyReadingSelection } from '@/features/reading/assistantApply';
 import { readingSaved } from '@/features/reading/copy';
 import { saveNewTaskDate, useSession } from '@/data/session';
-import { attachments, type Attachment, loadAttachment } from '@/features/ai/attachments';
-import { createClaims, stillTaken } from '@/features/ai/preparing';
+import { attachments, loadAttachment } from '@/features/ai/attachments';
+import { createClaims, sameChoice, stillTaken } from '@/features/ai/preparing';
 import { applyWorkoutEdit } from '@/features/ai/workoutWriting';
 import { restoreRotationGroup, undoRotationChange } from '@/features/routineRun/rotationsModel';
 import { createDirectoryReader } from '@/features/ai/workspaceCommands';
@@ -1721,7 +1725,6 @@ interface AskComposerHandle {
   leave: () => void;
   setText: (value: string) => void;
   clear: () => void;
-  restoreIfEmpty: (value: string) => void;
 }
 
 /** Isolated composer so keystrokes never re-render the chat list, drafts, or sheets. */
@@ -1761,12 +1764,6 @@ const AskComposer = memo(forwardRef<AskComposerHandle, {
       textRef.current = '';
       setText('');
     },
-    restoreIfEmpty: (value: string) => {
-      if (!textRef.current) {
-        textRef.current = value;
-        setText(value);
-      }
-    },
   }), [handlePress, speech]);
 
   const handleChange = useCallback((value: string) => {
@@ -1799,6 +1796,8 @@ const AskComposer = memo(forwardRef<AskComposerHandle, {
     </>
   );
 }));
+
+const NO_CHOICE: AskChoice = { attachment: undefined, shareWriting: false };
 
 const chatMessageKey = (item: ChatMessage) => item.id;
 
@@ -1843,9 +1842,14 @@ export default function AskAssistant() {
   const focusRef = useRef(focus);
   useEffect(() => { focusRef.current = focus; }, [focus]);
   const [origin] = useState(assistantSource);
-  const [attachment, setAttachment] = useState<Attachment>();
+  const [choice, setChoice] = useState(NO_CHOICE);
+  const { attachment, shareWriting: attachWriting } = choice;
+  const choiceRef = useRef(choice);
+  const choose = useCallback((next: Partial<AskChoice>) => {
+    choiceRef.current = { ...choiceRef.current, ...next };
+    setChoice(choiceRef.current);
+  }, []);
   const [picking, setPicking] = useState(false);
-  const [attachWriting, setAttachWriting] = useState(false);
   const [claim] = useState(createClaims);
   /** The room whose message still waits for its attachment. */
   const [sending, setSending] = useState('');
@@ -4034,40 +4038,39 @@ export default function AskAssistant() {
     void applyActions(selectedActions, { roomId });
   };
 
-  /** What was typed goes back into the box whenever it did not reach 에일리. */
-  const submit = async (override?: string, previewOnly = false, targetRoomOverride?: string) => {
-    if (stillListening()) return;
-    // A second tap comes before the first one can be drawn.
-    const release = claim(targetRoomOverride ?? roomId);
-    if (!release) return;
+  /**
+   * Sends exactly this request, from the message box, from 다시 시도 or from a link. `held` is set while neither the box,
+   * nor the room, nor the running request has it: then it goes back to its room, however this ends.
+   */
+  const submit = async (request: AskRequest, from: 'box' | 'retry' | 'link', targetRoomId = roomId) => {
+    const held = { here: from === 'link' };
     const owner = claimedAccountId();
-    const cleared: { putBack?: () => void } = {};
+    // A second tap comes before the first one can be drawn.
+    const release = stillListening() ? null : claim(targetRoomId);
     let failed = false;
     try {
-      await send(cleared, release, override, previewOnly, targetRoomOverride);
+      if (release) await send(request, from, targetRoomId, held, release);
     } catch {
       failed = true;
     } finally {
-      release();
+      release?.();
     }
-    if (!cleared.putBack || owner !== claimedAccountId()) return;
-    cleared.putBack();
-    if (failed) showToast('메시지를 보내지 못했어요. 입력창에 다시 넣어 뒀어요.', { tone: 'error' });
+    if (!held.here || owner !== claimedAccountId()) return;
+    const back = getActiveRoom().id === targetRoomId && composerRef.current?.getText().trim() === '';
+    leaveUnanswered(targetRoomId, request);
+    if (failed) showToast(back ? '메시지를 보내지 못했어요. 입력창에 다시 넣어 뒀어요.' : '메시지를 보내지 못했어요.', { tone: 'error' });
   };
 
-  const send = async (cleared: { putBack?: () => void }, release: () => void, override: string | undefined, previewOnly: boolean, targetRoomOverride?: string) => {
+  const send = async (request: AskRequest, from: 'box' | 'retry' | 'link', targetRoomId: string, held: { here: boolean }, release: () => void) => {
     const scope = requestScope.current;
     if (!scope) return;
-    const text = (override ?? composerRef.current?.getText() ?? '').trim();
-    const targetRoomId = targetRoomOverride ?? roomId;
+    const { text, previewOnly, attachment: included, shareWriting } = request;
     if (!text || getAskRoomRuntime(targetRoomId).status === 'loading') return;
 
     if (!typesReady || !metaReady || !allHabits) {
       showToast('습관과 하루 유형을 불러온 뒤 다시 시도해 주세요.', { why: 'blocked' });
       return;
     }
-    const shareWriting = attachWriting && !targetRoomOverride;
-    const included = !targetRoomOverride && attachment;
     let extra: Workspace['attachment'];
     if (included === '주간 메모' && !memoReady) {
       showToast('주간 메모를 불러온 뒤 다시 시도해 주세요.', { why: 'blocked' });
@@ -4083,16 +4086,15 @@ export default function AskAssistant() {
       if (getActiveRoom().id !== targetRoomId) return;
     }
     if (scope.signal.aborted) return;
-    setAttachWriting(false);
-    setAttachment(undefined);
     followEnd.current = true;
-    if (stillTaken({ room: targetRoomId, text }, { room: getActiveRoom().id, text: composerRef.current?.getText() })) composerRef.current?.clear();
-    cleared.putBack = () => {
-      if (getActiveRoom().id !== targetRoomId) return;
-      composerRef.current?.restoreIfEmpty(text);
-      setAttachWriting(shareWriting);
-      setAttachment(included || undefined);
-    };
+    held.here = true;
+    takeUnanswered(targetRoomId, request);
+    // Whatever else is in the box, or chosen there, is for another message.
+    const fromBox = from === 'box', same = sameChoice(request, choiceRef.current);
+    const boxed = (fromBox || same)
+      && stillTaken({ room: targetRoomId, text }, { room: getActiveRoom().id, text: composerRef.current?.getText() });
+    if (boxed) composerRef.current?.clear();
+    if (same && (fromBox || boxed)) choose(NO_CHOICE);
 
     // On a cold start nothing has read these yet, and an empty 실수노트 would pass for one without a 다짐.
     insights.get();
@@ -4477,15 +4479,13 @@ export default function AskAssistant() {
       showToast('보낼 자료가 너무 많아요. 자료를 줄여 다시 시도해 주세요.', { why: 'blocked' });
       return;
     }
-    const { putBack } = cleared;
-    cleared.putBack = undefined;
+    held.here = false;
     release();
-    const answer = await runAskInBackground({
+    await runAskInBackground({
       privateTurn: !!extra?.program,
       signal: scope.signal,
       roomId: targetRoomId,
-      text,
-      previewOnly,
+      request,
       execute: (signal) => runAi({
         feature: 'ask',
         system: COMMAND_SYSTEM,
@@ -4580,16 +4580,18 @@ export default function AskAssistant() {
         );
         return undefined;
       },
-      onError: (_error, { roomId: failedRoomId, isMounted }) => {
-        if (isMounted && activeRoomIdRef.current === failedRoomId) {
-          if (extra?.program) setAttachment(programAi.area);
-          composerRef.current?.restoreIfEmpty(text);
-        }
-      },
     });
-    // Another screen came in front and took the request back.
-    if (!answer && scope.signal.aborted) cleared.putBack = putBack;
   };
+
+  // A request without an answer goes back into the box of its room, with what was chosen for it. Not into one that is
+  // being left: its text would go with the screen.
+  useLayoutEffect(() => {
+    if (!isFocused || loading || sending === roomId || !runtime.waiting.length || composerRef.current?.getText().trim() !== '') return;
+    const request = takeUnanswered(roomId);
+    if (!request) return;
+    composerRef.current.setText(request.text);
+    choose({ attachment: request.attachment, shareWriting: request.shareWriting });
+  }, [isFocused, loading, sending, roomId, runtime.waiting, choose]);
 
   const submitRef = useRef(submit);
   useEffect(() => {
@@ -4597,7 +4599,7 @@ export default function AskAssistant() {
   });
 
   const handleComposerSubmit = useCallback((text: string) => {
-    void submitRef.current(text);
+    void submitRef.current({ ...choiceRef.current, text, previewOnly: false }, 'box');
   }, []);
 
   // Update composer when carried text param changes without aborting any background run.
@@ -4628,7 +4630,7 @@ export default function AskAssistant() {
         const oldest = consumedRouteSubmits.values().next().value;
         if (oldest !== undefined) consumedRouteSubmits.delete(oldest);
       }
-      void submitRef.current(autoSubmitQuery, true, targetRoomId);
+      void submitRef.current({ ...NO_CHOICE, text: autoSubmitQuery, previewOnly: true }, 'link', targetRoomId);
     }, 0);
     return () => clearTimeout(timer);
   }, [isFocused, autoSubmitQuery, paramReq, paramRoomId, keyReady, hasKey, tasksPending, habitsPending, typesReady, metaReady, projectsPending, sectionsPending, tagsPending]);
@@ -4658,11 +4660,8 @@ export default function AskAssistant() {
     { priority: KEY_PRIORITY.screen, enabled: isFocused },
   );
 
-  const retryLast = useCallback(() => {
-    const last = runtime.lastSubmit;
-    if (last) void submitRef.current(last.text, last.previewOnly);
-    else void submitRef.current();
-  }, [runtime.lastSubmit]);
+  /** Without an answer, and what 다시 시도 sends. */
+  const unanswered = loading ? null : runtime.status === 'error' ? runtime.lastSubmit : runtime.waiting.at(-1);
 
   const handleNewRoom = () => {
     haptic.tap();
@@ -4670,8 +4669,7 @@ export default function AskAssistant() {
       showToast('현재 대화가 시작되는 중이에요. 잠시 후 새 대화를 만들어 주세요.', { why: 'blocked' });
       return;
     }
-    setAttachWriting(false);
-    setAttachment(undefined);
+    choose(NO_CHOICE);
     if (runtime.privateTurn && !activeRoom.messages.length) clearAskRoomRuntime(roomId);
     composerRef.current?.leave();
     createChatRoom();
@@ -4682,8 +4680,7 @@ export default function AskAssistant() {
 
   const handleSwitchRoom = (targetId: string) => {
     haptic.tap();
-    setAttachWriting(false);
-    setAttachment(undefined);
+    choose(NO_CHOICE);
     switchChatRoom(targetId);
     setManageOpen(false);
     setVisibleCount(40);
@@ -4848,7 +4845,7 @@ export default function AskAssistant() {
         </Txt>
         <Chip label={attachment ?? '자료'} icon="paperclip" selected={!!attachment} onPress={() => setPicking(true)} />
         <Pressable accessibilityRole="switch" accessibilityLabel="이번 요청에만 일기와 일정 돌아보기 포함" aria-checked={attachWriting}
-          disabled={loading} onPress={() => setAttachWriting(prev => !prev)}
+          disabled={loading} onPress={() => choose({ shareWriting: !attachWriting })}
           style={{ flexDirection: 'row', minHeight: 36, alignItems: 'center', gap: space.xs, paddingHorizontal: space.sm,
             borderRadius: radius.md, backgroundColor: attachWriting ? colors.accentSoft : colors.surfaceMuted }}>
           <Icon name={attachWriting ? 'check-square' : 'square'} size={14} color={attachWriting ? colors.accentText : colors.textMuted} />
@@ -4885,6 +4882,7 @@ export default function AskAssistant() {
     runtime.pendingPrompt
     || loading
     || (runtime.status === 'error' && runtime.error)
+    || unanswered
     || (showDrafts && describeContext)
     || (runtime.lastUsage && !loading)
     || (!messages.length && !loading),
@@ -4892,23 +4890,20 @@ export default function AskAssistant() {
 
   const listFooter = hasFooterContent ? (
     <View style={styles.chatFooter}>
-      {runtime.pendingPrompt ? (
+      {runtime.pendingPrompt || unanswered ? (
         <View style={[styles.bubble, { alignSelf: 'flex-end', backgroundColor: colors.accentSoft }]}>
           <Txt variant="caption" tone="muted">나</Txt>
-          <Txt>{runtime.pendingPrompt}</Txt>
+          <Txt>{runtime.pendingPrompt || unanswered?.text}</Txt>
         </View>
       ) : null}
 
       {loading ? (
-        <AiLoading compact message="답장을 쓰고 있어요" onCancel={() => {
-          const text = runtime.pendingPrompt;
-          cancelAskRoom(roomId);
-          composerRef.current?.restoreIfEmpty(text);
-        }} />
+        <AiLoading compact message="답장을 쓰고 있어요" onCancel={() => cancelAskRoom(roomId)} />
       ) : null}
 
-      {runtime.status === 'error' && runtime.error ? (
-        <AiErrorView kind={runtime.error.kind} detail={runtime.error.detail} onRetry={retryLast} />
+      {(runtime.status === 'error' && runtime.error) || unanswered ? (
+        <AiErrorView kind={runtime.error?.kind ?? 'cancelled'} detail={runtime.error?.detail}
+          onRetry={unanswered ? () => void submitRef.current(unanswered, 'retry') : undefined} />
       ) : null}
 
       {showDrafts && describeContext ? (
@@ -5018,8 +5013,8 @@ export default function AskAssistant() {
       {/* 대화 관리 시트: 대화 목록 전환/삭제, 현재 대화 비우기, 자동 새 대화 전환 */}
       <Sheet visible={picking} onClose={() => setPicking(false)} title="이번 요청에 포함할 자료">
         {attachments.map(name => <Row key={name} icon="paperclip" label={name}
-          onPress={() => { setAttachment(name); setPicking(false); }} />)}
-        <Row icon="x" label="자료 제외" onPress={() => { setAttachment(undefined); setPicking(false); }} />
+          onPress={() => { choose({ attachment: name }); setPicking(false); }} />)}
+        <Row icon="x" label="자료 제외" onPress={() => { choose({ attachment: undefined }); setPicking(false); }} />
       </Sheet>
       <Sheet visible={manageOpen} onClose={() => setManageOpen(false)} title="대화 관리">
         {manageOpen ? (

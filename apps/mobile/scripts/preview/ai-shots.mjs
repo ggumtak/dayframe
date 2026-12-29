@@ -49,7 +49,54 @@ const sentOnce = async page => {
   if (asked !== 1 || left !== '그사이에 쓴 글') throw Error(JSON.stringify({ asked, left }));
 };
 
+// What reached 에일리: `on` holds the requests or lets them fail until it is changed.
+const net = { on: 'fail', sent: [] };
+const network = on => ({ measure: async page => {
+  net.on = on;
+  net.sent = [];
+  await page.unroute('**/v1/messages');
+  await page.route('**/v1/messages', (route, request) => {
+    if (request.method() === 'POST') net.sent.push(request.postData());
+    return net.on === 'fail' ? route.abort('internetdisconnected') : net.on === 'hold' ? undefined : route.fallback();
+  });
+} });
+const box = (text, chosen) => ({ measure: async page => {
+  const now = [await page.locator('[aria-label="자유 대화 메시지"]').inputValue(),
+    await page.getByLabel('이번 요청에만 일기와 일정 돌아보기 포함').getAttribute('aria-checked'),
+    await page.getByText('이번 요청에만 버킷리스트 자료를', { exact: false }).count()].join();
+  if (now !== [text, chosen === '일기', chosen === '버킷리스트' ? 1 : 0].join()) throw Error(now);
+} });
+const sent = (yes, no) => ({ measure: () => {
+  if (!net.sent.length || net.sent.some(body => !body.includes(yes) || body.includes(no))) throw Error(net.sent.length + ' sent, not only ' + yes);
+} });
+const go = path => ({ measure: page => page.evaluate(to => { history.pushState(null, '', to); dispatchEvent(new PopStateEvent('popstate', { state: null })); }, path) });
+const write = value => ({ fill: { label: '자유 대화 메시지', value } });
+const tap = label => ({ click: { label } });
+const diaryToo = tap('이번 요청에만 일기와 일정 돌아보기 포함');
+const FIRST = '내일 오후 3시 치과 예약 추가해줘';
+/** A second message waits for its answer in a conversation that is no longer open when another screen comes in front. */
+const leftBehind = [
+  ...saveKey(), tap('자유 대화'), write(FIRST), tap('보내기'), { wait: 1500 },
+  network('hold'), write('기다리는 말'), diaryToo, { wait: 200 }, tap('보내기'), { expectText: '답장을 쓰고 있어요' }, tap('새 대화'), { wait: 300 },
+];
+const inFront = [go('/bucket-list'), { wait: 800 }, { measure: page => page.goBack() }, { wait: 800 }];
+const reopen = [tap('대화 관리'), { wait: 400 }, tap(FIRST + ' 열기'), { wait: 500 }];
+
 export default [
+  { name: 'ai-unanswered-room', path: '/assistant', steps: [...leftBehind, ...inFront, ...reopen, box('기다리는 말', '일기')] },
+  { name: 'ai-unanswered-room-full', path: '/assistant', steps: [
+    ...leftBehind, ...inFront, write('다른 말'), ...reopen, box('다른 말', ''), { expectText: '기다리는 말' }, { expectText: '요청을 취소했어요.' },
+    network('pass'), tap('다시 시도'), { wait: 1500 }, sent('기다리는 말', '다른 말'), box('다른 말', ''),
+  ] },
+  { name: 'ai-unanswered-left', path: '/assistant', steps: [
+    ...saveKey(), tap('자유 대화'), network('hold'), write('기다리는 말'), diaryToo, { wait: 200 }, tap('보내기'), { expectText: '답장을 쓰고 있어요' },
+    tap('뒤로'), { wait: 800 }, tap('자유 대화'), { wait: 800 }, box('기다리는 말', '일기'),
+  ] },
+  { name: 'ai-retry-same', path: '/assistant', steps: [
+    ...saveKey(), tap('자유 대화'), network('fail'), write('처음 부탁'), tap('보내기'), { wait: 6000 }, { expectText: '인터넷에 연결되어 있지 않아요.' }, box('처음 부탁', ''),
+    write('아직 안 보낸 글'), tap('자료'), tap('버킷리스트'), { wait: 300 }, tap('다시 시도'), { wait: 6000 }, box('아직 안 보낸 글', '버킷리스트'),
+    network('pass'), tap('다시 시도'), { wait: 1500 }, sent('처음 부탁', '아직 안 보낸 글'), box('아직 안 보낸 글', '버킷리스트'), { rejectText: '인터넷에 연결되어 있지 않아요.' },
+  ] },
   { name: 'ai-send-once', path: '/assistant', steps: [
     ...saveKey(), { click: { label: '자유 대화' } }, { click: { label: '자료' } }, { click: { label: '버킷리스트' } },
     { fill: { label: '자유 대화 메시지', value: '버킷리스트 읽어 줘' } }, { wait: 300 }, { measure: twice }, { wait: 1500 }, { measure: sentOnce },

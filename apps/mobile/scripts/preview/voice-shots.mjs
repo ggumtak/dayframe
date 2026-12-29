@@ -16,14 +16,14 @@ const phone = `(() => {
     partial = type === 'partial' ? text : '';
     heard.forEach(fn => fn({ id, type, text }));
   };
-  // slow: the text events stay on their way until arrive().
+  // slow: the text events stay on their way until just after the dictation was called off.
   const voice = window.voice = { say, device: 'ready', phone: true, composing: false, calls: [], slow: false, late: [], arrive() { voice.late.splice(0).forEach(run => run()); } };
   window.ExpoDomWebView = { expoModulesProxy: { DayframeVoiceInput: {
     addListener(_, fn) { heard.add(fn); return { remove() { heard.delete(fn); } }; },
     async check() { return { device: voice.device, phone: voice.phone }; },
     async start(next, onDevice) { id = next; voice.off = false; voice.calls.push(onDevice ? 'device' : 'phone'); return true; },
     async stop() { voice.calls.push('stop'); },
-    async finish() { voice.off = true; if (partial) say('final', partial); say('end', 'stopped'); },
+    async finish() { voice.off = true; setTimeout(voice.arrive, 50); if (partial) say('final', partial); say('end', 'stopped'); },
     async download() { voice.calls.push('download'); return true; },
     async readField(box, settle) {
       if (settle) voice.composing = false;
@@ -60,7 +60,7 @@ const spy = { measure: page => page.evaluate(() => { navigator.clipboard.writeTe
 const copied = (label, value) => [tap(label), { wait: 300 }, { measure: async page => assert.equal(await page.evaluate(() => window.copied), value) }];
 /** The microphone is off, and what the phone still says goes nowhere. */
 const over = [{ measure: async page => assert.equal(await page.evaluate(() => window.voice.off), true) }, say('final', '늦게 온 말'), { wait: 200 }];
-const arrive = [{ measure: page => page.evaluate(() => window.voice.arrive()) }, { wait: 300 }];
+const arrived = { measure: async page => assert.deepEqual(await page.evaluate(() => [window.voice.slow, window.voice.late.length]), [true, 0]) };
 const LEFT = '음성 입력이 멈췄어요. 아직 안 들어간 말은 복사할 수 있어요.', UNSENT = '말한 내용이 아직 전송되지 않았어요. 복사할 수 있어요.';
 const WAIT = '아직 듣는 중이에요. 말이 다 들어온 뒤 다시 눌러 주세요.';
 const holds = (label, value) => ({ measure: async page => {
@@ -157,12 +157,12 @@ export default [
   { ...box, name: 'voice-cleared', steps: [quick, start, say('ready'), say('final', '우유 사기'), { wait: 100 }, say('partial', '그리고 빵'), tap('입력 내용 지우기'), { wait: 200 },
     ...over, holds('할 일 입력', ''), { rejectText: LEFT }] },
   { ...box, name: 'voice-cleared-late', steps: [quick, start, say('ready'), say('final', '우유'), { wait: 100 }, set({ slow: true }), say('final', '사기'), { wait: 100 }, tap('입력 내용 지우기'), { wait: 200 },
-    ...arrive, ...over, holds('할 일 입력', ''), { rejectText: LEFT }] },
+    arrived, ...over, holds('할 일 입력', ''), { rejectText: LEFT }] },
   // Another page in front, and another week in the same box, whose last words are still on their way.
   { ...base, ...capture, name: 'voice-covered-page', steps: [spy, start, say('ready'), say('final', '하나'), { wait: 100 }, say('partial', '둘'), go('/bucket-list'), { expectText: LEFT },
     ...copied('복사', '둘'), ...over, stored(WRITING, all => assert.equal(all['note:capture'].text, '하나'))] },
   { ...base, path: '/diary?section=mistake', name: 'voice-other-week', steps: [spy, start, say('ready'), say('final', '하나'), { wait: 100 }, set({ slow: true }), say('final', '둘'), { wait: 100 },
-    say('partial', '셋'), tap('이전 주 복습'), { expectText: LEFT }, ...copied('복사', '둘 셋'), ...arrive, ...over,
+    say('partial', '셋'), tap('이전 주 복습'), { expectText: LEFT }, ...copied('복사', '둘 셋'), arrived, ...over,
     { measure: async page => assert.equal(await page.locator('[aria-label="실수 입력"]').inputValue(), '하나') }] },
   // A sheet in front, or the page scrolled away from the button.
   { ...base, path: '/diary?section=rewrite', name: 'voice-covered', steps: [start, say('ready'), say('final', '속상했다.'), { wait: 100 }, say('partial', '그런데'),
@@ -209,7 +209,7 @@ export default [
   { ...base, ...capture, name: 'voice-capture-shared', steps: [spy, fill(WORDS, '적던 말'), start, say('ready'), say('final', '하나'), { wait: 100 }, say('partial', '둘'),
     go('/resolution/capture?text=' + encodeURIComponent('나눈 글')), { wait: 1000 }, { expectText: LEFT }, ...copied('복사', '둘'), ...over, holds(WORDS, '적던 말 하나\n\n나눈 글')] },
   { ...base, ...capture, name: 'voice-capture-shared-late', steps: [spy, fill(WORDS, '적던 말'), start, say('ready'), set({ slow: true }), say('final', '하나'), { wait: 100 },
-    go('/resolution/capture?text=' + encodeURIComponent('나눈 글')), { wait: 800 }, { expectText: LEFT }, ...copied('복사', '하나'), ...arrive, ...over, holds(WORDS, '적던 말\n\n나눈 글'),
+    go('/resolution/capture?text=' + encodeURIComponent('나눈 글')), { wait: 800 }, { expectText: LEFT }, ...copied('복사', '하나'), arrived, ...over, holds(WORDS, '적던 말\n\n나눈 글'),
     { wait: 1200 }, stored(WRITING, all => assert.equal(all['note:capture'].text, '적던 말\n\n나눈 글'))] },
   ...[360, 320].map(width => ({ ...box, name: 'voice-holding' + (width === 320 ? '-320-large' : ''), viewport: { width, height: 740 },
     initScript: base.initScript + (width === 320 ? text13 : ''), steps: [quick, start, say('ready'), set({ composing: true }), say('final', '우유 사기'),

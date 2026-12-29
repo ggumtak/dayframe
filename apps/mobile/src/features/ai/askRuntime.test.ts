@@ -20,11 +20,13 @@ async function withRuntime(run: (runtime: typeof import('./askRuntime.ts')) => P
   } finally { hooks.deregister(); }
 }
 
+const ask = (text: string, choice: Partial<import('./askRuntime.ts').AskRequest> = {}) => ({ text, previewOnly: false, shareWriting: false, ...choice });
+
 test('program turns never hit chat persistence or retry history and clear on account reset', () => withRuntime(async runtime => {
   let persisted = false;
   const roomId = 'private';
   await runtime.runAskInBackground({
-    roomId, privateTurn: true, text: 'synthetic request', previewOnly: false,
+    roomId, privateTurn: true, request: ask('synthetic request'),
     execute: async () => ({ data: { reply: 'synthetic reply', actions: [{ kind: 'set_workout_program' }] } } as never),
     onFinish: () => { persisted = true; },
   });
@@ -43,7 +45,7 @@ test('leaving the assistant aborts each running room and ignores a late result',
     let stopped = 0;
     let applied = 0;
     const start = (roomId: string) => runtime.runAskInBackground({
-      roomId, signal: scope.signal, text: 'A', previewOnly: true,
+      roomId, signal: scope.signal, request: ask(roomId, { previewOnly: true }),
       execute: signal => new Promise(resolve => signal.addEventListener('abort', () => {
         stopped++;
         resolve({} as never);
@@ -58,6 +60,8 @@ test('leaving the assistant aborts each running room and ignores a late result',
     assert.equal(await start('c'), null);
     assert.equal(applied, 0);
     assert.equal(runtime.getAskGlobalSummary().activeCount, 0);
+    // Even the one that never got to run is still there for its room.
+    assert.deepEqual(['a', 'b', 'c'].map(id => runtime.takeUnanswered(id)?.text), ['a', 'b', 'c']);
 }));
 
 test('an answer or a failure that lands while signing out is dropped before the rooms are reset', () => withRuntime(async runtime => {
@@ -69,7 +73,7 @@ test('an answer or a failure that lands while signing out is dropped before the 
     let handled = 0;
     let land!: () => void;
     const run = runtime.runAskInBackground({
-      roomId: 'late', text: 'A', previewOnly: false, onFinish: () => { handled++; }, onError: () => { handled++; },
+      roomId: 'late', request: ask('A'), onFinish: () => { handled++; },
       execute: () => new Promise<void>(resolve => { land = resolve; }).then(end),
     });
     account.askOwner = 'nobody';
@@ -85,7 +89,7 @@ test('an answer or a failure that lands while signing out is dropped before the 
 test('a private answer and a failed request are known to be only in memory', () => withRuntime(async runtime => {
   runtime.resetAllAskRuntimes();
   assert.equal(runtime.askRoomsKeepText(), false);
-  const turn = { text: 'synthetic request', previewOnly: false, onFinish: () => false as const };
+  const turn = { request: ask('synthetic request'), onFinish: () => false as const };
   const answer = async () => ({ data: { reply: 'synthetic reply', actions: [] } } as never);
   await runtime.runAskInBackground({ ...turn, roomId: 'stored', execute: answer });
   assert.equal(runtime.askRoomsKeepText(), false);
@@ -97,8 +101,51 @@ test('a private answer and a failed request are known to be only in memory', () 
   await runtime.runAskInBackground({ ...turn, roomId: 'failed', execute: async () => { throw new Error('offline'); } });
   stay();
   assert.equal(runtime.askRoomsKeepText(), true);
+  // In the box now, but 다시 시도 still has it.
+  runtime.takeUnanswered('failed');
+  assert.equal(runtime.askRoomsKeepText(), true);
   runtime.clearAskRoomError('failed');
   assert.equal(runtime.askRoomsKeepText(), false);
+}));
+
+test('a request belongs to its room until it is answered, however it ends', () => withRuntime(async runtime => {
+  const stay = runtime.registerAskScreenMount();
+  const never = (signal: AbortSignal) => new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(new Error('late')), { once: true }));
+  const start = (request: ReturnType<typeof ask>, execute: (signal: AbortSignal) => Promise<never>, privateTurn = false) => {
+    runtime.takeUnanswered('room', request);
+    return runtime.runAskInBackground({ roomId: 'room', request, privateTurn, execute, onFinish: () => false });
+  };
+  const answer = async () => ({ data: { reply: 'synthetic reply', actions: [] } } as never);
+  const offline = async () => { throw new Error('offline'); };
+  try {
+    for (const choice of [{}, { shareWriting: true }, { attachment: '운동 프로그램' }] as Parameters<typeof ask>[1][]) {
+      const privateTurn = !!choice?.attachment;
+      const A = ask('A', choice);
+      // Stopped, by hand or because another screen came in front.
+      const run = start(A, never, privateTurn);
+      runtime.cancelAskRoom('room');
+      assert.equal(await run, null);
+      assert.deepEqual(runtime.getAskRoomRuntime('room').waiting, [A]);
+      // Failed twice: once in the list, and what 다시 시도 sends is the very same request.
+      await start(A, offline, privateTurn);
+      await start(A, offline, privateTurn);
+      assert.deepEqual(runtime.getAskRoomRuntime('room').waiting, [A]);
+      assert.equal(runtime.getAskRoomRuntime('room').lastSubmit, A);
+      // Another one is asked and answered meanwhile. The unanswered one still waits.
+      await start(ask('B'), answer);
+      assert.equal(runtime.getAskRoomRuntime('room').lastSubmit, null);
+      assert.equal(runtime.takeUnanswered('room'), A);
+      assert.equal(runtime.takeUnanswered('room'), null);
+      // Answered: nothing is left to send again.
+      runtime.leaveUnanswered('room', A);
+      await start(A, answer, privateTurn);
+      assert.deepEqual([runtime.getAskRoomRuntime('room').waiting, runtime.getAskRoomRuntime('room').lastSubmit], [[], null]);
+    }
+    runtime.leaveUnanswered('unseen', ask('A'));
+    assert.equal(runtime.askRoomsKeepText(), true);
+    runtime.resetAllAskRuntimes();
+    assert.deepEqual([runtime.takeUnanswered('unseen'), runtime.askRoomsKeepText()], [null, false]);
+  } finally { stay(); }
 }));
 
 test('a request in another assistant screen waits until its result is dealt with, a weekly review only while it is made', async () => {

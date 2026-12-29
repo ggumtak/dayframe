@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { createClaims, stillTaken } from './preparing.ts';
+import { createClaims, sameChoice, stillTaken } from './preparing.ts';
 
 test('one send at a time is prepared for a room, and only its own end lets the next one in', () => {
   const claim = createClaims();
@@ -15,6 +15,12 @@ test('one send at a time is prepared for a room, and only its own end lets the n
   // The first send ends long after its request began.
   first();
   assert.equal(claim('a'), null);
+});
+
+test('what is chosen in the box is told from what a request was sent with', () => {
+  assert.equal(sameChoice({ shareWriting: false }, { shareWriting: false, attachment: undefined }), true);
+  assert.equal(sameChoice({ shareWriting: false, attachment: '운동' }, { shareWriting: false }), false);
+  assert.equal(sameChoice({ shareWriting: true }, { shareWriting: false }), false);
 });
 
 test('the box is emptied only while it is in the same room with the text that was taken', () => {

@@ -27,7 +27,7 @@ import {
   withNewRoom,
   withSwitchedRoom,
 } from './askChatModel';
-import { clearAskRoomRuntime, isAskRoomBusy, registerAskRoomSwitcher } from './askRuntime';
+import { clearAskRoomRuntime, getAskRoomRuntime, isAskRoomBusy, registerAskRoomSwitcher } from './askRuntime';
 
 export type { AskChatState, AutoResetDays, ChatMessage, ChatMessageStatus, ChatRoom };
 export { AUTO_RESET_OPTIONS, DEFAULT_ROOM_ID, DEFAULT_ROOM_TITLE, MAX_MESSAGES_PER_ROOM, MAX_ROOMS };
@@ -119,13 +119,14 @@ export function setAutoResetDays(days: AutoResetDays): void {
 }
 
 /**
- * Starts a fresh room when the active room exceeded `autoResetDays` and has no active/pending background request.
+ * Starts a fresh room when the active room exceeded `autoResetDays` and has no active/pending background request,
+ * nor one that waits there without an answer.
  * Returns `true` if a new room was created.
  */
 export function checkAndApplyAutoReset(nowMs = Date.now()): boolean {
   const current = askChat.get();
   const active = getActiveRoomFromState(current);
-  if (isAskRoomBusy(active.id)) return false;
+  if (isAskRoomBusy(active.id) || getAskRoomRuntime(active.id).waiting.length) return false;
 
   let didReset = false;
   const newRoomId = uuid();
