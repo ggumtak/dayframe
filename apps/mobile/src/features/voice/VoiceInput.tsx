@@ -14,6 +14,11 @@ const SIZE = 48;
 /** The end of long speech is what matters while speaking. */
 const tail = (words: string) => words.length > 90 ? '…' + words.slice(-90) : words;
 
+function tap(target: VoiceTarget) {
+  haptic.light();
+  void voice?.toggle(target);
+}
+
 /** Starts and ends speaking into a box. Draws nothing where the phone cannot do it. */
 export function VoiceButton({ target, disabled, style }: { target: VoiceTarget; disabled?: boolean; style?: StyleProp<ViewStyle> }) {
   const { colors } = useTheme();
@@ -35,7 +40,7 @@ export function VoiceButton({ target, disabled, style }: { target: VoiceTarget; 
   }, [beat, listening, reduced]);
   const ring = useAnimatedStyle(() => ({ opacity: 0.55 - beat.value * 0.45, transform: [{ scale: 1 + beat.value * 0.14 }] }));
   if (!voice || phase === null) return null;
-  const { accept, decline, download, toggle } = voice;
+  const { accept, decline, download } = voice;
   return (
     <>
       <View style={[styles.box, style]}>
@@ -45,11 +50,7 @@ export function VoiceButton({ target, disabled, style }: { target: VoiceTarget; 
         <Pressable
           accessibilityRole="button" accessibilityLabel={on ? voiceCopy.stop : voiceCopy.start}
           accessibilityState={{ disabled: off, busy: phase === 'starting' || phase === 'finishing', selected: listening }}
-          disabled={off}
-          onPress={() => {
-            haptic.light();
-            void toggle(target);
-          }}
+          disabled={off} onPress={() => tap(target)}
           style={({ pressed }) => [
             styles.button,
             { backgroundColor: on ? colors.accent : pressed ? colors.border : colors.surfaceMuted, opacity: off ? 0.5 : pressed ? 0.85 : 1 },
@@ -71,30 +72,28 @@ export function VoiceButton({ target, disabled, style }: { target: VoiceTarget; 
 
 /**
  * One line for the box: the words as they come, then what happened to them. Takes no room while there is nothing to say.
- * `children` are shown under the words while somebody speaks.
+ * `children` are shown under the words while somebody speaks. `stop`: the button scrolls, so it can be stopped here too.
  */
-export function VoiceStrip({ target, style, children }: { target: VoiceTarget; style?: StyleProp<ViewStyle>; children?: ReactNode }) {
+export function VoiceStrip({ target, stop, style, children }: { target: VoiceTarget; stop?: boolean; style?: StyleProp<ViewStyle>; children?: ReactNode }) {
   const { colors } = useTheme();
   const { width, fontScale } = useWindowDimensions();
   const state = useVoiceState(target, (now) => now);
   if (!voice || !state || state.phase === 'asking') return null;
-  const { phase, shown, holding, note, rest, canUndo, tidy } = state;
+  const { phase, shown, holding, note, rest, canUndo, over, tidy } = state;
   const { undo, download, other, insertNow } = voice;
   const status = holding ? voiceCopy.holding : phase === 'starting' ? voiceCopy.starting : phase === 'listening' ? voiceCopy.listening : phase === 'finishing' ? voiceCopy.finishing
-    : tidy ? voiceCopy.tidy[tidy] : note ? voiceNotes[note] : canUndo ? voiceCopy.placed : '';
+    : tidy ? voiceCopy.tidy[tidy] : note ? voiceNotes[note] : canUndo || over ? voiceCopy.placed : '';
   if (!status) return null;
+  const back = canUndo ? [{ label: voiceCopy.undo, run: () => void undo() }]
+    : over ? [{ label: voiceCopy.copyBefore, run: () => void copySpoken(over) }] : [];
   const actions: { label: string; run: () => void }[] = holding ? [{ label: voiceCopy.insertNow, run: insertNow }]
     : phase !== 'idle' ? []
-    : rest ? [
-      { label: note === 'noUndo' ? voiceCopy.copyBefore : voiceCopy.copy, run: () => void copySpoken(rest) },
-      // The part that did fit may have gone over selected words.
-      ...(canUndo ? [{ label: voiceCopy.undo, run: () => void undo() }] : []),
-    ]
+      : rest ? [{ label: voiceCopy.copy, run: () => void copySpoken(rest) }, ...back]
       : tidy === 'tidy' || tidy === 'raw' ? [
         { label: tidy === 'tidy' ? voiceCopy.tidy.toRaw : voiceCopy.tidy.toTidy, run: () => void other() },
         { label: voiceCopy.tidy.remove, run: () => void undo() },
       ]
-        : canUndo ? [{ label: voiceCopy.undo, run: () => void undo() }]
+        : back.length ? back
           : note === 'blocked' ? [{ label: voiceCopy.settings, run: () => void Linking.openSettings().catch(() => {}) }]
             : note === 'noKoreanYet' ? [{ label: voiceCopy.download, run: () => void download() }] : [];
   const stacked = actions.length > 1 && width / fontScale < 340;
@@ -106,6 +105,12 @@ export function VoiceStrip({ target, style, children }: { target: VoiceTarget; s
         {shown ? <Txt variant="body" accessibilityLiveRegion="none">{tail(shown)}</Txt> : null}
         {phase === 'starting' || phase === 'listening' ? children : null}
       </View>
+      {stop && (phase === 'starting' || phase === 'listening') ? (
+        <Pressable accessibilityRole="button" accessibilityLabel={voiceCopy.stop} onPress={() => tap(target)}
+          style={({ pressed }) => [styles.action, pressed && { opacity: 0.6 }]}>
+          <Icon name="square" size={18} color={colors.accent} />
+        </Pressable>
+      ) : null}
       {actions.length ? (
         <View style={styles.actions}>
           {actions.map((action) => (

@@ -15,21 +15,16 @@ function settle(on: boolean) {
   listeners.forEach((listener) => listener());
 }
 const read = () => reading ??= stored.getWhenReady().catch(() => false).then((on) => { if (choice === null) settle(on); });
-function subscribe(listener: () => void) {
+export function watchDictation(listener: () => void) {
   listeners.add(listener);
   void read();
   return () => { listeners.delete(listener); };
 }
 
-/** Whether spoken words may be sent right now. */
+/** Whether spoken words may be sent right now. Not while the switch has not been read. */
 export const dictationAllowed = (): boolean => choice ?? false;
 /** For what is on screen. */
-export const useDictationChoice = (): boolean => useSyncExternalStore(subscribe, dictationAllowed, dictationAllowed);
-
-export async function readDictationChoice(): Promise<boolean> {
-  await read();
-  return dictationAllowed();
-}
+export const useDictationChoice = (): boolean => useSyncExternalStore(watchDictation, dictationAllowed, dictationAllowed);
 
 export function chooseDictation(on: boolean): void {
   settle(on);

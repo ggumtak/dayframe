@@ -1,6 +1,6 @@
 import * as Clipboard from 'expo-clipboard';
 import { router, useFocusEffect } from 'expo-router';
-import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ActivityIndicator,
   AppState,
@@ -37,7 +37,7 @@ import { showCopied } from '@/lib/copiedToast';
 import { Temporal } from '@/lib/dates';
 import { useScreenFocused } from '@/features/keyboard';
 import { VoiceButton, VoiceStrip } from '@/features/voice/VoiceInput';
-import { dropSpeech, useVoice, voice } from '@/features/voice/useVoice';
+import { useVoice, voice } from '@/features/voice/useVoice';
 import { haptic } from '@/lib/haptics';
 import { showToast } from '@/lib/toast';
 import { fontFamily, radius, space, type, useTheme } from '@/theme';
@@ -226,6 +226,8 @@ interface DiaryDayBlockProps {
   viewportHeight?: number;
   onFocusDay: (iso: string) => void;
   onDraftLengthChange: (iso: string, length: number) => void;
+  /** True for spoken words that came after the entry was deleted. */
+  tooLate: (iso: string, text: string) => boolean;
   registerHandle: (iso: string, handle: DayBlockHandle | null) => void;
   /** The text or caret of an editor changed (see `caretComfortScrollTarget`). */
   onCaretMove: () => void;
@@ -369,7 +371,7 @@ const DiaryDayBlock = memo(function DiaryDayBlock({
 });
 
 function DiaryEditor({
-  dateIso, dividerLabel, isToday, isActive, storedContent, onFocusDay, onDraftLengthChange, registerHandle, onCaretMove, onPrompt, inputRef, appendRef,
+  dateIso, dividerLabel, isToday, isActive, storedContent, onFocusDay, onDraftLengthChange, tooLate, registerHandle, onCaretMove, onPrompt, inputRef, appendRef,
   blockMinHeight, endRoom,
 }: Omit<DiaryDayBlockProps, 'viewportHeight'> & {
   inputRef: React.RefObject<TextInputInstance | null>;
@@ -437,17 +439,15 @@ function DiaryEditor({
   }, [dateIso, onDraftLengthChange, replaceText]);
 
   const handleChangeText = useCallback((text: string) => {
+    if (tooLate(dateIso, text)) return;
     draftRef.current = text;
     setBlank(!text);
     dirtyRef.current = true;
     typedText(text);
-    void voice?.typed();
     onDraftLengthChange(dateIso, text.length);
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(flush, AUTOSAVE_DELAY_MS);
-    // The last spoken words come after the app has left the screen, where timers stand still.
-    if (AppState.currentState === 'background') flush();
-  }, [dateIso, flush, onDraftLengthChange, typedText]);
+  }, [dateIso, flush, onDraftLengthChange, tooLate, typedText]);
 
   const moveCaret = useCallback((pos: number) => {
     selectionRef.current = { start: pos, end: pos };
@@ -865,19 +865,17 @@ export function ThoughtDiaryView({
   }, []);
 
   // Into the day the screen shows, also while the cursor is still in another one.
-  const speech = useVoice(() => handlesRef.current.get(displayDateRef.current)?.input() ?? null, {
-    max: MAX_DIARY_CHARS, active: useScreenFocused(), tidy: useDictationTidy(),
+  const speech = useVoice(() => handlesRef.current.get(displayDateIso)?.input() ?? null, {
+    of: displayDateIso, max: MAX_DIARY_CHARS, active: useScreenFocused(), tidy: useDictationTidy(),
   });
-
-  /** Going to another day takes the cursor out of the one left behind. */
-  const leaveOtherDays = useCallback((iso: string) => {
-    for (const [day, handle] of handlesRef.current) if (day !== iso && handle.isFocused()) handle.input()?.blur();
-  }, []);
+  const speechRef = useRef(speech);
+  useLayoutEffect(() => { speechRef.current = speech; }, [speech]);
+  const tooLate = useCallback((iso: string, text: string) => iso === speechRef.current.of && !!voice?.typed(speechRef.current, text), []);
 
   const discardBlock = useCallback((dateIso?: string) => {
-    const handle = handlesRef.current.get(dateIso ?? displayDateRef.current);
-    dropSpeech(speech, handle?.input());
-    handle?.discard();
+    const target = dateIso ?? displayDateRef.current;
+    if (target === speech.of) voice?.drop(speech);
+    handlesRef.current.get(target)?.discard();
   }, [speech]);
 
   const loadOlderDays = useCallback(() => {
@@ -896,7 +894,6 @@ export function ThoughtDiaryView({
     const plan = planDiaryDateJump(iso, today, streamBottomIso, loadedDays, STREAM_BOUNDS);
     if (!plan) return;
     flushAllBlocks();
-    if (!shouldFocus) leaveOtherDays(iso);
     userScrolledRef.current = true;
     activeDateRef.current = iso;
     setDisplayDateIso(iso);
@@ -921,12 +918,11 @@ export function ThoughtDiaryView({
     pendingBottomSyncRef.current = plan.toEnd;
     if (plan.streamBottomIso !== streamBottomIso) setStreamBottomIso(plan.streamBottomIso);
     if (plan.loadedDays !== loadedDays) setLoadedDays(plan.loadedDays);
-  }, [flushAllBlocks, leaveOtherDays, listRef, loadedDays, onSelectDate, scrollToBottomExact, scrollToStreamIndex, streamBottomIso, today]);
+  }, [flushAllBlocks, listRef, loadedDays, onSelectDate, scrollToBottomExact, scrollToStreamIndex, streamBottomIso, today]);
 
   const handleReturnTodayPress = useCallback(() => {
     haptic.tap();
     flushAllBlocks();
-    leaveOtherDays(todayIso);
     activeDateRef.current = todayIso;
     setDisplayDateIso(todayIso);
     onReturnToday();
@@ -940,7 +936,7 @@ export function ThoughtDiaryView({
       pendingBottomSyncRef.current = false;
       scrollToBottomExact(true);
     }
-  }, [flushAllBlocks, leaveOtherDays, onReturnToday, scrollToBottomExact, streamBottomIso, todayIso]);
+  }, [flushAllBlocks, onReturnToday, scrollToBottomExact, streamBottomIso, todayIso]);
 
   // Execute deferred jump once FlatList is mounted (`listHeight > 0`) and holds the target date.
   useEffect(() => {
@@ -1242,7 +1238,6 @@ export function ThoughtDiaryView({
       scrollToDate: (iso: string) => {
         if (iso === todayIso) {
           flushAllBlocks();
-          leaveOtherDays(todayIso);
           activeDateRef.current = todayIso;
           setDisplayDateIso(todayIso);
           if (streamBottomIso !== null) {
@@ -1263,7 +1258,7 @@ export function ThoughtDiaryView({
     return () => {
       actionsRef.current = null;
     };
-  }, [actionsRef, handleOpenPrompt, handleQuickInsert, discardBlock, flushAllBlocks, jumpToDate, leaveOtherDays, scrollToBottomExact, streamBottomIso, todayIso]);
+  }, [actionsRef, handleOpenPrompt, handleQuickInsert, discardBlock, flushAllBlocks, jumpToDate, scrollToBottomExact, streamBottomIso, todayIso]);
 
   const handleNextPrompt = useCallback(() => {
     haptic.tap();
@@ -1343,12 +1338,13 @@ export function ThoughtDiaryView({
         viewportHeight={isBottomAnchor ? listHeight : undefined}
         onFocusDay={handleFocusDay}
         onDraftLengthChange={handleDraftLengthChange}
+        tooLate={tooLate}
         registerHandle={registerHandle}
         onCaretMove={ensureCaretComfort}
         onPrompt={dateIso === activeDateIso && !promptVisible ? openPromptForPage : undefined}
       />
     );
-  }, [activeDateIso, openPromptForPage, promptVisible, diaryMap, ensureCaretComfort, handleDraftLengthChange, handleFocusDay, listHeight, registerHandle, streamBottomDateIso, today, todayIso]);
+  }, [activeDateIso, openPromptForPage, promptVisible, diaryMap, ensureCaretComfort, handleDraftLengthChange, handleFocusDay, listHeight, registerHandle, streamBottomDateIso, today, todayIso, tooLate]);
 
   const headerDate = useMemo(() => parsePlainDate(displayDateIso) ?? today, [displayDateIso, today]);
   const dateStamp = formatDiaryDay(headerDate, today);

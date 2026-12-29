@@ -24,7 +24,7 @@ import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { PriorityPicker } from '@/features/tasks/PriorityPicker';
 import { parseTimeInput, timeInputText } from '@/features/tasks/timeInput';
 import { VoiceButton, VoiceStrip } from '@/features/voice/VoiceInput';
-import { useVoice, useVoiceBusy, voice, voiceBusy } from '@/features/voice/useVoice';
+import { stillListening, useVoice, useVoiceBusy, voice } from '@/features/voice/useVoice';
 import { useLogicalTodayKey } from '@/lib/clock';
 import { deviceTimeZone, formatDate, formatDurationMinutes, formatTime, instantFor, logicalToday, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
@@ -260,8 +260,8 @@ export default function Organize() {
 
   const organize = async () => {
     const text = memo.trim() || lastOrganizeMemo.trim();
-    if (!text || voiceBusy(speech)) return;
-    voice?.done(speech);
+    if (!text || stillListening()) return;
+    voice?.drop(speech);
     lastOrganizeMemo = text;
     cachedOrganizeDrafts = null;
     setDraftEdits(null);
@@ -390,7 +390,8 @@ export default function Organize() {
             ) : null}
             <View style={[styles.memo, { backgroundColor: colors.surfaceMuted }]}>
               <TextInput
-                ref={memoBox} value={memo} onChangeText={setMemo} multiline textAlignVertical="top" accessibilityLabel="메모"
+                ref={memoBox} value={memo} multiline
+                onChangeText={(text) => { if (!voice?.typed(speech, text)) setMemo(text); }} textAlignVertical="top" accessibilityLabel="메모"
                 placeholder="예: 내일 10시 치과, 금요일까지 보고서, 주말 장보기"
                 placeholderTextColor={colors.textFaint} style={[styles.memoInput, { color: colors.text, fontFamily }]} />
             </View>
@@ -400,7 +401,7 @@ export default function Organize() {
                 <Txt variant="smallStrong" tone="accent">붙여넣기</Txt>
               </Pressable>
               {memo ? (
-                <Pressable accessibilityRole="button" accessibilityLabel="지우기" onPress={() => setMemo('')} hitSlop={6} style={styles.paste}>
+                <Pressable accessibilityRole="button" accessibilityLabel="지우기" onPress={() => { voice?.drop(speech); setMemo(''); }} hitSlop={6} style={styles.paste}>
                   <Txt variant="smallStrong" tone="muted">지우기</Txt>
                 </Pressable>
               ) : null}

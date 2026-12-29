@@ -50,7 +50,7 @@ import {
   logicalToday, type PlainDate, Temporal,
 } from '@/lib/dates';
 import { VoiceButton, VoiceStrip } from '@/features/voice/VoiceInput';
-import { useVoice, useVoiceBusy, voice, voiceBusy } from '@/features/voice/useVoice';
+import { stillListening, useVoice, useVoiceBusy, voice } from '@/features/voice/useVoice';
 import { haptic } from '@/lib/haptics';
 import { josa } from '@/lib/josa';
 import { useLayout } from '@/lib/layoutContext';
@@ -365,7 +365,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   const projectMeta = useProjectMetaMap();
 
   const input = useRef<TextInputInstance>(null);
-  const speech = useVoice(input, { write: clockInDigits, unsent: () => draftSnapshotRef.current.text });
+  const speech = useVoice(input, { write: clockInDigits });
   const speaking = useVoiceBusy(speech);
   const notesInput = useRef<TextInputInstance>(null);
   const notesFocusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -564,7 +564,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
 
   const clearDraft = () => {
     haptic.tap();
-    voice?.done(speech);
+    voice?.drop(speech);
     clearSavedQuickAddDraft();
     stickyPrefixRef.current = '';
     setInputState(resetInput());
@@ -732,7 +732,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   };
 
   const acknowledge = (finish: () => void) => {
-    voice?.done(speech);
+    voice?.drop(speech);
     if (recovery) dismissRejectedLine(recovery.id);
     if (onlineManager.isOnline()) return finish();
     pendingSave.current = finish;
@@ -787,7 +787,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   };
 
   const submitBatch = (asChecklist = checklistMode) => {
-    if (voiceBusy(speech)) return;
+    if (stillListening()) return;
     if (pendingSave.current) return void finishSave();
     const checklist = asChecklist && !parent;
     const { accepted, rejected: invalid } = splitQuickBatch(multiLines.map(parseLine), checklist);
@@ -824,7 +824,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   };
 
   const submit = () => {
-    if (voiceBusy(speech)) return;
+    if (stillListening()) return;
     if (pendingSave.current) return void finishSave();
     if (isMultiLine) return submitBatch();
     const singleSource = checklistMode ? firstLine : text;
@@ -1030,10 +1030,9 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   };
 
   const openAiOrganize = () => {
+    if (stillListening()) return;
     haptic.tap();
     const memo = text.trim();
-    // They go along to that page.
-    voice?.done(speech);
     closeSheet(true);
     const saved = drafts.get(key);
     router.push({ pathname: AI_ROUTES.organize, params: { text: memo, draftId: saved ? String(saved.savedAt) : '' } });
@@ -1353,7 +1352,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
           ) : null}
           {parent || retryOnly ? null : (
             <Pressable
-              disabled={!!saving || speaking} accessibilityRole="button" accessibilityLabel="AI로 정리"
+              disabled={!!saving} accessibilityRole="button" accessibilityLabel="AI로 정리"
               onPress={openAiOrganize}
               style={({ pressed }) => [styles.topPill, { backgroundColor: colors.surfaceMuted, opacity: pressed ? 0.65 : 1 }]}>
               <AiIcon size={14} color={colors.textMuted} />
@@ -1385,9 +1384,9 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
           </Pressable>
         ) : null}
         {retryOnly ? <Txt numberOfLines={4} selectable>{text}</Txt> : null}
+        <VoiceStrip target={speech} stop style={styles.voiceStrip} />
         <ScrollView style={{ maxHeight: windowHeight * 0.62, display: retryOnly ? 'none' : 'flex' }}
           keyboardShouldPersistTaps="always" nestedScrollEnabled pointerEvents={saving ? 'none' : 'auto'}>
-        <VoiceStrip target={speech} style={styles.voiceStrip} />
         <View style={styles.inputRow}>
           <View style={styles.inputBox}>
             <HighlightInput
@@ -1395,6 +1394,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
               editable={!saving}
               value={text}
               onChangeText={(next) => {
+                if (voice?.typed(speech, next)) return;
                 setLengthError(false);
                 // Exactly what the keyboard sent: a composing syllable is never normalized or rewritten here.
                 setInputState((current) => changeInput(current, next));
@@ -1818,7 +1818,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                   label="깨달음으로 남기기"
                   onPress={() => {
                     // Kept word for word: a realisation is not a task, so nothing in it is read as a date or a list.
-                    if (!addInsight('insight', text)) return;
+                    if (stillListening() || !addInsight('insight', text)) return;
                     haptic.success();
                     clearSavedQuickAddDraft();
                     setInputState(resetInput());

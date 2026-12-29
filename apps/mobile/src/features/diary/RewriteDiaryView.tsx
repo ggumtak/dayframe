@@ -7,7 +7,9 @@ import {
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { Button, Card, Chip, Divider, Icon, IconButton, Loading, Row, Sheet, Txt } from '@/components/ui';
-import { useAddShortcut } from '@/features/keyboard';
+import { useAddShortcut, useScreenFocused } from '@/features/keyboard';
+import { VoiceStrip } from '@/features/voice/VoiceInput';
+import { useVoice, voice } from '@/features/voice/useVoice';
 import { onBack } from '@/lib/back';
 import type { PlainDate } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
@@ -15,7 +17,7 @@ import { sayDone } from '@/lib/say';
 import { CARD_GAP, CARD_INSET, space, useTheme } from '@/theme';
 
 import { DiaryCalendarSheet, DiarySearchSheet } from './DiarySheets';
-import { formatDiaryDay, formatDiaryDividerDate, parsePlainDate } from './model';
+import { formatDiaryDay, formatDiaryDividerDate, MAX_DIARY_CHARS, parsePlainDate } from './model';
 import { type RewriteDay, rewriteEntries, type RewriteEntry, rewriteId, rewriteStatus, savedRewrites } from './rewrite';
 import { useRewriteCover } from './RewriteCover';
 import { RewriteEditor, type RewriteEditorActions } from './RewriteEditor';
@@ -70,8 +72,6 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
   const activeEdit = saved.find(item => rewriteId(item) === editing);
   const draft = drafts.find(item => rewriteId(item) === editing) ?? drafts[0];
   const [autoFocus, setAutoFocus] = useState(false);
-  /** Another entry gets a new box: what the old one still has to say must not land in it. */
-  const [turn, setTurn] = useState(0);
   const calendar = useMemo(() => {
     if (panel !== 'calendar') return undefined;
     const dots = new Set<string>();
@@ -102,13 +102,7 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
     } else setSheet({ name });
   }, [date, prepareForSheet]);
 
-  const settled = useCallback((go: () => void) => {
-    const waiting = editor.current?.settle();
-    if (waiting) void waiting.then(go);
-    else go();
-  }, []);
-
-  const select = useCallback((iso: string, id?: string) => settled(() => {
+  const select = useCallback((iso: string, id?: string) => {
     flush();
     hide();
     Keyboard.dismiss();
@@ -121,7 +115,7 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
     const y = id && iso === date ? positions.current.get(id) : 0;
     scroll.current?.scrollTo({ y: y ?? 0, animated: false });
     onSelectDate(iso);
-  }), [date, flush, hide, jumpRef, onSelectDate, settled]);
+  }, [date, flush, hide, jumpRef, onSelectDate]);
 
   useImperativeHandle(actionsRef, () => ({
     flush, prepareForSheet, openMenu: () => open('menu'), openCalendar: () => open('calendar'), scrollTo: () => select(today.toString()),
@@ -139,14 +133,14 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
     };
   }, [flush, hide]));
 
-  const closeEdit = useCallback(() => settled(() => {
+  const closeEdit = useCallback(() => {
     flush();
     hide();
     Keyboard.dismiss();
     setEditing(null);
     setAdding(false);
     setAutoFocus(false);
-  }), [flush, hide, settled]);
+  }, [flush, hide]);
   useFocusEffect(useCallback(() => {
     if (!revealed && !editing && !adding) return;
     return onBack(() => {
@@ -156,16 +150,19 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
     });
   }, [revealed, editing, adding, hide, closeEdit]));
 
+  const written = activeEdit ?? draft;
+  const speech = useVoice(() => editor.current?.input() ?? null, {
+    of: !written && !adding && saved.length ? undefined : written?.original ? rewriteId(written) : 'raw',
+    max: MAX_DIARY_CHARS, active: useScreenFocused(),
+  });
+
   const search = useCallback((query: string) => savedRewrites(map, query), [map]);
   function begin(item?: RewriteEntry) {
-    settled(() => {
-      flush();
-      hide();
-      setEditing(item ? rewriteId(item) : null);
-      setAdding(!item);
-      setAutoFocus(true);
-      setTurn(now => now + 1);
-    });
+    flush();
+    hide();
+    setEditing(item ? rewriteId(item) : null);
+    setAdding(!item);
+    setAutoFocus(true);
   }
 
   const another = loaded && saved.length && !activeEdit && !draft && !adding ? () => begin() : undefined;
@@ -185,6 +182,7 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
   function remove() {
     if (!sheet?.target || rewrites.get()[date] !== sheet.target) return;
     if (!sheet.id || sheet.id === editing || entry === draft) {
+      voice?.drop(speech);
       editor.current?.discard();
       setEditing(null);
       setAdding(false);
@@ -204,8 +202,8 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
 
   function edit(item?: RewriteEntry) {
     return (
-      <RewriteEditor key={item?.original ? 'covered-' + rewriteId(item) : 'raw' + turn} date={date} entry={item}
-        actions={editor} autoFocus={autoFocus} originalRow={item?.original ? row(item) : null}
+      <RewriteEditor key={item?.original ? 'covered-' + rewriteId(item) : 'raw'} date={date} entry={item}
+        actions={editor} speech={speech} autoFocus={autoFocus} originalRow={item?.original ? row(item) : null}
         outgoingDraft={item && covering?.id === rewriteId(item) ? covering.original : undefined} endSweep={endSweep}
         onMenu={item && !item.rewrite ? () => open('entryMenu', rewriteId(item)) : undefined}
         onCloseEdit={closeEdit} onFinish={finish} />
@@ -295,7 +293,7 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
                     <View style={styles.row}>
                       {drafts.map((item, index) => (
                         <Chip key={rewriteId(item)} selected={item === draft} label={`초안 ${index + 1}`}
-                          onPress={() => begin(item)} />
+                          onPress={() => { if (item !== draft) begin(item); }} />
                       ))}
                     </View>
                   ) : null}
@@ -311,6 +309,7 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
           </>
         )}
       </ScrollView>
+      <VoiceStrip target={speech} stop style={styles.voiceStrip} />
 
       <Sheet visible={panel === 'menu'} onClose={close} title="우정잉 일기">
         <ScrollView style={styles.shrink}>
@@ -364,4 +363,5 @@ const styles = StyleSheet.create({
   card: { gap: space.md },
   title: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   line: { lineHeight: 28, paddingVertical: space.sm },
+  voiceStrip: { marginHorizontal: CARD_INSET, marginVertical: space.xs },
 });

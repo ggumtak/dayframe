@@ -1,11 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Clipboard from 'expo-clipboard';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
-import { type RefObject, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { type RefObject, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AppState, findNodeHandle, PermissionsAndroid, Platform, type TextInputInstance } from 'react-native';
 
 import { showCopied } from '@/lib/copiedToast';
-import { noteOpen, whileBusy } from '@/lib/inUse';
+import { noteOpen, onCovered, whileBusy } from '@/lib/inUse';
 import { showToast } from '@/lib/toast';
 
 import native from '../../../modules/voice-input';
@@ -52,14 +52,26 @@ export const voice = native && createVoice({
     activateKeepAwakeAsync(AWAKE).catch(() => {});
     return () => { deactivateKeepAwake(AWAKE).catch(() => {}); };
   },
-  lost: (words, unsent) => showToast(unsent ? voiceCopy.unsent : voiceCopy.left, { actionLabel: voiceCopy.copy, onAction: () => void copySpoken(words) }),
+  lost: (words, unsent) => {
+    const tell = () => showToast(unsent ? voiceCopy.unsent : voiceCopy.left, { actionLabel: voiceCopy.copy, onAction: () => void copySpoken(words) });
+    if (AppState.currentState === 'active') return tell();
+    // Seen once the owner is back.
+    const back = AppState.addEventListener('change', (now) => {
+      if (now !== 'active') return;
+      back.remove();
+      tell();
+    });
+  },
   after: (ms, run) => {
     const timer = setTimeout(run, ms);
     return () => clearTimeout(timer);
   },
 });
 
-if (voice) AppState.addEventListener('change', (now) => { if (now === 'background') voice.away(); });
+if (voice) {
+  AppState.addEventListener('change', (now) => { if (now === 'background') voice.away(); });
+  onCovered(() => voice.away(true));
+}
 
 /** The tag of a mounted box. On the web (previews) the element itself stands for it. */
 function tagOf(input: TextInputInstance | null): number | null {
@@ -67,40 +79,39 @@ function tagOf(input: TextInputInstance | null): number | null {
   return Platform.OS === 'web' ? input as unknown as number : findNodeHandle(input) ?? null;
 }
 
-interface VoiceOptions extends Pick<VoiceTarget, 'tidy' | 'write' | 'unsent'> { max?: number; active?: boolean; of?: string }
+interface VoiceOptions extends Pick<VoiceTarget, 'of' | 'tidy' | 'write'> { max?: number; active?: boolean; unsent?: () => string }
 
 /**
- * Lets a text box be spoken into: give the result to a `VoiceButton` beside the box and a `VoiceStrip` above or below it.
- * The words arrive in the box like typed ones, through its own `onChangeText`; `max` is its `maxLength`. `field` may
- * also be a function, for a screen with several boxes. Listening ends when the component goes away; `active: false` ends it
- * when the screen is left behind or the box closed, and so does another `of`, what the box writes for. With `tidy` the
- * words of a dictation are tidied once it is over; such a box calls `voice.typed()` in its `onChangeText`. A box that
- * loses its text with its screen gives `unsent`, and calls `voice.done()` when that was sent.
+ * Lets a text box be spoken into: give the result to a `VoiceButton` beside the box and a `VoiceStrip` where it cannot
+ * scroll away. The words arrive in the box like typed ones, through its own `onChangeText`, which calls `voice.typed()`;
+ * `max` is its `maxLength`. `field` may also be a function, for a screen with several boxes. `of` is what the box writes
+ * for: another one, `active: false`, a sheet in front or the box going away ends the dictation at once. With `tidy` the
+ * words are tidied once it is over. A box that loses its text with its screen gives `unsent`. After sending, saving,
+ * clearing or deleting call `voice.drop()`.
  */
-export function useVoice(field: RefObject<TextInputInstance | null> | (() => TextInputInstance | null), { active = true, of, ...rest }: VoiceOptions = {}): VoiceTarget {
+export function useVoice(field: RefObject<TextInputInstance | null> | (() => TextInputInstance | null), { active = true, of, write, ...rest }: VoiceOptions = {}): VoiceTarget {
   const box = useRef({ field, ...rest });
-  useEffect(() => { box.current = { field, ...rest }; });
-  const keeps = !rest.unsent;
+  // The text of the box stays when it turns to another room.
+  const [unsent] = useState(() => rest.unsent && { text: () => box.current.unsent?.() ?? '', spoken: false });
   const target = useMemo<VoiceTarget>(() => ({
+    of, write, unsent,
     field: () => {
       const { field: input } = box.current;
       return tagOf(typeof input === 'function' ? input() : input.current);
     },
     max: () => box.current.max,
-    tidy: async () => await box.current.tidy?.() ?? null,
-    write: (spoken) => box.current.write?.(spoken) ?? spoken,
-    ...(keeps ? {} : { unsent: () => box.current.unsent?.() ?? '' }),
-  }), [keeps]);
-  // First, for when the box is gone nothing can go in any more.
-  useEffect(() => () => voice?.leave(target), [target]);
-  useEffect(() => { if (!active) voice?.stopFor(target); }, [active, target]);
-  useEffect(() => () => { void voice?.settle(target); }, [of, target]);
+    tidy: () => box.current.tidy?.() ?? null,
+  }), [of, unsent, write]);
+  const now = useRef(target);
+  // Before the screen shows the next one. When the box itself is gone its text is too.
+  useLayoutEffect(() => () => voice?.leave(now.current, true), []);
+  useLayoutEffect(() => {
+    now.current = target;
+    return () => voice?.leave(target);
+  }, [target]);
+  useLayoutEffect(() => { box.current = { field, ...rest }; });
+  useLayoutEffect(() => { if (!active) voice?.pause(target); }, [active, target]);
   return target;
-}
-
-/** The words said for this box are not wanted any more: what it was for is being deleted. */
-export function dropSpeech(target: VoiceTarget, input: TextInputInstance | null | undefined): void {
-  voice?.drop(target, tagOf(input ?? null));
 }
 
 const nothing = () => () => {};
@@ -112,10 +123,14 @@ export function useVoiceState<T>(target: VoiceTarget, select: (state: VoiceState
   return useSyncExternalStore(voice?.subscribe ?? nothing, read, read);
 }
 
-/** The same for a key or a call that may be ahead of the screen. */
-export const voiceBusy = (target: VoiceTarget): boolean => !!voice && voice.get(target).phase !== 'idle';
+/** Ask before anything is sent, saved or passed on: while words are still coming the last ones would be left behind. */
+export function stillListening(): boolean {
+  if (!voice?.busy()) return false;
+  showToast(voiceCopy.wait, { why: 'blocked' });
+  return true;
+}
 
-/** While the words are still coming a box is not sent or saved by its button: the last ones would be left behind. */
+/** The same for what a button looks like. */
 export function useVoiceBusy(target: VoiceTarget): boolean {
   return useVoiceState(target, (state) => state.phase !== 'idle') ?? false;
 }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { oneStretch, swapSpoken, tidyFits, worthTidying } from './tidy.ts';
+import { tidyFits, worthTidying } from './tidy.ts';
 
 test('two or three words are not worth tidying', () => {
   assert.equal(worthTidying('음 졸려'), false);
@@ -63,20 +63,14 @@ test('an empty, longer, much shorter or different answer is not used', () => {
   assert.equal(tidyFits(spoken, '많이 속상하셨겠어요. 그럴 때는 잠깐 쉬어 보세요!'), false);
 });
 
-test('parts side by side are one stretch, with something typed between them they are not', () => {
-  const parts = [{ at: 3, text: ' 둘', over: '' }, { at: 0, text: '하나 ', over: '옛' }];
-  assert.deepEqual(oneStretch(parts), { at: 0, text: '하나  둘', over: '옛' });
-  assert.equal(oneStretch([{ at: 0, text: '하나', over: '' }, { at: 5, text: '둘', over: '' }]), null);
-  assert.equal(oneStretch([]), null);
-});
-
-test('the words are swapped without the spaces around them, and back', () => {
-  const box = '밥. 음 맛있었다 끝', added = [{ at: 2, text: ' 음 맛있었다 ', over: '' }];
-  const there = swapSpoken(added, '음 맛있었다', '맛있었다.')!;
-  const text = box.slice(0, there.start) + '맛있었다.' + box.slice(there.end);
-  assert.equal(text, '밥. 맛있었다. 끝');
-  const back = swapSpoken(there.added, '맛있었다.', '음 맛있었다')!;
-  assert.equal(text.slice(0, back.start) + '음 맛있었다' + text.slice(back.end), box);
-  assert.deepEqual(back.added, added);
-  assert.equal(swapSpoken(added, '맛있었다', '맛'), null);
+test('a number stays the same number, with its sign, point and unit', () => {
+  for (const [spoken, tidy] of [
+    ['물 1.5리터 마셨어', '물 15리터 마셨어.'], ['밖은 -5도였어', '밖은 5도였어.'], ['밖은 5도였어', '밖은 -5도였어.'], ['1 5 번 버스', '15번 버스.'],
+    ['15번 버스', '1 5번 버스.'], ['5,000원 썼어', '5.000원 썼어.'], ['배터리 20% 남았어', '배터리 20 남았어.'], ['3 .5킬로', '3 5킬로'],
+    ['10:30에 갔어', '10 30에 갔어.'], ['3/4 읽었어', '3 4 읽었어.'], ['5+3 했어', '53 했어.'], ['₩500 썼어', '$500 썼어.'], ['1~2시간 잤어', '1 2시간 잤어.'],
+  ]) assert.equal(tidyFits(spoken, tidy), false, tidy);
+  for (const [spoken, tidy] of [
+    ['음 물 1.5리터 마셨어', '물 1.5리터 마셨어.'], ['밖은 -5도였어 어 추웠어', '밖은 -5도였어. 추웠어.'], ['1 5 번 버스', '1 5번 버스.'],
+    ['20% 남았어 음 5,000원 썼어', '20% 남았어. 5,000원 썼어.'], ['3 음 5 번', '3 5번.'], ['일어나니 7시 30분', '일어나니, 7시 30분.'],
+  ]) assert.equal(tidyFits(spoken, tidy), true, tidy);
 });

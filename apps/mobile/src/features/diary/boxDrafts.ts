@@ -35,8 +35,6 @@ export function useBoxDraft(current: () => BoxDrafts, restore: (drafts: BoxDraft
   }, [owner]);
   const typed = useCallback(() => {
     clearTimeout(timer.current);
-    // The last spoken words come after the app has left the screen, where timers stand still.
-    if (AppState.currentState === 'background') return keep();
     timer.current = setTimeout(keep, SAVE_DELAY);
   }, [keep]);
 

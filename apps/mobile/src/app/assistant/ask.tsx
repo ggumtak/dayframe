@@ -211,7 +211,7 @@ import { addNote } from '@/features/notes/useNotes';
 import { addInsight, insights, removeInsight, resolutionSelection } from '@/features/insights/store';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenFocused } from '@/features/keyboard';
 import { VoiceButton, VoiceStrip } from '@/features/voice/VoiceInput';
-import { useVoice, useVoiceBusy, voice, voiceBusy } from '@/features/voice/useVoice';
+import { stillListening, useVoice, useVoiceBusy, voice } from '@/features/voice/useVoice';
 import { hourLabel, leadLabel } from '@/features/reminders/lead';
 import { requestReminderPermission } from '@/features/reminders/notify';
 import { loadReminderOverrides, type ReminderOverrides, setTaskReminder } from '@/features/reminders/overrides';
@@ -1713,9 +1713,8 @@ const ChatBubble = memo(function ChatBubble({
 
 interface AskComposerHandle {
   getText: () => string;
-  /** Sends what is in the box, unless words are still coming. */
   submit: () => void;
-  /** Stops listening. Spoken words that were not sent are offered for copying. */
+  /** The text goes with the room. Spoken words in it that were not sent are offered for copying. */
   leave: () => void;
   setText: (value: string) => void;
   clear: () => void;
@@ -1740,20 +1739,20 @@ const AskComposer = memo(forwardRef<AskComposerHandle, {
 
   const handlePress = useCallback(() => {
     const trimmed = textRef.current.trim();
-    if (!trimmed || loading || voiceBusy(speech)) return;
+    if (!trimmed || loading) return;
     onSubmit(trimmed);
-  }, [loading, onSubmit, speech]);
+  }, [loading, onSubmit]);
 
   useImperativeHandle(ref, () => ({
     getText: () => textRef.current,
     submit: handlePress,
-    leave: () => voice?.leave(speech),
+    leave: () => voice?.leave(speech, true),
     setText: (value: string) => {
       textRef.current = value;
       setText(value);
     },
     clear: () => {
-      voice?.done(speech);
+      voice?.drop(speech);
       textRef.current = '';
       setText('');
     },
@@ -1766,9 +1765,10 @@ const AskComposer = memo(forwardRef<AskComposerHandle, {
   }), [handlePress, speech]);
 
   const handleChange = useCallback((value: string) => {
+    if (voice?.typed(speech, value)) return;
     textRef.current = value;
     setText(value);
-  }, []);
+  }, [speech]);
 
   return (
     <>
@@ -3995,7 +3995,7 @@ export default function AskAssistant() {
   };
 
   const requestApply = (selectedActions: CommandAction[]) => {
-    if (!selectedActions.length || applyingRef.current) return;
+    if (!selectedActions.length || applyingRef.current || stillListening()) return;
     if (requiresDeleteConfirmation(selectedActions)) {
       setPendingDeleteActions(selectedActions);
       return;
@@ -4005,6 +4005,7 @@ export default function AskAssistant() {
 
   /** What was typed goes back into the box whenever it did not reach 에일리. */
   const submit = async (override?: string, previewOnly = false, targetRoomOverride?: string) => {
+    if (stillListening()) return;
     const owner = claimedAccountId();
     const cleared: { putBack?: () => void } = {};
     let failed = false;
@@ -4632,7 +4633,6 @@ export default function AskAssistant() {
     setAttachWriting(false);
     setAttachment(undefined);
     if (runtime.privateTurn && !activeRoom.messages.length) clearAskRoomRuntime(roomId);
-    // Before the new room takes the box over.
     composerRef.current?.leave();
     createChatRoom();
     composerRef.current?.clear();

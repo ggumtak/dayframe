@@ -26,25 +26,32 @@ async function start(t: { after: (run: () => void) => void }, disk: string | nul
   return await import('./dictationChoice.ts' + stamp) as Choice;
 }
 
+/** The switch is on screen, so its choice is read. */
+const seen = async (choice: Choice) => {
+  choice.watchDictation(() => {});
+  await new Promise(done => setTimeout(done));
+  return choice.dictationAllowed();
+};
+
 test('spoken words are sent unless the owner said no', async t => {
-  assert.equal(await (await start(t, null)).readDictationChoice(), true);
+  assert.equal(await seen(await start(t, null)), true);
 });
 test('off stays off', async t => {
-  assert.equal(await (await start(t, 'false')).readDictationChoice(), false);
+  assert.equal(await seen(await start(t, 'false')), false);
 });
 test('a choice that is not known, cannot be read or makes no sense is a no', async t => {
   assert.equal((await start(t, 'true')).dictationAllowed(), false);
-  assert.equal(await (await start(t, new Error('disk'))).readDictationChoice(), false);
-  assert.equal(await (await start(t, 'tru')).readDictationChoice(), false);
+  assert.equal(await seen(await start(t, new Error('disk'))), false);
+  assert.equal(await seen(await start(t, 'tru')), false);
 });
 test('a tap counts at once, also while the old choice is still being read', async t => {
   const choice = await start(t, 'true');
-  const reading = choice.readDictationChoice();
+  const reading = seen(choice);
   choice.chooseDictation(false);
   assert.equal(choice.dictationAllowed(), false);
   assert.equal(await reading, false);
   const broken = await start(t, new Error('disk'));
-  await broken.readDictationChoice();
+  await seen(broken);
   broken.chooseDictation(true);
   assert.equal(broken.dictationAllowed(), true);
 });

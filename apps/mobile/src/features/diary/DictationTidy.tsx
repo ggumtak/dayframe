@@ -11,7 +11,7 @@ import { voiceCopy } from '@/features/voice/copy';
 import { haptic } from '@/lib/haptics';
 import { space } from '@/theme';
 
-import { chooseDictation, dictationAllowed, readDictationChoice, useDictationChoice } from './dictationChoice';
+import { chooseDictation, dictationAllowed, useDictationChoice } from './dictationChoice';
 
 /** A smaller model dropped words that mattered. */
 const MODEL: AiModelId = 'claude-sonnet-5-6';
@@ -19,8 +19,7 @@ const MODEL: AiModelId = 'claude-sonnet-5-6';
 /** Takes the filler out of what was said in 관찰일기. Sends those words only, and only with a key and the switch on. */
 export function useDictationTidy() {
   const { hasKey } = useAiKeyStatus();
-  return useCallback(async () => !hasKey || !await readDictationChoice() ? null : async (spoken: string, signal: AbortSignal) => {
-    if (!dictationAllowed()) return '';
+  return useCallback(() => !hasKey || !dictationAllowed() ? null : async (spoken: string, signal: AbortSignal) => {
     const { data } = await runAi({
       feature: 'diaryDictation', system: DIARY_DICTATION_SYSTEM, user: diaryDictationUser(spoken), schema: diaryDictationSchema(),
       effort: 'medium', signal, modelOverride: MODEL,

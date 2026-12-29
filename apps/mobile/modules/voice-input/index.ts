@@ -8,8 +8,6 @@ export interface VoiceField {
   focused: boolean;
   /** The keyboard is still putting a syllable together. */
   composing: boolean;
-  /** What happened to the text since it was last read, in order. */
-  edits?: { start: number; removed: string; inserted: string }[];
 }
 
 export interface Replacement {
@@ -20,8 +18,10 @@ export interface Replacement {
   insert: string;
   /** The cursor goes behind the new words. Otherwise it stays where it was in the text. */
   follow: boolean;
-  /** Nothing happens unless `start`..`end` is still what is selected. */
-  atSelection: boolean;
+  /** Nothing happens unless the field still has the focus or not, and `from`..`to` selected. Null: any. */
+  focused: boolean | null;
+  from: number | null;
+  to: number | null;
   /** Also in the middle of a syllable, which ends it. */
   force: boolean;
 }
@@ -46,8 +46,6 @@ export interface VoiceInput {
   download(language: string): Promise<boolean>;
   /** Rejects when the field is no longer on screen. `settle` ends a syllable being composed. */
   readField(tag: number, settle: boolean): Promise<VoiceField>;
-  /** The changes of the field that was read last are not needed any more. */
-  leaveField(): Promise<void>;
   /** Changes the text as the keyboard would. */
   replaceInField(tag: number, change: Replacement): Promise<boolean>;
   addListener(event: 'voice', listener: (event: VoiceEvent) => void): { remove(): void };

@@ -12,7 +12,8 @@ export const voiceCopy = {
   copied: '복사했어요.',
   settings: '설정 열기',
   download: '내려받기',
-  left: '말한 내용을 넣기 전에 화면이 닫혔어요.',
+  left: '음성 입력이 멈췄어요. 아직 안 들어간 말은 복사할 수 있어요.',
+  wait: '아직 듣는 중이에요. 말이 다 들어온 뒤 다시 눌러 주세요.',
   unsent: '말한 내용이 아직 전송되지 않았어요. 복사할 수 있어요.',
   holding: '글자를 다 쓰면 말한 내용을 넣을게요.',
   insertNow: '지금 넣기',
@@ -50,6 +51,5 @@ export const voiceNotes: Record<VoiceNote, string> = {
   downloading: '휴대폰에 한국어 내려받기를 요청했어요. 끝나면 마이크를 다시 눌러 보세요.',
   denied: '마이크 권한이 없어요. 다음에 누르면 다시 물어볼게요.',
   blocked: '휴대폰 설정에서 이 앱의 마이크 권한이 꺼져 있어요.',
-  noUndo: '그사이 글이 바뀌어 되돌리지 못했어요. 그대로 두었어요.',
   full: '칸이 꽉 차서 남은 말은 못 넣었어요.',
 };

@@ -37,7 +37,7 @@ import { useAddShortcut, useScreenFocused, useSubmitShortcut } from '@/features/
 import { onBack } from '@/lib/back';
 import { deviceTimeZone, instantFor, Temporal } from '@/lib/dates';
 import { VoiceButton, VoiceStrip } from '@/features/voice/VoiceInput';
-import { useVoice, useVoiceBusy, voice, voiceBusy } from '@/features/voice/useVoice';
+import { stillListening, useVoice, useVoiceBusy, voice } from '@/features/voice/useVoice';
 import { haptic } from '@/lib/haptics';
 import { sayDone } from '@/lib/say';
 import type { Task } from '@/lib/shared';
@@ -722,8 +722,8 @@ export function MistakeNoteView({
 
   const handleAddMistake = useCallback(() => {
     const trimmed = newRawText.current.trim();
-    if (!trimmed || voiceBusy(speech)) return;
-    voice?.done(speech);
+    if (!trimmed || stillListening()) return;
+    voice?.drop(speech);
     haptic.light();
     const recordDate = isCurrentWeek ? today.toString() : selectedSaturdayIso;
     createMistake(recordDate, trimmed);
@@ -906,6 +906,7 @@ export function MistakeNoteView({
             {...composer.inputProps}
             maxLength={MAX_MISTAKE_RAW_CHARS}
             onChangeText={(text) => {
+              if (voice?.typed(speech, text)) return;
               newRawText.current = text;
               typedDraft();
               composer.typedText(text);
@@ -941,7 +942,6 @@ export function MistakeNoteView({
               style={styles.compactBtn}
             />
           </View>
-          <VoiceStrip target={speech} />
         </View>
         {!showComposer && (
           <View style={styles.reviewAddRow}>
@@ -1309,6 +1309,7 @@ export function MistakeNoteView({
 
         {organizer.lastResult && weekEntries.length > 0 ? <UsageLine result={organizer.lastResult} /> : null}
       </ScrollView>
+      <VoiceStrip target={speech} stop style={styles.voiceStrip} />
 
       {/* Week Picker Sheet */}
       <Sheet visible={weekPickerOpen} onClose={() => setWeekPickerOpen(false)} title="복습 주 선택">
@@ -1547,6 +1548,7 @@ const styles = StyleSheet.create({
     gap: space.sm,
   },
   composerMic: { marginRight: 'auto' },
+  voiceStrip: { marginHorizontal: space.sm, marginVertical: space.xs },
   compactBtn: {
     minHeight: 40,
     paddingHorizontal: space.lg,

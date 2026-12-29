@@ -1,12 +1,13 @@
 import { type ReactNode, type RefObject, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { AppState, Keyboard, Platform, StyleSheet, TextInput, type TextInputInstance, useWindowDimensions, View } from 'react-native';
+import { Keyboard, Platform, StyleSheet, TextInput, type TextInputInstance, useWindowDimensions, View } from 'react-native';
 
 import { Button, Chip, IconButton, Txt } from '@/components/ui';
 import { claimedAccountId } from '@/data/client';
-import { useScreenFocused, useSubmitShortcut } from '@/features/keyboard';
+import { useSubmitShortcut } from '@/features/keyboard';
 import { onRecordFlush, recordOwner } from '@/features/sync/storage';
-import { VoiceButton, VoiceStrip } from '@/features/voice/VoiceInput';
-import { dropSpeech, useVoice, useVoiceBusy, voice, voiceBusy } from '@/features/voice/useVoice';
+import { VoiceButton } from '@/features/voice/VoiceInput';
+import { stillListening, useVoiceBusy, voice } from '@/features/voice/useVoice';
+import type { VoiceTarget } from '@/features/voice/voice';
 import { showToast } from '@/lib/toast';
 import { radius, space, type, useTheme } from '@/theme';
 
@@ -19,17 +20,17 @@ import { useWritingInput } from './useWritingInput';
 export type RewriteEditorActions = {
   flush: () => void;
   discard: () => void;
-  /** Spoken words on their way go into this entry first. Null when there are none. */
-  settle: () => Promise<void> | null;
+  input: () => TextInputInstance | null;
 };
 
 const LIMIT_MESSAGE = '한 번에 50,000자까지 쓸 수 있어요.';
 
 /** Keyed by day and side of the cover. The original native input is removed before writing over it. */
-export function RewriteEditor({ date, entry, autoFocus, actions, originalRow, outgoingDraft, endSweep, onMenu, onFinish, onCloseEdit }: {
+export function RewriteEditor({ date, entry, autoFocus, speech, actions, originalRow, outgoingDraft, endSweep, onMenu, onFinish, onCloseEdit }: {
   date: string;
   entry?: RewriteEntry;
   autoFocus: boolean;
+  speech: VoiceTarget;
   actions: RefObject<RewriteEditorActions | null>;
   originalRow: ReactNode;
   outgoingDraft?: string;
@@ -49,12 +50,10 @@ export function RewriteEditor({ date, entry, autoFocus, actions, originalRow, ou
   const [hint, setHint] = useState('');
   const [owner] = useState(claimedAccountId);
   const input = useRef<TextInputInstance>(null);
-  const speech = useVoice(input, { max: MAX_DIARY_CHARS, active: useScreenFocused() });
   const speaking = useVoiceBusy(speech);
   const base = useRef(entry ?? null);
   const draft = useRef(stored);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const changed = useRef<(text: string) => void>(() => {});
 
   const discard = useCallback(() => {
     if (timer.current !== null) clearTimeout(timer.current);
@@ -74,16 +73,7 @@ export function RewriteEditor({ date, entry, autoFocus, actions, originalRow, ou
 
   const flush = useCallback(() => commit('draft'), [commit]);
   useEffect(() => onRecordFlush(flush), [flush]);
-  const settle = useCallback(() => {
-    if (!voice || !voiceBusy(speech)) return null;
-    // The box itself may tell of them only after another entry has taken its place.
-    return voice.settle(speech).then((text) => { if (text !== null && text !== draft.current) changed.current(text); });
-  }, [speech]);
-  const drop = useCallback(() => {
-    dropSpeech(speech, input.current);
-    discard();
-  }, [discard, speech]);
-  useImperativeHandle(actions, () => ({ flush, discard: drop, settle }), [drop, flush, settle]);
+  useImperativeHandle(actions, () => ({ flush, discard, input: () => input.current }), [discard, flush]);
   useEffect(() => flush, [flush]);
 
   // Accept sync / restore while idle. A pending edit keeps its own base until commit.
@@ -91,13 +81,16 @@ export function RewriteEditor({ date, entry, autoFocus, actions, originalRow, ou
     if (timer.current !== null || base.current === (entry ?? null)) return;
     base.current = entry ?? null;
     if (draft.current !== stored) {
+      // Another entry takes the box over.
+      voice?.leave(speech, true);
       draft.current = stored;
       replaceText(stored);
       setCanSubmit(!!stored.trim());
     }
-  }, [entry, replaceText, stored]);
+  }, [entry, replaceText, speech, stored]);
 
   function change(text: string) {
+    if (voice?.typed(speech, text)) return;
     endSweep();
     if (text.length >= MAX_DIARY_CHARS && draft.current.length < MAX_DIARY_CHARS) {
       showToast(LIMIT_MESSAGE, { tone: 'error' });
@@ -107,11 +100,7 @@ export function RewriteEditor({ date, entry, autoFocus, actions, originalRow, ou
     setCanSubmit(!!text.trim());
     discard();
     timer.current = setTimeout(flush, 300);
-    // The last spoken words come after the app has left the screen, where timers stand still.
-    if (AppState.currentState === 'background') flush();
   }
-
-  useEffect(() => { changed.current = change; });
 
   function insert(text: string) {
     if (text === REWRITE_STARTERS[0].text) {
@@ -135,7 +124,7 @@ export function RewriteEditor({ date, entry, autoFocus, actions, originalRow, ou
   }
 
   function finish() {
-    if (!draft.current.trim() || voiceBusy(speech)) return;
+    if (!draft.current.trim() || stillListening()) return;
     if (claimedAccountId() !== owner) {
       showToast('계정이 바뀌어 저장하지 못했어요.', { tone: 'error' });
       return;
@@ -145,7 +134,7 @@ export function RewriteEditor({ date, entry, autoFocus, actions, originalRow, ou
       return;
     }
     const action = covered ? 'save' : 'cover';
-    voice?.done(speech);
+    voice?.drop(speech);
     commit(action);
     if (covered) Keyboard.dismiss();
     onFinish(action, !covered && base.current?.original === draft.current ? base.current : undefined);
@@ -163,7 +152,6 @@ export function RewriteEditor({ date, entry, autoFocus, actions, originalRow, ou
             onPress={onMenu} /> : null}
         </View>
       </View>
-      <VoiceStrip target={speech} />
       <View>
         <TextInput ref={input} {...inputProps} autoFocus={autoFocus} onChangeText={change} onBlur={flush}
           placeholder={covered ? '좋은 쪽으로 한 줄' : '속상했던 일이나 마음 한 줄'}

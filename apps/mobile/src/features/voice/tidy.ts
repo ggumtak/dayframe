@@ -1,15 +1,24 @@
-import type { Added } from './text.ts';
-
-const letters = (text: string) => [...text.replace(/[\s\p{P}\p{S}]+/gu, '')];
+/**
+ * The text without spaces and punctuation. What makes a number another one stays: "1.5리터", "-5도", "5,000", "20%", and
+ * a gap between two numbers ("3 5" is not 35).
+ */
+function letters(text: string): string {
+  return text.replace(/[\s.,!?…~'"‘’“”·]+/gu, (gap, at: number) => {
+    if (!/\d/.test(text[at + gap.length] ?? '')) return '';
+    const between = /\d/.test(text[at - 1] ?? '');
+    if (between && !/\s/.test(gap)) return gap;
+    return (between ? ' ' : '') + ((at ? /\s\.$/ : /^\.$|\s\.$/).test(gap) ? '.' : '');
+  });
+}
 /** Two or three words hold nothing to take out. */
 const SHORT = 6;
 
-export const worthTidying = (spoken: string) => letters(spoken).length >= SHORT;
+export const worthTidying = (spoken: string) => [...letters(spoken)].length >= SHORT;
 
 const SOUND = /^(으?음+|흠+|어+|아+|엄)$/;
 /** Never missing, except for the wrong half of a correction, and that has none of them. */
 const DOUBT = /^(안|못|않|없|아니|아닌|아닐|좀|모르|몰|말고|말아|별로|전혀)|않|없|못하|같/;
-const NUMBER = /^[\d영공일이삼사오육칠팔구십백천만]+$/;
+const NUMBER = /^([^\p{L}]+|[영공일이삼사오육칠팔구십백천만]+)$/u;
 /** "뭐" is often a question, "막" often "just now", "그" often "that one". Those stay. */
 const EMPTY_WHAT = /^(딱히|별|그냥|그런|그렇|그래도|암튼|아무튼|어쨌|일단|특별|솔직)/;
 const JUST_NOW = /^(도착|일어|끝|왔|온|오|나왔|나온|나가|나오|들어|시작|자려|잠|깼|깨|먹|출발|퇴근|떠|받|샀|하려|했)/;
@@ -56,12 +65,12 @@ function restarts(words: readonly string[], i: number): number[] {
 
 /**
  * Whether `tidy` is `spoken` word for word, with nothing missing but filler sounds, immediate repeats and the wrong half
- * of a correction. No new word may appear, also not a misheard one put right. Spaces and punctuation do not count.
+ * of a correction. No new word may appear, also not a misheard one put right. Numbers are the same to the last sign.
  */
 export function tidyFits(spoken: string, tidy: string): boolean {
   if (/[^\p{L}\p{N}\s.,!?…~'"‘’“”·]/u.test(tidy.replace(/./gsu, (sign) => spoken.includes(sign) ? '' : sign))) return false;
-  const words = spoken.split(/\s+/).map((word) => letters(word).join('')).filter(Boolean);
-  const answer = letters(tidy).join('');
+  const words = spoken.split(/\s+/).map(letters).filter(Boolean);
+  const answer = letters(tidy);
   if (!answer) return false;
   // For every word, how much of the answer may be used up before it.
   const reached = words.map(() => new Set<number>());
@@ -75,30 +84,10 @@ export function tidyFits(spoken: string, tidy: string): boolean {
     const empty = filler(words, i);
     if (empty) skips.push(i + empty);
     for (const used of reached[i]) {
-      if (answer.startsWith(word, used)) at(i + 1).add(used + word.length);
-      for (const next of skips) at(next).add(used);
+      const next = (/\d/.test(answer[used - 1] ?? '') && /^\.?\d/.test(word) ? ' ' : '') + word;
+      if (answer.startsWith(next, used)) at(i + 1).add(used + next.length);
+      for (const to of skips) at(to).add(used);
     }
   });
   return end.has(answer.length);
-}
-
-/** The spoken words as one stretch, nothing if something was typed between them. */
-export function oneStretch(added: readonly Added[]): Added | null {
-  const parts = [...added].sort((a, b) => a.at - b.at);
-  if (!parts.length) return null;
-  return parts.slice(1).reduce<Added | null>((whole, part) => (
-    whole && whole.at + whole.text.length === part.at ? { at: whole.at, text: whole.text + part.text, over: whole.over + part.over } : null
-  ), parts[0]);
-}
-
-/** Puts `to` where the spoken words `from` are, or gives nothing if they are not there as they were. */
-export function swapSpoken(added: readonly Added[], from: string, to: string): { start: number; end: number; added: Added[] } | null {
-  const spoken = oneStretch(added);
-  if (!spoken || spoken.text.trim() !== from) return null;
-  const lead = spoken.text.length - spoken.text.trimStart().length;
-  const start = spoken.at + lead;
-  return {
-    start, end: start + from.length,
-    added: [{ ...spoken, text: spoken.text.slice(0, lead) + to + spoken.text.slice(lead + from.length) }],
-  };
 }

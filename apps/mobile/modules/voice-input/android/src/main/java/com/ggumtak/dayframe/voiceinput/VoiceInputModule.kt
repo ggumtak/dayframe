@@ -7,8 +7,6 @@ import android.os.Looper
 import android.speech.RecognitionSupport
 import android.speech.RecognitionSupportCallback
 import android.speech.SpeechRecognizer
-import android.text.Editable
-import android.text.TextWatcher
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
@@ -26,7 +24,6 @@ class VoiceInputModule : Module() {
   private val main = Handler(Looper.getMainLooper())
   // Main thread only.
   private var dictation: Dictation? = null
-  private var watch: Watch? = null
 
   private val context: Context? get() = appContext.reactContext
 
@@ -73,29 +70,18 @@ class VoiceInputModule : Module() {
     }.runOnQueue(Queues.MAIN)
 
     /**
-     * The field now, and every change since it was last read. `settle` ends the syllable being composed: only for a tap
-     * that shows the owner is not typing.
+     * The field now. `settle` ends the syllable being composed: only for a tap that shows the owner is not typing.
      */
     AsyncFunction("readField") { field: EditText, settle: Boolean ->
       if (settle && composing(field)) {
         BaseInputConnection.removeComposingSpans(field.text)
         restartInput(field)
       }
-      val seen = watch?.takeIf { it.field === field } ?: Watch(field).also {
-        watch?.stop()
-        watch = it
-      }
       mapOf(
         "text" to field.text.toString(), "start" to minOf(field.selectionStart, field.selectionEnd),
         "end" to maxOf(field.selectionStart, field.selectionEnd), "focused" to field.isFocused,
-        "composing" to composing(field), "edits" to seen.take(),
+        "composing" to composing(field),
       )
-    }.runOnQueue(Queues.MAIN)
-
-    /** Stops looking at the field that was read last. */
-    AsyncFunction("leaveField") {
-      watch?.stop()
-      watch = null
     }.runOnQueue(Queues.MAIN)
 
     AsyncFunction("replaceInField") { field: EditText, change: Replacement -> replace(field, change) }.runOnQueue(Queues.MAIN)
@@ -103,13 +89,7 @@ class VoiceInputModule : Module() {
     // Leaving the app, the lock screen, a call that covers it: the microphone is let go at once.
     OnActivityEntersBackground { main.post { dictation?.finish(End.BACKGROUND) } }
     OnActivityDestroys { main.post { dictation?.finish(End.BACKGROUND) } }
-    OnDestroy {
-      main.post {
-        dictation?.finish(End.BACKGROUND)
-        watch?.stop()
-        watch = null
-      }
-    }
+    OnDestroy { main.post { dictation?.finish(End.BACKGROUND) } }
   }
 
   private fun inFront(): Boolean {
@@ -165,7 +145,8 @@ class VoiceInputModule : Module() {
     if (text.toString() != change.expected || start < 0 || end < start || end > text.length) return false
     val from = minOf(field.selectionStart, field.selectionEnd)
     val to = maxOf(field.selectionStart, field.selectionEnd)
-    if (change.atSelection && (from != start || to != end)) return false
+    if (change.from != null && change.from != from || change.to != null && change.to != to) return false
+    if (change.focused != null && change.focused != field.isFocused) return false
     val composing = composing(field)
     if (composing && !change.force) return false
     field.beginBatchEdit()
@@ -177,8 +158,6 @@ class VoiceInputModule : Module() {
     } finally {
       field.endBatchEdit()
     }
-    // JS knows of this one.
-    watch?.takeIf { it.field === field }?.take()
     if (composing) restartInput(field)
     return true
   }
@@ -191,40 +170,10 @@ internal class Replacement : Record {
   @Field val insert: String = ""
   /** The cursor goes behind the new words, and otherwise stays at the letters it was at. */
   @Field val follow: Boolean = false
-  /** Only while `start`..`end` is what is selected. */
-  @Field val atSelection: Boolean = false
+  /** Only while it has the focus or not, and while `from`..`to` is what is selected. */
+  @Field val focused: Boolean? = null
+  @Field val from: Int? = null
+  @Field val to: Int? = null
   /** Also in the middle of a syllable. */
   @Field val force: Boolean = false
-}
-
-/** Every change of one field in order, so that JS can tell typed letters from spoken ones. In memory, and only until read. */
-private class Watch(val field: EditText) : TextWatcher {
-  private var edits = ArrayList<Map<String, Any>>()
-  /** Taken by the first report of a change: React Native's field may give each one twice. */
-  private var removed: String? = null
-
-  init { field.addTextChangedListener(this) }
-
-  fun stop() {
-    field.removeTextChangedListener(this)
-    edits.clear()
-  }
-
-  fun take(): List<Map<String, Any>> = edits.also { edits = ArrayList() }
-
-  override fun beforeTextChanged(text: CharSequence, start: Int, count: Int, after: Int) {
-    removed = text.substring(start, start + count)
-  }
-  override fun onTextChanged(text: CharSequence, start: Int, before: Int, count: Int) {
-    val old = removed ?: return
-    removed = null
-    val inserted = text.substring(start, start + count)
-    if (inserted == old) return
-    // Without the first ones the rest leads nowhere, and JS goes by the text alone.
-    if (edits.size >= MOST) edits.clear()
-    edits.add(mapOf("start" to start, "removed" to old, "inserted" to inserted))
-  }
-  override fun afterTextChanged(text: Editable) {}
-
-  private companion object { const val MOST = 3000 }
 }
