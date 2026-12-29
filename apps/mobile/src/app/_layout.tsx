@@ -45,6 +45,7 @@ import { noteTyped, noteUse } from '@/lib/inUse';
 import { LayoutProvider, TopChromeInsetContext, useLayout } from '@/lib/layoutContext';
 import { keepPhonesPortrait } from '@/lib/orientation';
 import { runSelfCheck } from '@/lib/selfCheck';
+import { reopenSingular } from '@/lib/singularRoute';
 import { space, ThemeProvider, useTheme } from '@/theme';
 
 import { HardwareKeyScope } from '../../modules/hardware-keys';
@@ -70,7 +71,7 @@ function Routes({ signedIn }: { signedIn: boolean }) {
     [colors.background],
   );
   return (
-    <Stack screenOptions={screenOptions}>
+    <Stack screenOptions={screenOptions} UNSTABLE_router={reopenSingular}>
       <Stack.Protected guard={signedIn}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="morning-plan" />

@@ -1,3 +1,4 @@
+import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 
@@ -146,5 +147,7 @@ export function useDraft<T extends Draft>(key: string, saved: T, left: T | null)
       keep();
     };
   }, [keep]);
+  // Covered: a new one of this screen may open from the store.
+  useFocusEffect(useCallback(() => keep, [keep]));
   return { ...now, saving, shown, type, amend, settle, save, drop, run };
 }

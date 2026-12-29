@@ -12,6 +12,7 @@ const DRAFTS = 'dayframe-writing-drafts-v1', OLD = 'dayframe-box-drafts-v1', INS
 async function phone(t: { after: (run: () => void) => void }, name: string, rows: Record<string, unknown> = {}) {
   const mocks = new Map([
     ['react-native', 'export const listeners = new Set(); export const AppState = { addEventListener: (_, run) => { listeners.add(run); return { remove: () => listeners.delete(run) }; } };'],
+    ['expo-router', 'export const screen = {}; export const useFocusEffect = focus => { screen.cover = focus(); };'],
     ['@/lib/toast', 'export const said = []; export const warnLocalWrite = () => {}, saveFailed = () => said.push("failed");'],
     ['@/lib/ids', 'export const uuid = () => crypto.randomUUID();'],
     ['@/data/client', 'export const claimedAccountId = () => "A";'],
@@ -42,6 +43,7 @@ async function phone(t: { after: (run: () => void) => void }, name: string, rows
   t.after(() => hooks.deregister());
   const load = <T>(path: string) => import(own(path)) as Promise<T>;
   const storage = await import('@/features/sync/storage' as string), native = await import('react-native' as string);
+  const { screen } = await import('expo-router' as string);
   for (const [key, value] of Object.entries(rows)) storage.disk.set(key, JSON.stringify(value));
   const win = { HTMLIFrameElement: class {} };
   Object.assign(globalThis, { window: win, IS_REACT_ACT_ENVIRONMENT: true });
@@ -56,6 +58,7 @@ async function phone(t: { after: (run: () => void) => void }, name: string, rows
     disk: storage.disk as Map<string, string>, world: storage.world as { refuse: Set<string>; closed: Set<string>; gate: Promise<void> | null },
     json: (key: string) => JSON.parse(storage.disk.get(key) ?? 'null'),
     leave: () => act(async () => { for (const run of [...native.listeners]) run('background'); }),
+    cover: () => act(async () => screen.cover()),
     drafts: await load<typeof import('./writingDrafts.ts')>('./writingDrafts.ts'), saving: await load<typeof import('./useSaving.ts')>('./useSaving.ts'),
     store: await load<typeof import('./store.ts')>('./store.ts'), unsaved: await load<typeof import('../../lib/draftStore.ts')>('../../lib/draftStore.ts'),
     show, render,
@@ -66,7 +69,7 @@ type Boxes = ReturnType<typeof import('./writingDrafts.ts').useDraft<typeof EMPT
 const saved = (id: string, text: string, more: Partial<Insight> = {}): Insight => ({ id, kind: 'insight', text, createdAt: '2026-12-01T00:00:00.000Z', ...more });
 
 test('a draft the disk refused is written when the app leaves the screen or the box closes, without another key', async t => {
-  for (const [name, way] of [['background', 'leave'], ['close', 'close']]) {
+  for (const [name, way] of [['background', 'leave'], ['close', 'close'], ['covered', 'cover']]) {
     const p = await phone(t, 'refused-' + name);
     let boxes!: Boxes;
     const close = await p.show(() => { p.drafts.useDraftsReady(); boxes = p.drafts.useDraft(CAPTURE, EMPTY_NOTE, null); });
@@ -75,7 +78,7 @@ test('a draft the disk refused is written when the app leaves the screen or the 
     await p.leave();
     assert.equal(p.disk.has(DRAFTS), false);
     p.world.refuse.clear();
-    await (way === 'leave' ? p.leave() : close());
+    await (way === 'leave' ? p.leave() : way === 'cover' ? p.cover() : close());
     assert.equal(p.json(DRAFTS)[CAPTURE].text, '적던 글', way);
   }
 });
