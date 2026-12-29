@@ -714,6 +714,7 @@ function windowLight({ light, shine }: Wall): string {
 const sentenceSize = (text: string) => (text.length <= 22 ? 20 : text.length <= 48 ? 17 : 15);
 const myeongjo = { fontFamily: 'DayframeMyeongjo', fontWeight: '400' } as const;
 
+/** No fragments here: the library cannot draw them. */
 function ResolutionCard({ face, wall }: { face: ResolutionFace; wall: Wall }) {
   const evening = face.kind === 'evening';
   const uri = evening ? 'dayframe:///resolution/evening' : face.kind === 'none' ? 'dayframe:///diary?section=insight' : 'dayframe:///';
@@ -725,30 +726,30 @@ function ResolutionCard({ face, wall }: { face: ResolutionFace; wall: Wall }) {
       <FlexWidget style={{ height: 'match_parent', width: 'match_parent', justifyContent: 'center', paddingHorizontal: 20, paddingVertical: 12 }}>
         {face.kind === 'signedOut' ? <TextWidget text={SIGNED_OUT.resolution} style={{ fontSize: 13, color: wall.muted }} />
           : face.kind === 'none' ? (
-            <>
+            <FlexWidget style={{ width: 'match_parent' }}>
               <TextWidget text="아직 고른 다짐이 없어요." style={{ ...myeongjo, fontSize: 18, color: wall.text }} />
               <TextWidget text="눌러서 고를 수 있어요." style={{ fontSize: 12, color: wall.muted, marginTop: 6 }} />
-            </>
+            </FlexWidget>
           ) : face.kind === 'evening' ? (
-            <>
+            <FlexWidget style={{ width: 'match_parent' }}>
               <TextWidget text="오늘, 이 말이 필요했던 순간은?" maxLines={2} style={{ ...myeongjo, fontSize: 18, color: wall.text }} />
               <TextWidget text={face.text} maxLines={1} truncate="END" style={{ ...myeongjo, fontSize: 13, color: wall.muted, marginTop: 6 }} />
               <FlexWidget style={{ marginTop: 12, paddingHorizontal: 14, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: wall.line }}>
                 <TextWidget text="한 줄 적기" style={{ fontSize: 13, color: wall.text }} />
               </FlexWidget>
-            </>
+            </FlexWidget>
           ) : (
-            <>
+            <FlexWidget style={{ width: 'match_parent' }}>
               <TextWidget text={face.text} maxLines={face.yesterday ? 2 : 4} truncate="END"
                 style={{ ...myeongjo, fontSize: sentenceSize(face.text), color: wall.text }} />
               {face.yesterday ? (
-                <>
+                <FlexWidget style={{ width: 'match_parent' }}>
                   <FlexWidget style={{ width: 28, height: 1, backgroundColor: wall.line, marginTop: 10, marginBottom: 8 }} />
                   <TextWidget text="어제 적은 한 줄" style={{ fontSize: 11, color: wall.muted }} />
                   <TextWidget text={face.yesterday} maxLines={1} truncate="END" style={{ fontSize: 13, color: wall.text, marginTop: 2 }} />
-                </>
+                </FlexWidget>
               ) : null}
-            </>
+            </FlexWidget>
           )}
       </FlexWidget>
     </OverlapWidget>

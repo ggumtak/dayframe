@@ -1213,10 +1213,10 @@ export const widgetTaskHandler: WidgetTaskHandler = async ({ widgetInfo, widgetA
     renderWidget(drawWidget(name, await readSnapshot(), Date.now(), prefs));
     return;
   }
-  let snapshot = await readSnapshot();
-  renderWidget(drawWidget(name, snapshot, Date.now(), prefs));
   // Also right after it is placed, when no app start has set its alarms yet.
   if (name === WIDGETS.resolution) resolutionWall?.setTurns(prefs.dayStartHour, EVENING_HOUR);
+  let snapshot = await readSnapshot();
+  renderWidget(drawWidget(name, snapshot, Date.now(), prefs));
   if ((widgetAction === 'WIDGET_UPDATE' || widgetAction === 'WIDGET_ADDED')
     && (name === WIDGETS.today || name === WIDGETS.upcoming || name === WIDGETS.calendar || name === WIDGETS.habits)) {
     snapshot = await fetched(snapshot, name === WIDGETS.habits);

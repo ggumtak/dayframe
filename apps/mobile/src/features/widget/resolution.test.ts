@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 import { resolutionFace, widgetResolution } from './resolution.ts';
@@ -37,4 +38,8 @@ test('keeps tonight’s line for tomorrow, so the widget has it before the app i
   assert.deepEqual(kept, { text: '다짐', yesterday: lines, done: ['2026-12-31'] });
   assert.deepEqual(resolutionFace({ signedIn: true, resolution: kept }, '2027-01-01', 8, 0), { kind: 'day', text: '다짐', yesterday: '오늘 저녁 것' });
   assert.equal(widgetResolution('2026-12-31', () => null, () => false), null);
+});
+
+test('the widgets hold no fragment, which the library calls as a function and fails on', () => {
+  assert.doesNotMatch(readFileSync(new URL('./widgets.tsx', import.meta.url), 'utf8'), /<>|<(React\.)?Fragment/);
 });

@@ -56,7 +56,7 @@ internal object WallPicture {
     // Strongest above the middle and gone at the lower edge, as light through a window falls off.
     paint.shader = LinearGradient(0f, -halfH, 0f, halfH,
       intArrayOf(alpha(glow, 0.72f), alpha(glow, 0.86f), alpha(glow, 0.34f)), floatArrayOf(0f, 0.4f, 1f), Shader.TileMode.CLAMP)
-    paint.maskFilter = BlurMaskFilter(w * 0.012f, BlurMaskFilter.Blur.NORMAL)
+    paint.maskFilter = BlurMaskFilter(w * 0.018f, BlurMaskFilter.Blur.NORMAL)
     val gap = w * 0.022f
     val paneW = (halfW * 2 - gap) / 2
     val paneH = (halfH * 2 - gap * 3) / 4
