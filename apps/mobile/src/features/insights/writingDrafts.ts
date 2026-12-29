@@ -3,22 +3,18 @@ import { AppState } from 'react-native';
 
 import { claimedAccountId } from '@/data/client';
 import { uuid } from '@/lib/ids';
-import { createLocalStore } from '@/lib/localStore';
-import { warnLocalWrite } from '@/lib/toast';
+import { dropOldInsight, oldInsight, useOldBoxRead } from '@/features/diary/boxDrafts';
+import { createDraftStore } from '@/lib/draftStore';
 
 import { insights, resolutionLines } from './store';
-import { useSaving } from './useSaving';
-import { type Draft, type Drafts, noteKey, parseDrafts, sameDraft, tidyDrafts } from './writingDraftsModel';
+import { savesOver, useSaving } from './useSaving';
+import {
+  BOX, type Draft, type Drafts, noteKey, parseDrafts, readNote, sameDraft, targetOf, tidyDrafts, withOldBox,
+} from './writingDraftsModel';
 
-/** 오늘의 한 줄, 깨달음 적기 and the notes beside a 깨달음, left without saving. On this phone only: never synced, never in a backup. */
-const drafts = createLocalStore<Drafts>({
-  key: 'dayframe-writing-drafts-v1', initial: {}, accountScoped: true, parse: parseDrafts, onError: warnLocalWrite,
-  retryRead: true, mergeOnHydrate: (stored, early) => ({ ...stored, ...early }),
-});
+/** 오늘의 한 줄, 깨달음 적기, the 깨달음 box and the notes beside a 깨달음, left without saving. */
+const drafts = createDraftStore<Drafts>('dayframe-writing-drafts-v1', parseDrafts);
 export const useDrafts = (): Drafts => drafts.useValue();
-
-/** Saves under way, also of screens that were closed. */
-const saves = new Set<Promise<unknown>>();
 
 /** True once what was left is read and tidied. No box may show before: its words would replace unread ones. */
 export function useDraftsReady(): boolean {
@@ -27,11 +23,28 @@ export function useDraftsReady(): boolean {
   useLayoutEffect(() => {
     if (!read || ready) return;
     // What is being saved right now is in memory already, but may still come back as a draft.
-    if (saves.size) return void Promise.allSettled(saves).then(() => again(turn + 1));
+    const over = savesOver();
+    if (over) return void over.then(() => again(turn + 1));
     drafts.set(all => tidyDrafts(all, insights.get(), resolutionLines.get()));
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setReady(true);
   }, [read, ready, turn]);
+  return ready;
+}
+
+/** `useDraftsReady` for the 깨달음 box, once it holds what an older version kept elsewhere. That goes only after it is on the disk here. */
+export function useBoxReady(): boolean {
+  const read = [useDraftsReady(), useOldBoxRead()].every(Boolean), [ready, setReady] = useState(false);
+  useLayoutEffect(() => {
+    if (!read || ready) return;
+    const old = oldInsight(), owner = claimedAccountId();
+    if (old) {
+      drafts.set(all => ({ ...all, [BOX]: withOldBox(readNote(all[BOX]), old) }));
+      void drafts.commit(all => all).then(() => { if (claimedAccountId() === owner) dropOldInsight(); }, () => {});
+    }
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setReady(true);
+  }, [read, ready]);
   return ready;
 }
 
@@ -48,8 +61,8 @@ export const dropNotes = (ids: readonly string[]) => dropDrafts(ids.map(noteKey)
 
 const SAVE_DELAY = 1000;
 type Change = (now: never) => Draft;
-/** The boxes on screen by target, so that a late 실행 취소 or a share reaches them. */
-const open = new Map<string, (change: Change) => void>();
+/** The boxes on screen by target, so that a late 실행 취소 or a share reaches them, and their way to the store. */
+const open = new Map<string, { change: (change: Change) => void; keep: () => void }>();
 
 /**
  * One writing until it is saved, always kept as a whole. `saved`: how it is without a draft, `left`: the draft it opens with.
@@ -60,7 +73,7 @@ export function useDraft<T extends Draft>(key: string, saved: T, left: T | null)
   const [now, setNow] = useState({ value: left ?? saved, round: 0, resumed: !!left, waiting: !!left });
   const live = useRef({ value: now.value, touched: false });
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const { saving, run, shown } = useSaving();
+  const { saving, run, shown } = useSaving(targetOf(key));
 
   /** Another account must never get this text. */
   const store = useCallback((change: (all: Drafts) => Drafts) => {
@@ -71,7 +84,8 @@ export function useDraft<T extends Draft>(key: string, saved: T, left: T | null)
     clearTimeout(timer.current);
     const { value, touched } = live.current;
     live.current.touched = false;
-    if (touched) store(all => hold(all, value));
+    // Also with nothing new: what the disk refused before is written then.
+    store(all => touched ? hold(all, value) : all);
   }, [hold, store]);
   const put = useCallback((value: T, typed: boolean) => {
     live.current = { value, touched: true };
@@ -84,15 +98,15 @@ export function useDraft<T extends Draft>(key: string, saved: T, left: T | null)
   /** Puts words in from outside, also once the boxes are gone: then into what they left. */
   const amend = useCallback((change: (value: T) => T) => {
     const boxes = open.get(key);
-    if (boxes) boxes(change);
+    if (boxes) boxes.change(change);
     else store(all => hold(all, change((all[key] as T | undefined) ?? base)));
   }, [base, hold, key, store]);
-  /** On the disk once this resolves. */
+  /** On the disk once this resolves, with what `amend` put into the boxes on screen now. */
   const settle = useCallback(async () => {
-    keep();
+    (open.get(key)?.keep ?? keep)();
     if (!owner || claimedAccountId() !== owner) throw new Error('Another account');
     await drafts.commit(all => all);
-  }, [keep, owner]);
+  }, [keep, key, owner]);
   /** Given up, or gone with its entry. Gives back what returns it. */
   const drop = useCallback(() => {
     keep();
@@ -103,9 +117,9 @@ export function useDraft<T extends Draft>(key: string, saved: T, left: T | null)
    * Hands `work` the whole object, kept until then under the ID it will be saved with. Only that very object goes from the
    * drafts after it, whatever is on screen by now. False when it did not reach the disk: it waits again.
    */
-  const save = useCallback(async (work: (value: T, id: string) => Promise<unknown>): Promise<boolean> => {
+  const save = useCallback((work: (value: T, id: string) => Promise<unknown>): Promise<boolean> => {
     let sent = live.current.value;
-    const going = run(async () => {
+    return run(async () => {
       const id = uuid();
       sent = { ...live.current.value, sent: id };
       live.current = { value: sent, touched: true };
@@ -118,17 +132,13 @@ export function useDraft<T extends Draft>(key: string, saved: T, left: T | null)
       }
       store(all => sameDraft(all[key], sent) ? without(all, [key]) : all);
     });
-    saves.add(going);
-    try {
-      return await going;
-    } finally { saves.delete(going); }
   }, [hold, keep, key, run, store]);
 
   useLayoutEffect(() => {
-    const boxes = (change: Change) => put({ ...change(live.current.value as never) as T, sent: undefined }, false);
+    const boxes = { change: (change: Change) => put({ ...change(live.current.value as never) as T, sent: undefined }, false), keep };
     open.set(key, boxes);
     return () => { if (open.get(key) === boxes) open.delete(key); };
-  }, [key, put]);
+  }, [keep, key, put]);
   useEffect(() => {
     const state = AppState.addEventListener('change', (next) => { if (next !== 'active') keep(); });
     return () => {

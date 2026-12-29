@@ -7,14 +7,16 @@ import { useSession } from '@/data/session';
 import { formatDiaryDay } from '@/features/diary/model';
 import * as copy from '@/features/insights/copy';
 import { DraftBox } from '@/features/insights/DraftBox';
+import { DraftsUnread } from '@/features/insights/DraftsUnread';
 import { LineRow } from '@/features/insights/LineRow';
 import { LostDrafts } from '@/features/insights/LostDrafts';
 import { activeResolution } from '@/features/insights/model';
 import { NoResolution, Saying, SayingScreen } from '@/features/insights/SayingScreen';
 import { insights, resolutionLines, resolutionSelection, saveLine } from '@/features/insights/store';
 import { useResolutionsReady } from '@/features/insights/useDaily';
+import { Settled } from '@/features/insights/useSaving';
 import { useDraft, useDrafts, useDraftsReady } from '@/features/insights/writingDrafts';
-import { type EveningDraft, type EveningPage, eveningPage, lastUnsavedEvening, otherLines } from '@/features/insights/writingDraftsModel';
+import { type EveningDraft, type EveningPage, eveningPage, lastUnsavedEvening, otherLines, targetOf } from '@/features/insights/writingDraftsModel';
 import { useSubmitShortcut } from '@/features/keyboard';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { useLogicalTodayKey } from '@/lib/clock';
@@ -40,11 +42,18 @@ export default function EveningRoute() {
   const asked = typeof day === 'string' && parseRecordDate(day) && (day <= today || rows[day]) ? day : undefined;
   const date = going?.page.saved.day ?? asked ?? today;
   const ready = [useResolutionsReady(), useDraftsReady()].every(Boolean);
-  if (!account || !ready) return <SayingScreen title={copy.eveningTitle}><Loading /></SayingScreen>;
+  const wait = <SayingScreen title={copy.eveningTitle}><DraftsUnread /><Loading /></SayingScreen>;
+  if (!account || !ready) return wait;
   const page = going?.page ?? eveningPage(date, rows[date], drafts, activeResolution(list, selection)?.id, asked && line);
   if (!page) return <SayingScreen title={copy.eveningTitle}><LostDrafts /><NoResolution target={{ selection }} /></SayingScreen>;
-  return <Evening key={[account.id, page.key, ...page.saved.before?.ids ?? []].join()} past={date !== today} page={page} others={otherLines(rows[date], page)}
-    saying={list.find(item => item.id === page.saved.resolutionId)?.text} onBegin={() => { if (!going) setBegun({ route, page }); }} />;
+  // What is shown above the boxes is what they are saved under: another choice opens another page until writing has begun.
+  const { resolutionId } = page.left ?? page.saved;
+  return (
+    <Settled key={[account.id, route, date].join()} target={targetOf(page.key)} wait={wait}>
+      <Evening key={[page.key, resolutionId, ...page.saved.before?.ids ?? []].join()} past={date !== today} page={page} others={otherLines(rows[date], page)}
+        saying={list.find(item => item.id === resolutionId)?.text} onBegin={() => { if (!going) setBegun({ route, page }); }} />
+    </Settled>
+  );
 }
 
 function Evening({ past, page, others, saying, onBegin }: {

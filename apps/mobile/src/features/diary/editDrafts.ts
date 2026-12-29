@@ -2,16 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 
 import { claimedAccountId } from '@/data/client';
-import { createLocalStore } from '@/lib/localStore';
-import { warnLocalWrite } from '@/lib/toast';
+import { createDraftStore } from '@/lib/draftStore';
 
 import { type EditDraftKey, type EditDrafts, parseEditDrafts, putEditDraft, startEdit } from './editDraftsModel';
 
-/** Changes to a saved 깨달음 or 실수노트 entry, and a new 하루의 다짐, left without saving. On this phone only: never synced, never in a backup. */
-const editDrafts = createLocalStore<EditDrafts>({
-  key: 'dayframe-edit-drafts-v1', initial: {}, accountScoped: true, parse: parseEditDrafts, onError: warnLocalWrite,
-  retryRead: true, mergeOnHydrate: (stored, early) => ({ ...stored, ...early }),
-});
+/** Changes to a saved 깨달음 or 실수노트 entry, and a new 하루의 다짐, left without saving. */
+const editDrafts = createDraftStore<EditDrafts>('dayframe-edit-drafts-v1', parseEditDrafts);
 
 const SAVE_DELAY = 1000;
 

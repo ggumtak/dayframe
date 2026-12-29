@@ -1,9 +1,9 @@
 import {
-  dayLines, hasWriting, type LineDay, lineFrom, type LineWriting, readLine, type ResolutionLine, type ResolutionLines, sameWriting,
+  dayLines, hasWriting, type LineDay, lineFrom, type LineWriting, readLine, type ResolutionLine, type ResolutionLines,
 } from '../../../../../packages/shared/resolutionLines.ts';
 import { parseRecordDate } from '../../../../../packages/shared/recordDate.ts';
 
-import { type Insight, insightExtras } from './model.ts';
+import type { Insight, InsightKind } from './model.ts';
 
 /** 오늘의 한 줄 as it stands in the boxes, with the day, the 다짐 and the line it belongs to. */
 export interface EveningDraft extends LineWriting {
@@ -16,6 +16,8 @@ export interface EveningDraft extends LineWriting {
 /** 깨달음 적기, or only the notes beside a text that is kept elsewhere. */
 export interface NoteDraft {
   text: string;
+  /** Only in the 깨달음 box, where either can be written. */
+  kind?: InsightKind;
   moment: string;
   meaning: string;
   link: string;
@@ -33,6 +35,8 @@ const NEW = 'new', EVENING = 'evening:', NOTE = 'note:', LOST = 'lost:';
 /** `slot` is the line, so that two lines of one day never share a draft. */
 const eveningKey = (day: string, slot: string) => EVENING + day + ':' + slot;
 export const noteKey = (target: string) => NOTE + target;
+/** What a draft is saved to: all lines of a day are one record. */
+export const targetOf = (key: string) => key.startsWith(EVENING) ? key.split(':', 2).join(':') : key;
 export const CAPTURE = noteKey('capture'), BOX = noteKey('box');
 export const EMPTY_NOTE: NoteDraft = { text: '', moment: '', meaning: '', link: '' };
 
@@ -56,9 +60,9 @@ function readEvening(key: string, value: unknown): EveningDraft | null {
 }
 
 export function readNote(value: unknown): NoteDraft | null {
-  const { text, moment, meaning, link, from, shares, sent } = fields(value), base = fields(from);
+  const { text, kind, moment, meaning, link, from, shares, sent } = fields(value), base = fields(from);
   if (!isText(text) || !isText(moment) || !isText(meaning) || !isText(link)) return null;
-  return { text, moment, meaning, link, ...(isText(base.moment) && isText(base.meaning) && { from: { moment: base.moment, meaning: base.meaning } }),
+  return { text, moment, meaning, link, ...((kind === 'insight' || kind === 'resolve') && { kind }), ...(isText(base.moment) && isText(base.meaning) && { from: { moment: base.moment, meaning: base.meaning } }),
     ...(Array.isArray(shares) && { shares: shares.filter(isText) }), ...(isText(sent) && { sent }) };
 }
 
@@ -66,6 +70,12 @@ const WORDS = ['situation', 'action', 'text', 'moment', 'meaning', 'link'] as co
 /** The same writing for the same target, whenever it was sent. */
 export const sameDraft = (a: unknown, b: unknown): boolean =>
   !!a && !!b && [...WORDS, 'kept', 'resolutionId'].every(name => fields(a)[name] === fields(b)[name]);
+
+/** What the 깨달음 box of an older version left goes before what this one holds, once. */
+export function withOldBox(now: NoteDraft | null, old: { kind: InsightKind; text: string }): NoteDraft {
+  if (!now?.text.trim()) return { ...now ?? EMPTY_NOTE, ...old };
+  return now.text.includes(old.text) ? now : { ...now, text: old.text.trimEnd() + '\n\n' + now.text };
+}
 
 /** What no box can take back, as plain text. */
 export function lostTexts(drafts: Drafts): [key: string, text: string][] {
@@ -78,7 +88,7 @@ export function lostTexts(drafts: Drafts): [key: string, text: string][] {
 
 /**
  * As the screens may use them. What is saved by now goes: the app may have been stopped between the save and the end of its
- * draft. What can't be read makes way for new writing and waits in `lostTexts`.
+ * draft. Only its ID tells: the same words can be meant a second time. What can't be read makes way for new writing and waits in `lostTexts`.
  */
 export function tidyDrafts(drafts: Drafts, items: readonly Insight[], lines: ResolutionLines): Drafts {
   const saved = ([key, value]: [string, unknown]) => {
@@ -86,14 +96,13 @@ export function tidyDrafts(drafts: Drafts, items: readonly Insight[], lines: Res
     if (row) {
       // Named by a later edit or a clear as well: it was saved and then written over.
       const known = [...row.gone ?? [], ...row.edits.flatMap(edit => [edit.id, ...edit.from ?? []])], shown = dayLines(row);
-      if (known.includes(evening.sent ?? '') || shown.some(line => sameWriting(line, evening))) return true;
+      if (known.includes(evening.sent ?? '')) return true;
       return !!evening.before && !hasWriting(evening) && !lineFrom(shown, evening.before.id);
     }
     const note = key.startsWith(NOTE) ? readNote(value) : null;
     if (!note) return false;
-    const now = JSON.stringify(insightExtras(note)), text = note.text.trim();
-    return items.some(item => item.id === note.sent || (key === CAPTURE ? item.text === text && JSON.stringify(insightExtras(item)) === now
-      : key === noteKey(item.id) && (item.moment ?? '') === note.moment.trim() && (item.meaning ?? '') === note.meaning.trim()));
+    return items.some(item => item.id === note.sent
+      || (key === noteKey(item.id) && (item.moment ?? '') === note.moment.trim() && (item.meaning ?? '') === note.meaning.trim()));
   };
   const result: Drafts = {};
   for (const [key, value] of Object.entries(drafts)) {

@@ -11,13 +11,14 @@ export const videoLinked = '유튜브 영상 연결됨';
 export const linked = '웹 링크 연결됨';
 export const unlink = '링크 연결 해제';
 export const sharesUnread = '공유한 글을 잠시 못 가져왔어요. 그대로 남아 있어 다시 열면 넣어 둘게요.';
-export const sharedCut = '공유한 글이 길어서 앞부분만 넣어 두었어요.';
 export const resumed = '적던 글을 다시 불러왔어요.';
 export const startOver = '새로 적기';
 export const startedOver = '적던 내용을 지웠어요.';
 export const tooLong = (length: number, max: number) => `${length}/${max}자 · 줄이면 저장할 수 있어요`;
 export const captured = '깨달음을 남겼어요.';
 
+/** Over 다시 시도, where a box waits for writing left unsaved. */
+export const unread = '쓰다 둔 글을 아직 못 불러왔지만, 지워지지 않고 그대로 있어요.';
 /** Over writing left unsaved that no box can take back. */
 export const lost = '저장되지 않은 예전 글이에요. 원래 칸엔 못 넣지만 아래에서 선택해 복사할 수 있어요.';
 export const dropLost = '지우기';

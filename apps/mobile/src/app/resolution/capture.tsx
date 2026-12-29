@@ -7,6 +7,7 @@ import { useSession } from '@/data/session';
 import { takeShared, undoStartOver } from '@/features/insights/capture';
 import * as copy from '@/features/insights/copy';
 import { DraftBox } from '@/features/insights/DraftBox';
+import { DraftsUnread } from '@/features/insights/DraftsUnread';
 import { ExtraFields } from '@/features/insights/ExtraFields';
 import { LostDrafts } from '@/features/insights/LostDrafts';
 import { isVideoLink } from '@/features/insights/model';
@@ -14,6 +15,7 @@ import { saying } from '@/features/insights/saying';
 import { SayingScreen } from '@/features/insights/SayingScreen';
 import { keepInsight } from '@/features/insights/store';
 import { overLength, TooLong } from '@/features/insights/TooLong';
+import { Settled } from '@/features/insights/useSaving';
 import { useDraft, useDrafts, useDraftsReady } from '@/features/insights/writingDrafts';
 import { CAPTURE, EMPTY_NOTE, type NoteDraft, readNote } from '@/features/insights/writingDraftsModel';
 import { useSubmitShortcut } from '@/features/keyboard';
@@ -26,8 +28,9 @@ import { radius, space, useTheme } from '@/theme';
 export default function CaptureRoute() {
   const { account } = useSession();
   const ready = useDraftsReady(), left = readNote(useDrafts()[CAPTURE]);
-  if (!account || !ready) return <SayingScreen title={copy.captureTitle}><Loading /></SayingScreen>;
-  return <Capture key={account.id} left={left} />;
+  const wait = <SayingScreen title={copy.captureTitle}><DraftsUnread /><Loading /></SayingScreen>;
+  if (!account || !ready) return wait;
+  return <Settled key={account.id} target={CAPTURE} wait={wait}><Capture left={left} /></Settled>;
 }
 
 const one = (param?: string | string[]) => Array.isArray(param) ? param[0] : param;
@@ -37,22 +40,14 @@ function Capture({ left }: { left: NoteDraft | null }) {
   const params = useLocalSearchParams<{ text?: string | string[]; shares?: string | string[] }>();
   const text = one(params.text), shares = one(params.shares);
   const { value, round, resumed, saving, shown, type, amend, settle, save: saveDraft } = useDraft(CAPTURE, EMPTY_NOTE, left);
-  const [cut, setCut] = useState(false), [fresh, setFresh] = useState(false), [taking, setTaking] = useState(false);
+  const [fresh, setFresh] = useState(false), [taking, setTaking] = useState(false);
   const lastShared = useRef<string[]>([]);
 
   /** Puts shared texts after what is there. */
   const join = useCallback((texts: string[], start: (now: NoteDraft) => NoteDraft = now => now) => {
-    let result = EMPTY_NOTE, long = false;
-    amend(now => {
-      result = texts.reduce((note, shared) => {
-        const { cut: over, ...words } = takeShared(note, shared);
-        long ||= over;
-        return { ...note, ...words };
-      }, start(now));
-      return result;
-    });
+    let result = EMPTY_NOTE;
+    amend(now => (result = texts.reduce((note, shared) => ({ ...note, ...takeShared(note, shared) }), start(now))));
     lastShared.current = texts;
-    setCut(long);
     return result;
   }, [amend]);
 
@@ -133,7 +128,6 @@ function Capture({ left }: { left: NoteDraft | null }) {
           placeholder={copy.wordsHint} placeholderTextColor={colors.textFaint}
           style={[saying, styles.words, { backgroundColor: colors.surfaceMuted, color: colors.text }]} />
         <TooLong length={long} />
-        {cut ? <Txt variant="small" tone="muted">{copy.sharedCut}</Txt> : null}
       </View>
       <ExtraFields value={value} round={round} onChange={type} editable={!saving} />
       {value.link ? (

@@ -6,7 +6,7 @@ import { recordKeys } from '../sync/records.ts';
 import type { Insight } from './model.ts';
 import {
   BOX, CAPTURE, type Drafts, EMPTY_NOTE, type EveningPage, eveningPage, lastUnsavedEvening, lostTexts, noteKey, noteOf, otherLines,
-  parseDrafts, readNote, sameDraft, tidyDrafts,
+  parseDrafts, readNote, sameDraft, targetOf, tidyDrafts, withOldBox,
 } from './writingDraftsModel.ts';
 
 const day = '2026-12-28';
@@ -70,7 +70,8 @@ test('what was saved while the app stopped is no draft any more, also after a la
   const fresh = eveningPage(day, undefined, {}, 'A')!, saved = row('a', 'A', '하나');
   const sent = leave(fresh, { action: '하나', sent: 'a' });
   assert.deepEqual(tidy(sent, saved), {});
-  assert.deepEqual(tidy(leave(fresh, { action: '하나' }), saved), {}, 'by its words');
+  const same = leave(fresh, { action: '하나' });
+  assert.equal(tidy(same, saved), same, 'the same words alone say nothing');
   const corrected = writeLine({ [day]: saved }, day, dayLines(saved)[0], { ...dayLines(saved)[0], action: '둘' }, 'b')[day];
   const cleared = writeLine({ [day]: corrected }, day, dayLines(corrected)[0], { ...dayLines(corrected)[0], action: '' }, 'c')[day];
   assert.deepEqual([tidy(sent, corrected), tidy(sent, cleared)], [{}, {}]);
@@ -83,8 +84,9 @@ test('what was saved while the app stopped is no draft any more, also after a la
 
   const item: Insight = { id: 'i', kind: 'insight', text: '천천히', createdAt: '2026-12-01T00:00:00.000Z', moment: '버스에서' };
   const note = { ...EMPTY_NOTE, text: '천천히 ', moment: '버스에서' };
-  assert.deepEqual(tidy({ [CAPTURE]: note, [BOX]: { ...note, sent: 'i' }, [noteKey('i')]: note }, undefined, [item]), {});
-  const waiting = { [CAPTURE]: { ...note, moment: '' }, [BOX]: note, [noteKey('i')]: { ...note, moment: '집에서' } };
+  const sentNote = { ...note, sent: 'i' };
+  assert.deepEqual(tidy({ [CAPTURE]: sentNote, [BOX]: sentNote, [noteKey('i')]: note }, undefined, [item]), {});
+  const waiting = { [CAPTURE]: note, [BOX]: note, [noteKey('i')]: { ...note, moment: '집에서' } };
   assert.equal(tidy(waiting, undefined, [item]), waiting);
 });
 
@@ -111,6 +113,18 @@ test('broken or unknown content never opens a box: it is shown as text and stays
   assert.deepEqual(lostTexts(parseDrafts('{"evening:적던')), [['lost:', '{"evening:적던']]);
   assert.deepEqual([parseDrafts('null'), lostTexts(good), lostTexts({ x: null })], [{}, [], []]);
   assert.equal(readNote({ text: '글' }), null);
+});
+
+test('words of an older 깨달음 box join what the box holds, once', () => {
+  const old = { kind: 'resolve' as const, text: '하루에 한 번은 걷기' }, notes = { ...EMPTY_NOTE, moment: '집에서' };
+  const taken = withOldBox(notes, old);
+  assert.deepEqual([taken, withOldBox(null, old)], [{ ...notes, ...old }, { ...EMPTY_NOTE, ...old }]);
+  assert.deepEqual([withOldBox(taken, old), readNote(taken)], [taken, taken]);
+  assert.equal(withOldBox({ ...notes, text: '새 글' }, old).text, '하루에 한 번은 걷기\n\n새 글');
+});
+
+test('every line of a day is one target to save', () => {
+  assert.deepEqual([`evening:${day}:new`, `evening:${day}:a`, noteKey('i'), CAPTURE].map(targetOf), [`evening:${day}`, `evening:${day}`, 'note:i', CAPTURE]);
 });
 
 test('only the very same writing counts as saved, and it stays on this phone', () => {

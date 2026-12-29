@@ -1,18 +1,14 @@
 import { sharedWriting } from './model.ts';
 import type { NoteDraft } from './writingDraftsModel.ts';
 
-/** A box this long still answers. Only a share is ever cut, and the screen says so. */
-const MAX_SHARED = 20_000;
-
 /** Shared words go after what is already in the box, never over it. The same share twice is there once. */
-export function takeShared(now: { text: string; link: string }, shared: string): { text: string; link: string; cut: boolean } {
-  const { text: whole, link = '' } = sharedWriting(shared);
-  const cut = whole.length > MAX_SHARED, text = cut ? whole.slice(0, MAX_SHARED).replace(/[\uD800-\uDBFF]$/, '') : whole;
+export function takeShared(now: { text: string; link: string }, shared: string): { text: string; link: string } {
+  const { text, link = '' } = sharedWriting(shared);
   // One address stands beside the words. A second one stays readable among them.
   const words = link && now.link && now.link !== link ? [text, link].filter(Boolean).join('\n') : text;
   const kept = now.link || link;
-  if (!words || `\n${now.text}\n`.includes(`\n${words}\n`)) return { text: now.text, link: kept, cut: false };
-  return { text: now.text.trim() ? now.text.trimEnd() + '\n\n' + words : words, link: kept, cut };
+  if (!words || `\n${now.text}\n`.includes(`\n${words}\n`)) return { text: now.text, link: kept };
+  return { text: now.text.trim() ? now.text.trimEnd() + '\n\n' + words : words, link: kept };
 }
 
 /** Two texts of one box. Only the very same text is not put there twice. */

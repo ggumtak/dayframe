@@ -2,16 +2,19 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 
 import { claimedAccountId } from '@/data/client';
-import { createLocalStore } from '@/lib/localStore';
-import { warnLocalWrite } from '@/lib/toast';
+import { createDraftStore } from '@/lib/draftStore';
 
 import { type BoxDrafts, mergeBoxDrafts, parseBoxDrafts } from './boxDraftsModel';
 
-/** Typed in the 실수노트 or 깨달음 box and not saved yet. On this phone only: never synced, never in a backup. */
-const boxDrafts = createLocalStore<BoxDrafts>({
-  key: 'dayframe-box-drafts-v1', initial: {}, accountScoped: true, parse: parseBoxDrafts, onError: warnLocalWrite,
-  retryRead: true, mergeOnHydrate: (stored, early) => ({ ...stored, ...early }),
-});
+/** Typed in the 실수노트 box and not saved yet. An older version kept the 깨달음 box here too (`useBoxReady`). */
+const boxDrafts = createDraftStore<BoxDrafts>('dayframe-box-drafts-v1', parseBoxDrafts);
+
+export const useOldBoxRead = (): boolean => boxDrafts.useHydrated();
+export function oldInsight(): { kind: 'insight' | 'resolve'; text: string } | null {
+  const { insight, resolve } = boxDrafts.get(), text = [insight, resolve].filter(Boolean).join('\n\n');
+  return text ? { kind: insight ? 'insight' : 'resolve', text } : null;
+}
+export const dropOldInsight = (): void => boxDrafts.set(drafts => mergeBoxDrafts(drafts, { insight: '', resolve: '' }));
 
 const SAVE_DELAY = 1000;
 

@@ -2,7 +2,7 @@ import { type Href, router } from 'expo-router';
 import { memo, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
-import { Button, Icon, Row, Sheet, Txt } from '@/components/ui';
+import { Button, Icon, Loading, Row, Sheet, Txt } from '@/components/ui';
 import { loadEditDrafts, useEditDraft } from '@/features/diary/editDrafts';
 import { EDIT_RESUMED, NEW_RESOLUTION, NEW_RESUMED } from '@/features/diary/editDraftsModel';
 import { useWritingInput } from '@/features/diary/useWritingInput';
@@ -18,6 +18,7 @@ import { dayLines } from '../../../../../packages/shared/resolutionLines';
 
 import * as copy from './copy';
 import { dailyResolution, dayBefore, eveningDone } from './daily';
+import { DraftsUnread } from './DraftsUnread';
 import { activeResolution, type Insight, type ResolutionSelection, sortInsights } from './model';
 import { type DraftMode, type ResolutionTarget, sameSelection } from './resolutionDraft';
 import { saying } from './saying';
@@ -25,7 +26,8 @@ import { clearResolution, insights, replaceTodayResolution, resolutionLines, res
 import { Suggestion } from './Suggestion';
 import { overLength, TooLong } from './TooLong';
 import { chosenOn, useEvening } from './useDaily';
-import { useSaving } from './useSaving';
+import { Settled, useSaving } from './useSaving';
+import { noteKey } from './writingDraftsModel';
 
 const PICK_TITLE = '하루의 다짐 정하기', CHANGE_TITLE = '다른 다짐으로 바꾸기';
 
@@ -156,12 +158,14 @@ function ResolutionPanel({ mode, target, close }: { mode: DraftMode; target: Res
   const suggest = !target.item && !list.some(item => item.kind === 'resolve' && item.text.trim() === copy.suggestion);
   return (
     <ScrollView style={styles.scroll} keyboardShouldPersistTaps="handled">
-      <ResolutionEditor mode={mode} target={target} close={close} />
+      <Settled key={targetOf(mode, target)} target={targetOf(mode, target)} wait={<Loading />}><ResolutionEditor mode={mode} target={target} close={close} /></Settled>
       {suggest && same ? <View style={styles.suggestion}><Suggestion target={target} onChosen={close} /></View> : null}
       {mode === 'replace' && same ? <ResolutionChoices current={target} close={close} /> : null}
     </ScrollView>
   );
 }
+
+const targetOf = (mode: DraftMode, { item }: ResolutionTarget) => mode === 'edit' && item ? noteKey(item.id) : NEW_RESOLUTION;
 
 function ResolutionEditor({ mode, target, close }: { mode: DraftMode; target: ResolutionTarget; close: () => void }) {
   const { colors } = useTheme();
@@ -174,7 +178,7 @@ function ResolutionEditor({ mode, target, close }: { mode: DraftMode; target: Re
   const { inputProps, replaceText, typedText } = useWritingInput(original?.text ?? '');
   const [change, setChange] = useState<'clean' | 'empty' | 'dirty'>('clean');
   const [long, setLong] = useState(0);
-  const { saving, run, shown } = useSaving();
+  const { saving, run, shown } = useSaving(targetOf(mode, target));
   const canSave = change === 'dirty' && !long && !saving;
   // The same draft as in the 깨달음 list: leaving without 저장 keeps it. A new text waits here for the next time too.
   const { open: openEdit, typed: typedEdit, submit: submitEdit, finish: finishEdit, ready, resumed } = useEditDraft((text) => {
@@ -202,11 +206,11 @@ function ResolutionEditor({ mode, target, close }: { mode: DraftMode; target: Re
     let separate = false;
     if (!await run(async () => {
       separate = opened ? await saveInsightText({ ...opened, text: edit.from }, edit.text) : await replaceTodayResolution(target, edit.text);
+      finishEdit(edit);
     })) return;
     if (separate) {
       showToast('작성한 글을 깨달음에 새 다짐으로 따로 저장했어요.', { why: 'unseen' });
     }
-    finishEdit(edit);
     if (shown.current) close();
   };
   useSubmitShortcut(() => void submit(), { canSubmit: canSave });
@@ -231,6 +235,7 @@ function ResolutionEditor({ mode, target, close }: { mode: DraftMode; target: Re
         }}
         style={[styles.input, { backgroundColor: colors.surfaceMuted, color: colors.text }]} />
       <TooLong length={long} />
+      <DraftsUnread />
       {resumed ? <Txt variant="small" tone="muted">{editing ? EDIT_RESUMED : NEW_RESUMED}</Txt> : null}
       <View style={styles.actions}>
         <Button label="취소" kind="secondary" onPress={() => { finishEdit(); close(); }} />

@@ -32,6 +32,7 @@ import { ErrorDetail, UsageLine } from '@/features/ai/components';
 import { AI_ERROR_TEXT, type AiErrorKind } from '@/features/ai/errors';
 import { useAiKeyStatus } from '@/features/ai/keyStore';
 import { AI_ROUTES } from '@/features/ai/routes';
+import { DraftsUnread } from '@/features/insights/DraftsUnread';
 import { addInsight, removeInsight } from '@/features/insights/store';
 import { useAddShortcut, useSubmitShortcut } from '@/features/keyboard';
 import { onBack } from '@/lib/back';
@@ -913,6 +914,7 @@ export function MistakeNoteView({
               { maxHeight: Math.max(140, Math.round(windowHeight * 0.32)), backgroundColor: colors.surfaceMuted, color: colors.text },
             ]}
           />
+          <DraftsUnread />
           <View style={styles.composerActions}>
             {reviewFocusMode ? (
               <Button
@@ -1434,6 +1436,7 @@ export function MistakeNoteView({
                 ]}
               />
             </ScrollView>
+            <DraftsUnread />
             {editResumed ? <Txt variant="small" tone="muted" style={{ marginTop: space.sm }}>{EDIT_RESUMED}</Txt> : null}
             <View style={styles.editActions}>
               <Button label="취소" kind="secondary" onPress={() => { finishEdit(); setEditingEntry(null); }} style={{ flex: 1 }} />

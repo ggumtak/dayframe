@@ -8,20 +8,18 @@ const link = 'https://youtu.be/abc', none = { text: '', link: '' };
 
 test('a share fills the empty box, and a second one goes after what is there', () => {
   const first = takeShared(none, '천천히 가도 된다\n' + link);
-  assert.deepEqual(first, { text: '천천히 가도 된다', link, cut: false });
+  assert.deepEqual(first, { text: '천천히 가도 된다', link });
   assert.deepEqual(takeShared(first, '천천히 가도 된다\n' + link), first);
-  assert.deepEqual(takeShared(none, link), { text: '', link, cut: false });
+  assert.deepEqual(takeShared(none, link), { text: '', link });
   assert.equal(takeShared({ text: '적던 글', link: '' }, '새 글').text, '적던 글\n\n새 글');
   const second = takeShared(first, 'https://example.com/a');
-  assert.deepEqual(second, { text: '천천히 가도 된다\n\nhttps://example.com/a', link, cut: false });
+  assert.deepEqual(second, { text: '천천히 가도 된다\n\nhttps://example.com/a', link });
 });
 
-test('only an endless share is cut, which is said, never through a letter and never what was written', () => {
-  const written = '가'.repeat(3000), whole = takeShared({ text: written, link: '' }, '나'.repeat(5000));
-  assert.deepEqual(whole, { text: written + '\n\n' + '나'.repeat(5000), link: '', cut: false });
-  const taken = takeShared({ text: written, link: '' }, '나'.repeat(19_999) + '\u{1F33F}'.repeat(5));
-  assert.ok(taken.cut && taken.text.startsWith(written + '\n\n나') && taken.text.length === 3002 + 19_999);
-  assert.doesNotMatch(taken.text, /[\uD800-\uDBFF]$/);
+test('a share is kept whole, however long: saving asks for a shorter text, like for a typed one', () => {
+  const written = '가'.repeat(3000), long = '나'.repeat(20_000) + '\u{1F33F}끝';
+  assert.deepEqual(takeShared({ text: written, link: '' }, long), { text: written + '\n\n' + long, link: '' });
+  assert.equal(long.length, 20_003);
 });
 
 test('a share that is only part of what is written is no repeat', () => {
