@@ -1,7 +1,7 @@
 import * as Clipboard from 'expo-clipboard';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, TextInput, type TextInputInstance, useWindowDimensions, View } from 'react-native';
 
 import { AiIcon } from '@/components/AiIcon';
 import { Button, Chip, Icon, safeBack, Sheet, Txt } from '@/components/ui';
@@ -16,13 +16,15 @@ import { savedScope } from '@/features/ai/savedPlace';
 import { type OrganizedTask, organizeSchema } from '@/features/ai/schemas';
 import { nowContext, parseIsoDate } from '@/features/ai/time';
 import { useAiRequest } from '@/features/ai/useAiRequest';
-import { useSubmitShortcut } from '@/features/keyboard';
+import { useScreenFocused, useSubmitShortcut } from '@/features/keyboard';
 import { finishOrganizedDraft, organizedDraftNotes } from '@/features/quick-add/QuickAdd';
 import type { TimeFormat } from '@/features/settings/prefs';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { PriorityMark } from '@/features/tasks/PriorityMark';
 import { PriorityPicker } from '@/features/tasks/PriorityPicker';
 import { parseTimeInput, timeInputText } from '@/features/tasks/timeInput';
+import { VoiceButton, VoiceStrip } from '@/features/voice/VoiceInput';
+import { useVoice, useVoiceBusy, voice } from '@/features/voice/useVoice';
 import { useLogicalTodayKey } from '@/lib/clock';
 import { deviceTimeZone, formatDate, formatDurationMinutes, formatTime, instantFor, logicalToday, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
@@ -212,6 +214,9 @@ export default function Organize() {
     return null;
   });
   const [editing, setEditing] = useState<Draft | null>(null);
+  const memoBox = useRef<TextInputInstance>(null);
+  const speech = useVoice(memoBox, { active: useScreenFocused() });
+  const speaking = useVoiceBusy(speech);
 
   const appliedCarriedRef = useRef(false);
   useEffect(() => {
@@ -255,7 +260,8 @@ export default function Organize() {
 
   const organize = async () => {
     const text = memo.trim() || lastOrganizeMemo.trim();
-    if (!text) return;
+    if (!text || speaking) return;
+    voice?.done(speech);
     lastOrganizeMemo = text;
     cachedOrganizeDrafts = null;
     setDraftEdits(null);
@@ -325,7 +331,7 @@ export default function Organize() {
 
   const preview = state.status === 'done' && drafts;
   useSubmitShortcut(organize, {
-    canSubmit: !!memo.trim(),
+    canSubmit: !!memo.trim() && !speaking,
     enabled: state.status !== 'loading' && state.status !== 'error' && !preview,
   });
 
@@ -343,7 +349,14 @@ export default function Organize() {
       <Button label={chosen.length ? `${chosen.length}개 추가` : '선택한 할 일 없음'} icon="plus" disabled={!chosen.length} onPress={add} style={{ flex: 2 }} />
     </View>
   ) : (
-    <Button label="정리" leading={<AiIcon size={16} color={colors.onAccent} />} disabled={!memo.trim()} onPress={() => void organize()} />
+    <View style={{ gap: space.sm }}>
+      <VoiceStrip target={speech} />
+      <View style={{ flexDirection: 'row', gap: space.sm }}>
+        <VoiceButton target={speech} />
+        <Button label="정리" leading={<AiIcon size={16} color={colors.onAccent} />} disabled={!memo.trim() || speaking}
+          onPress={() => void organize()} style={{ flex: 1 }} />
+      </View>
+    </View>
   );
 
   return (
@@ -377,7 +390,7 @@ export default function Organize() {
             ) : null}
             <View style={[styles.memo, { backgroundColor: colors.surfaceMuted }]}>
               <TextInput
-                value={memo} onChangeText={setMemo} multiline textAlignVertical="top" accessibilityLabel="메모"
+                ref={memoBox} value={memo} onChangeText={setMemo} multiline textAlignVertical="top" accessibilityLabel="메모"
                 placeholder="예: 내일 10시 치과, 금요일까지 보고서, 주말 장보기"
                 placeholderTextColor={colors.textFaint} style={[styles.memoInput, { color: colors.text, fontFamily }]} />
             </View>

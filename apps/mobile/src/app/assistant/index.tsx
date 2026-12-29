@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
-import { memo, useCallback, useMemo, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
+import { memo, useCallback, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Platform, Pressable, StyleSheet, TextInput, type TextInputInstance, useWindowDimensions, View } from 'react-native';
 
 import { AiIcon } from '@/components/AiIcon';
 import { Card, Chip, Icon, IconButton, type IconName, safeBack, SectionCard, Txt } from '@/components/ui';
@@ -27,6 +27,8 @@ import { useAiKeyStatus } from '@/features/ai/keyStore';
 import { AI_ROUTES } from '@/features/ai/routes';
 import { useAiChannelStatus } from '@/features/ai/useAiRequest';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenFocused, useSubmitShortcut } from '@/features/keyboard';
+import { VoiceButton, VoiceStrip } from '@/features/voice/VoiceInput';
+import { useVoice, useVoiceBusy, voice } from '@/features/voice/useVoice';
 import { haptic } from '@/lib/haptics';
 import { fontFamily, radius, space, useTheme } from '@/theme';
 
@@ -77,8 +79,13 @@ function contextExample(source: ScreenOrigin): [string, string] {
 const HubPromptBar = memo(function HubPromptBar({ source, busy }: { source: ScreenOrigin; busy: boolean }) {
   const { colors } = useTheme();
   const [prompt, setPrompt] = useState('');
+  const input = useRef<TextInputInstance>(null);
+  const speech = useVoice(input, { active: useScreenFocused() });
+  const speaking = useVoiceBusy(speech);
 
   const submitPrompt = useCallback(() => {
+    if (speaking) return;
+    voice?.done(speech);
     const trimmed = prompt.trim();
     if (!trimmed) {
       router.push(AI_ROUTES.ask);
@@ -88,14 +95,15 @@ const HubPromptBar = memo(function HubPromptBar({ source, busy }: { source: Scre
     setPrompt('');
     hubSubmitSeq += 1;
     router.push(`${AI_ROUTES.ask}?prompt=${encodeURIComponent(trimmed)}&submit=1&req=${hubSubmitSeq}` as never);
-  }, [prompt, busy]);
-  useSubmitShortcut(submitPrompt, { canSubmit: !!prompt.trim() });
+  }, [prompt, busy, speaking, speech]);
+  useSubmitShortcut(submitPrompt, { canSubmit: !!prompt.trim() && !speaking });
 
   const [label, example] = contextExample(source);
   return (
     <>
       <View style={[styles.promptBar, { backgroundColor: colors.surfaceMuted }]}>
         <TextInput
+          ref={input}
           value={prompt}
           onChangeText={setPrompt}
           placeholder={busy ? '새 대화로 요청하기' : '무엇을 도와드릴까요?'}
@@ -106,17 +114,20 @@ const HubPromptBar = memo(function HubPromptBar({ source, busy }: { source: Scre
           onSubmitEditing={submitPrompt}
           style={[styles.promptInput, { color: colors.text, fontFamily }]}
         />
+        <VoiceButton target={speech} />
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="자유 대화"
+          disabled={speaking}
           onPress={submitPrompt}
           style={({ pressed }) => [
             styles.sendBtn,
-            { backgroundColor: colors.accent, opacity: pressed ? 0.85 : 1 },
+            { backgroundColor: colors.accent, opacity: speaking ? 0.45 : pressed ? 0.85 : 1 },
           ]}>
           <Icon name={prompt.trim() ? 'arrow-up' : 'message-circle'} size={19} color={colors.onAccent} />
         </Pressable>
       </View>
+      <VoiceStrip target={speech} />
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.xs }}>
         <Chip label="화면 안내" onPress={() => setPrompt('방금 보던 화면에서 무엇을 어디서 할 수 있어?')} />
         <Chip label={label} onPress={() => setPrompt(example)} />

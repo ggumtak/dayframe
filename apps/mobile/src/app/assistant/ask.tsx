@@ -27,6 +27,7 @@ import {
   ScrollView,
   StyleSheet,
   TextInput,
+  type TextInputInstance,
   View,
 } from 'react-native';
 
@@ -209,6 +210,8 @@ import { activeResolution, assistantInsights } from '@/features/insights/model';
 import { addNote } from '@/features/notes/useNotes';
 import { addInsight, insights, removeInsight, resolutionSelection } from '@/features/insights/store';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenFocused } from '@/features/keyboard';
+import { VoiceButton, VoiceStrip } from '@/features/voice/VoiceInput';
+import { useVoice, useVoiceBusy, voice } from '@/features/voice/useVoice';
 import { hourLabel, leadLabel } from '@/features/reminders/lead';
 import { requestReminderPermission } from '@/features/reminders/notify';
 import { loadReminderOverrides, type ReminderOverrides, setTaskReminder } from '@/features/reminders/overrides';
@@ -1726,6 +1729,9 @@ const AskComposer = memo(forwardRef<AskComposerHandle, {
   const { colors } = useTheme();
   const [text, setText] = useState(initialText);
   const textRef = useRef(text);
+  const input = useRef<TextInputInstance>(null);
+  const speech = useVoice(input, { active: useScreenFocused() });
+  const speaking = useVoiceBusy(speech);
 
   useImperativeHandle(ref, () => ({
     getText: () => textRef.current,
@@ -1752,27 +1758,33 @@ const AskComposer = memo(forwardRef<AskComposerHandle, {
 
   const handlePress = useCallback(() => {
     const trimmed = textRef.current.trim();
-    if (!trimmed || loading) return;
+    if (!trimmed || loading || speaking) return;
+    voice?.done(speech);
     onSubmit(trimmed);
-  }, [loading, onSubmit]);
+  }, [loading, onSubmit, speaking, speech]);
 
   return (
-    <View style={styles.composer}>
-      <TextInput
-        value={text}
-        onChangeText={handleChange}
-        editable={!loading}
-        multiline
-        accessibilityLabel="자유 대화 메시지"
-        placeholder={hasMessages ? '답장하거나 새로 부탁하기' : '화면 찾기, 할 일 수정, 집중 시작…'}
-        placeholderTextColor={colors.textFaint}
-        style={[styles.textInput, { color: colors.text, backgroundColor: colors.surfaceMuted, fontFamily }]} />
-      <Button
-        label="보내기"
-        kind={showDrafts ? 'secondary' : 'primary'}
-        disabled={loading || !text.trim()}
-        onPress={handlePress} />
-    </View>
+    <>
+      <VoiceStrip target={speech} />
+      <View style={styles.composer}>
+        <TextInput
+          ref={input}
+          value={text}
+          onChangeText={handleChange}
+          editable={!loading}
+          multiline
+          accessibilityLabel="자유 대화 메시지"
+          placeholder={hasMessages ? '답장하거나 새로 부탁하기' : '화면 찾기, 할 일 수정, 집중 시작…'}
+          placeholderTextColor={colors.textFaint}
+          style={[styles.textInput, { color: colors.text, backgroundColor: colors.surfaceMuted, fontFamily }]} />
+        <VoiceButton target={speech} disabled={loading} />
+        <Button
+          label="보내기"
+          kind={showDrafts ? 'secondary' : 'primary'}
+          disabled={loading || speaking || !text.trim()}
+          onPress={handlePress} />
+      </View>
+    </>
   );
 }));
 
