@@ -24,8 +24,7 @@ async function withRuntime(run: (runtime: typeof import('./askRuntime.ts')) => P
   } finally { hooks.deregister(); }
 }
 
-type Request = import('./askRuntime.ts').AskRequest;
-const ask = (text: string, choice: Partial<Request> = {}): Request => ({ text, previewOnly: false, shareWriting: false, ...choice });
+const ask = (text: string, previewOnly = false) => ({ text, previewOnly });
 
 test('program turns never hit chat persistence or retry history and clear on account reset', () => withRuntime(async runtime => {
   let persisted = false;
@@ -50,7 +49,7 @@ test('leaving the assistant aborts each running room and ignores a late result',
     let stopped = 0;
     let applied = 0;
     const start = (roomId: string) => runtime.runAskInBackground({
-      roomId, signal: scope.signal, request: ask(roomId, { previewOnly: true }),
+      roomId, signal: scope.signal, request: ask(roomId, true),
       execute: signal => new Promise(resolve => signal.addEventListener('abort', () => {
         stopped++;
         resolve({} as never);
@@ -66,7 +65,7 @@ test('leaving the assistant aborts each running room and ignores a late result',
     assert.equal(applied, 0);
     assert.equal(runtime.getAskGlobalSummary().activeCount, 0);
     // Even the one that never got to run is still there for its room.
-    assert.deepEqual(['a', 'b', 'c'].map(id => runtime.boxUnanswered(id)?.text), ['a', 'b', 'c']);
+    assert.deepEqual(['a', 'b', 'c'].map(id => runtime.getAskRoomRuntime(id).waiting[0]?.text), ['a', 'b', 'c']);
 }));
 
 test('an answer or a failure that lands while signing out is dropped before the rooms are reset', () => withRuntime(async runtime => {
@@ -99,15 +98,15 @@ test('a private answer and a failed request are known to be only in memory', () 
   await runtime.runAskInBackground({ ...turn, roomId: 'stored', execute: answer });
   assert.equal(runtime.askRoomsKeepText(), false);
   await runtime.runAskInBackground({ ...turn, roomId: 'private', privateTurn: true, execute: answer });
-  assert.equal(runtime.askRoomsKeepText(), true);
+  assert.deepEqual([runtime.askRoomsKeepText(), runtime.isAskRoomOccupied('private')], [true, true], 'nor is its room evicted');
   runtime.clearAskRoomRuntime('private');
   assert.equal(runtime.askRoomsKeepText(), false);
   const stay = runtime.registerAskScreenMount();
   await runtime.runAskInBackground({ ...turn, roomId: 'failed', execute: async () => { throw new Error('offline'); } });
   stay();
   assert.equal(runtime.askRoomsKeepText(), true);
-  // In the box now, but 다시 시도 still has it.
-  runtime.dropUnanswered('failed', runtime.boxUnanswered('failed')!);
+  // Written over in the box, but 다시 시도 still has it.
+  runtime.dropUnanswered('failed', 'synthetic request');
   assert.equal(runtime.askRoomsKeepText(), true);
   runtime.clearAskRoomError('failed');
   assert.equal(runtime.askRoomsKeepText(), false);
@@ -116,16 +115,13 @@ test('a private answer and a failed request are known to be only in memory', () 
 test('a request belongs to its room until it is answered, however it ends', () => withRuntime(async runtime => {
   const stay = runtime.registerAskScreenMount();
   const never = (signal: AbortSignal) => new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(new Error('late')), { once: true }));
-  const start = (request: ReturnType<typeof ask>, execute: (signal: AbortSignal) => Promise<never>, privateTurn = false) => {
-    runtime.dropUnanswered('room', request);
-    return runtime.runAskInBackground({ roomId: 'room', request, privateTurn, execute, onFinish: () => false });
-  };
+  const start = (request: ReturnType<typeof ask>, execute: (signal: AbortSignal) => Promise<never>, privateTurn = false) =>
+    runtime.runAskInBackground({ roomId: 'room', request, privateTurn, execute, onFinish: () => false });
   const answer = async () => ({ data: { reply: 'synthetic reply', actions: [] } } as never);
   const offline = async () => { throw new Error('offline'); };
   try {
-    for (const choice of [{}, { shareWriting: true }, { attachment: '운동 프로그램' }] as Parameters<typeof ask>[1][]) {
-      const privateTurn = !!choice?.attachment;
-      const A = ask('A', choice);
+    for (const privateTurn of [false, true]) {
+      const A = ask('A');
       // Stopped, by hand or because another screen came in front.
       const run = start(A, never, privateTurn);
       runtime.cancelAskRoom('room');
@@ -139,88 +135,51 @@ test('a request belongs to its room until it is answered, however it ends', () =
       // Another one is asked and answered meanwhile. The unanswered one still waits.
       await start(ask('B'), answer);
       assert.equal(runtime.getAskRoomRuntime('room').lastSubmit, null);
-      assert.equal(runtime.boxUnanswered('room'), A);
+      assert.deepEqual(runtime.getAskRoomRuntime('room').waiting, [A]);
       // Answered: nothing is left to send again.
       await start(A, answer, privateTurn);
-      const { waiting, boxed, lastSubmit } = runtime.getAskRoomRuntime('room');
-      assert.deepEqual([waiting, boxed, lastSubmit], [[], null, null]);
+      const { waiting, lastSubmit } = runtime.getAskRoomRuntime('room');
+      assert.deepEqual([waiting, lastSubmit], [[], null]);
     }
     runtime.leaveUnanswered('unseen', ask('A'));
     assert.equal(runtime.askRoomsKeepText(), true);
     runtime.resetAllAskRuntimes();
-    assert.deepEqual([runtime.boxUnanswered('unseen'), runtime.askRoomsKeepText()], [null, false]);
+    assert.deepEqual([runtime.getAskRoomRuntime('unseen').waiting, runtime.askRoomsKeepText()], [[], false]);
   } finally { stay(); }
 }));
 
-test('a request in the message box still belongs to its room, so leaving again and again does not lose it', () => withRuntime(async runtime => {
-  const A = ask('A', { previewOnly: true }), older = ask('older');
-  runtime.leaveUnanswered('box', older);
-  runtime.leaveUnanswered('box', A);
-  for (let time = 0; time < 3; time++) {
-    assert.equal(runtime.boxUnanswered('box'), A);
-    assert.equal(runtime.boxUnanswered('box'), null, 'one at a time');
-    assert.deepEqual([runtime.askRoomsKeepText(), runtime.isAskRoomOccupied('box')], [true, true]);
-    runtime.unboxUnanswered('box', runtime.NO_CHOICE);
-  }
-  // Sent again or written over: only the older one is left.
-  runtime.boxUnanswered('box');
-  runtime.dropUnanswered('box', A);
-  assert.equal(runtime.boxUnanswered('box'), older);
-  runtime.dropUnanswered('box', older);
-  assert.deepEqual([runtime.askRoomsKeepText(), runtime.isAskRoomOccupied('box')], [false, false]);
-}));
-
-test('what is sent from the box takes the place of the request that stood there, and stays there until it goes', () => withRuntime(async runtime => {
-  const A = ask('A', { previewOnly: true }), again = ask('A', { previewOnly: true });
-  runtime.leaveUnanswered('box', A);
-  runtime.boxUnanswered('box');
-  runtime.sendBoxed('box', again);
-  const { waiting, boxed } = runtime.getAskRoomRuntime('box');
-  assert.deepEqual([waiting.length, waiting[0] === again, boxed === again], [1, true, true]);
-  // The screen goes while the attachment is still being read.
-  runtime.unboxUnanswered('box', runtime.NO_CHOICE);
-  assert.equal(runtime.boxUnanswered('box'), again);
-}));
-
-test('what is changed beside a request in the box stays with it, and is forgotten like the rest', () => withRuntime(async runtime => {
-  const request = runtime.askRequest('A', false, { shareWriting: true });
-  runtime.leaveUnanswered('box', request);
-  runtime.boxUnanswered('box');
-  runtime.unboxUnanswered('box', runtime.NO_CHOICE);
-  assert.equal(runtime.boxUnanswered('box')?.shareWriting, false, 'turned off stays off');
-  runtime.unboxUnanswered('box', { attachment: '주간 메모', shareWriting: false });
-  assert.equal(runtime.boxUnanswered('box')?.attachment, '주간 메모');
-  runtime.forgetChoices();
-  assert.equal(request.attachment, undefined);
-}));
-
-test('what was chosen for a request goes with the screen it was chosen on, wherever the request is by then', () => withRuntime(async runtime => {
-  const make = (text: string) => runtime.askRequest(text, true, { attachment: '주간 메모', shareWriting: true });
-  const never = (signal: AbortSignal) => new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(new Error('late')), { once: true }));
+test('a room keeps the text of a request and whether it needs a preview, and nothing that was chosen for it', () => withRuntime(async runtime => {
   const stay = runtime.registerAskScreenMount();
-  const [waiting, boxed, failed, running, preparing] = ['waiting', 'boxed', 'failed', 'running', 'preparing'].map(make);
-  const run = (request: Request, execute: (signal: AbortSignal) => Promise<never>) =>
-    runtime.runAskInBackground({ roomId: request.text, request, execute, onFinish: () => false });
+  const never = (signal: AbortSignal) => new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(new Error('late')), { once: true }));
+  const start = (roomId: string, execute: (signal: AbortSignal) => Promise<never>) => {
+    const request = { ...ask('A', true), attachment: '주간 메모', shareWriting: true };
+    return runtime.runAskInBackground({ roomId, request, execute, onFinish: () => false });
+  };
   try {
-    runtime.leaveUnanswered('waiting', waiting);
-    runtime.leaveUnanswered('boxed', boxed);
-    assert.equal(runtime.boxUnanswered('boxed')?.attachment, '주간 메모', 'kept on the same screen');
-    await run(failed, async () => { throw new Error('offline'); });
-    const last = run(running, never);
-    runtime.forgetChoices();
-    // The screen's other cleanup stops the request later than that, and one still being prepared ends later still.
-    runtime.cancelAskRoom('running');
-    assert.equal(await last, null);
-    runtime.leaveUnanswered('preparing', preparing);
-    for (const request of [waiting, boxed, failed, running, preparing]) {
-      const { waiting: [left], lastSubmit } = runtime.getAskRoomRuntime(request.text);
-      assert.deepEqual({ ...left }, { text: request.text, previewOnly: true, attachment: undefined, shareWriting: false });
-      if (request === failed) assert.equal(lastSubmit, left, 'nor does 다시 시도 have it');
+    runtime.leaveUnanswered('waiting', { ...ask('A', true), shareWriting: true } as ReturnType<typeof ask>);
+    await start('failed', async () => { throw new Error('offline'); });
+    const run = start('cancelled', never);
+    runtime.cancelAskRoom('cancelled');
+    await run;
+    for (const room of ['waiting', 'failed', 'cancelled']) {
+      assert.deepEqual(runtime.getAskRoomRuntime(room).waiting, [ask('A', true)], room);
     }
-  } finally {
-    stay();
-    runtime.resetAllAskRuntimes();
-  }
+  } finally { stay(); }
+}));
+
+test('one text is one request, and it keeps its preview wherever it is sent again from', () => withRuntime(async runtime => {
+  // Failed in the chat, then the same words from the hub, then 보내기 out of the box.
+  runtime.leaveUnanswered('room', ask('A'));
+  runtime.leaveUnanswered('room', ask('B'));
+  assert.deepEqual(runtime.leaveUnanswered('room', ask('A', true)), ask('A', true));
+  assert.deepEqual(runtime.leaveUnanswered('room', ask('A')), ask('A', true));
+  assert.deepEqual(runtime.getAskRoomRuntime('room').waiting, [ask('B'), ask('A', true)]);
+  // It runs: no copy is left to come back after the answer.
+  await runtime.runAskInBackground({ roomId: 'room', request: ask('A', true), onFinish: () => false,
+    execute: async () => ({ data: { reply: 'synthetic reply', actions: [] } } as never) });
+  assert.deepEqual(runtime.getAskRoomRuntime('room').waiting, [ask('B')]);
+  runtime.dropUnanswered('room', 'B');
+  assert.deepEqual([runtime.askRoomsKeepText(), runtime.isAskRoomOccupied('room')], [false, false]);
 }));
 
 test('새 대화 and the automatic one leave a room with an unanswered request alone, and it can be cleared', () => withRuntime(async runtime => {
@@ -230,13 +189,11 @@ test('새 대화 and the automatic one leave a room with an unanswered request a
   const second = chat.createChatRoom().id;
   assert.notEqual(second, first);
   assert.equal(chat.createChatRoom().id, second, 'an empty room without one is used again');
-  // Back in the box or not, an old conversation with one is not replaced.
+  // An old conversation with one is not replaced.
   chat.setAutoResetDays(1);
   chat.switchChatRoom(first);
   chat.appendChatToRoom(first, { role: 'user', text: '예전 말' });
   const later = Date.now() + 3 * 86_400_000;
-  assert.equal(chat.checkAndApplyAutoReset(later), false);
-  runtime.boxUnanswered(first);
   assert.equal(chat.checkAndApplyAutoReset(later), false);
   chat.clearChatRoom(first);
   assert.deepEqual([runtime.isAskRoomOccupied(first), runtime.askRoomsKeepText()], [false, false]);

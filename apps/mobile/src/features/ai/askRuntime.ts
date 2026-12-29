@@ -5,7 +5,6 @@ import { claimedAccountId } from '@/data/client';
 import { registerAccountStoreReset } from '@/lib/localStore';
 import { showToast } from '@/lib/toast';
 
-import type { Attachment } from './attachments';
 import type { AiResult } from './client';
 import { AI_ERROR_TEXT, AiError, type AiErrorKind } from './errors';
 import { AI_ROUTES } from './routes';
@@ -24,36 +23,10 @@ export interface AskRoomError {
   detail: string | null;
 }
 
-/** What goes along with a message, chosen anew for each one. */
-export interface AskChoice {
-  attachment?: Attachment;
-  shareWriting: boolean;
-}
-
-/** A submitted message. It belongs to its room until it is answered. Only in memory. */
-export interface AskRequest extends AskChoice {
+/** A submitted message. It belongs to its room until it is answered, known by its text. Only in memory, and only this. */
+export interface AskRequest {
   text: string;
   previewOnly: boolean;
-}
-
-export const NO_CHOICE: AskChoice = Object.freeze({ attachment: undefined, shareWriting: false });
-
-/** Every request made since the last `forgetChoices`. */
-const withChoice = new Set<AskRequest>();
-
-export function askRequest(text: string, previewOnly: boolean, choice: AskChoice): AskRequest {
-  const request = { ...choice, text, previewOnly };
-  withChoice.add(request);
-  return request;
-}
-
-/**
- * What is private is chosen for what the screen shows at that moment, so it lives as long as that. Every request made so
- * far keeps its text only, whichever room or state it is in, also one that is stopped or fails after this.
- */
-export function forgetChoices(): void {
-  withChoice.forEach((request) => Object.assign(request, NO_CHOICE));
-  withChoice.clear();
 }
 
 export type AskUsageInfo = Pick<AiResult<unknown>, 'model' | 'usage'>;
@@ -69,8 +42,6 @@ export interface AskRoomRuntimeState {
   lastSubmit: AskRequest | null;
   /** Ended without an answer, oldest first. */
   waiting: readonly AskRequest[];
-  /** The one of them that stands in the message box. */
-  boxed: AskRequest | null;
 }
 
 export interface AskGlobalSummary {
@@ -112,7 +83,6 @@ const IDLE_ROOM_STATE: AskRoomRuntimeState = Object.freeze({
   error: null,
   lastSubmit: null,
   waiting: [],
-  boxed: null,
 });
 
 const EMPTY_SUMMARY: AskGlobalSummary = Object.freeze({
@@ -240,10 +210,10 @@ export function isAskScreenMounted(): boolean {
   return askScreenMountCount > 0;
 }
 
-/** True while a room has a request without an answer, running or not. It exists only in memory. */
+/** True while a room holds something that is only in memory: a request without an answer, running or not, or a private answer. */
 export function isAskRoomOccupied(roomId: string): boolean {
-  const { status, lastSubmit, waiting } = getAskRoomRuntime(roomId);
-  return status === 'loading' || waiting.length > 0 || (status === 'error' && !!lastSubmit);
+  const { status, lastSubmit, waiting, privateTurn } = getAskRoomRuntime(roomId);
+  return !!privateTurn || status === 'loading' || waiting.length > 0 || (status === 'error' && !!lastSubmit);
 }
 
 /** True while a room has an in-flight request or unapplied drafts waiting for user confirmation. */
@@ -282,48 +252,29 @@ export function getAskGlobalSummary(): AskGlobalSummary {
   return globalSummary;
 }
 
-/** True while a room holds something that is only in memory: a private answer, or a request without an answer. */
 export function askRoomsKeepText(): boolean {
-  return [...rooms].some(([roomId, { state }]) => !!state.privateTurn || isAskRoomOccupied(roomId));
+  return [...rooms.keys()].some(isAskRoomOccupied);
 }
 
 export function useAskGlobalSummary(): AskGlobalSummary {
   return useSyncExternalStore(subscribeGlobal, getAskGlobalSummary, getAskGlobalSummary);
 }
 
-const without = (waiting: readonly AskRequest[], request: AskRequest) => waiting.filter((other) => other !== request);
+const others = (state: AskRoomRuntimeState, text: string) => state.waiting.filter((other) => other.text !== text);
 
-/** The request ended without an answer. It waits for its room to be open with an empty message box. */
-export function leaveUnanswered(roomId: string, request: AskRequest): void {
-  updateRoom(roomId, (prev) => ({ ...prev, waiting: [...without(prev.waiting, request), request] }));
+const withUnanswered = (state: AskRoomRuntimeState, { text, previewOnly }: AskRequest): AskRequest[] =>
+  [...others(state, text), { text, previewOnly: previewOnly || state.waiting.some((other) => other.previewOnly && other.text === text) }];
+
+/** The request has no answer yet. From the tap that sends it until it runs, and when it ended without one, it waits for its room. */
+export function leaveUnanswered(roomId: string, request: AskRequest): AskRequest {
+  return updateRoom(roomId, (prev) => ({ ...prev, waiting: withUnanswered(prev, request) })).state.waiting.at(-1)!;
 }
 
-/** The newest waiting request, to be put into the message box. It still belongs to the room. */
-export function boxUnanswered(roomId: string): AskRequest | null {
-  const { boxed, waiting } = getAskRoomRuntime(roomId);
-  const request = waiting.at(-1);
-  if (boxed || !request) return null;
-  updateRoom(roomId, (prev) => ({ ...prev, boxed: request }));
-  return request;
-}
-
-/** What the box sends belongs to the room from then on, in place of the request that stood there. */
-export function sendBoxed(roomId: string, request: AskRequest): void {
-  updateRoom(roomId, (prev) => ({ ...prev, waiting: [...prev.waiting.filter((other) => other !== prev.boxed), request], boxed: request }));
-}
-
-/** The box is left with the text as it was, and with this chosen beside it. */
-export function unboxUnanswered(roomId: string, choice: AskChoice): void {
-  const { boxed } = getAskRoomRuntime(roomId);
-  if (!boxed) return;
-  withChoice.add(Object.assign(boxed, choice));
-  updateRoom(roomId, (prev) => ({ ...prev, boxed: null }));
-}
-
-/** The request is being sent again, or the owner made something else of it in the box. */
-export function dropUnanswered(roomId: string, request: AskRequest): void {
-  if (!getAskRoomRuntime(roomId).waiting.includes(request)) return;
-  updateRoom(roomId, (prev) => ({ ...prev, waiting: without(prev.waiting, request), boxed: prev.boxed === request ? null : prev.boxed }));
+/** The owner made something else of it in the box. */
+export function dropUnanswered(roomId: string, text: string): void {
+  if (getAskRoomRuntime(roomId).waiting.some((other) => other.text === text)) {
+    updateRoom(roomId, (prev) => ({ ...prev, waiting: others(prev, text) }));
+  }
 }
 
 /**
@@ -358,8 +309,7 @@ export async function runAskInBackground(options: RunAskInBackgroundOptions): Pr
     lastUsage: null,
     error: null,
     lastSubmit: request,
-    waiting: entry.state.waiting,
-    boxed: entry.state.boxed,
+    waiting: others(entry.state, request.text),
   };
   emitRoom(roomId, entry);
 
@@ -377,7 +327,7 @@ export async function runAskInBackground(options: RunAskInBackgroundOptions): Pr
       return null;
     }
     entry.controller = null;
-    updateRoom(roomId, (prev) => ({ ...prev, status: 'error', pendingPrompt: '', error: { kind, detail }, waiting: [...prev.waiting, request] }));
+    updateRoom(roomId, (prev) => ({ ...prev, status: 'error', pendingPrompt: '', error: { kind, detail }, waiting: withUnanswered(prev, request) }));
     if (!isAskScreenMounted()) {
       showToast(AI_ERROR_TEXT[kind].title, {
         tone: 'error',
@@ -438,7 +388,7 @@ export function cancelAskRoom(roomId: string): void {
   entry.controller = null;
   updateRoom(roomId, (prev) => ({
     ...prev, status: 'idle', pendingPrompt: '', error: null, lastSubmit: null,
-    waiting: prev.lastSubmit ? [...prev.waiting, prev.lastSubmit] : prev.waiting,
+    waiting: prev.lastSubmit ? withUnanswered(prev, prev.lastSubmit) : prev.waiting,
   }));
 }
 

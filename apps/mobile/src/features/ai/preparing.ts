@@ -11,8 +11,3 @@ export function createClaims() {
     };
   };
 }
-
-/** Whether the box still holds what a send took from it: anything else in it was written since. */
-export function stillTaken(taken: { room: string; text: string }, now: { room: string; text?: string }): boolean {
-  return now.room === taken.room && now.text?.trim() === taken.text;
-}

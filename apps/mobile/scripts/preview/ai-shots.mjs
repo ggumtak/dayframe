@@ -69,6 +69,12 @@ const box = (text, chosen) => ({ measure: async page => {
 const sent = (yes, no) => ({ measure: () => {
   if (!net.sent.length || net.sent.some(body => !body.includes(yes) || body.includes(no))) throw Error(net.sent.length + ' sent, not only ' + yes);
 } });
+/** Whether every request that went out had the diary and an attachment with it, or none had either. */
+const wentWith = (text, both) => ({ measure: () => {
+  if (!net.sent.length || net.sent.some(body => !body.includes(text) || /writingAttached\\*":true/.test(body) !== both || /"attachment\\*":/.test(body) !== both)) {
+    throw Error(net.sent.length + ' sent, not all ' + (both ? 'with' : 'without') + ' both: ' + text);
+  }
+} });
 const go = path => ({ measure: page => page.evaluate(to => { history.pushState(null, '', to); dispatchEvent(new PopStateEvent('popstate', { state: null })); }, path) });
 const write = value => ({ fill: { label: '자유 대화 메시지', value } });
 const tap = label => ({ click: { label } });
@@ -79,11 +85,34 @@ const leftBehind = [
   ...saveKey(), tap('자유 대화'), write(FIRST), tap('보내기'), { wait: 1500 },
   network('hold'), write('기다리는 말'), diaryToo, { wait: 200 }, tap('보내기'), { expectText: '답장을 쓰고 있어요' }, tap('새 대화'), { wait: 300 },
 ];
+const both = [diaryToo, tap('자료'), { wait: 300 }, tap('버킷리스트'), { wait: 300 }];
+const failed = [network('fail'), write('처음 부탁'), ...both, tap('보내기'), { wait: 6000 }, wentWith('처음 부탁', true), box('처음 부탁', '')];
+const toRoom = name => [tap('대화 관리'), { wait: 400 }, tap(name + ' 열기'), { wait: 500 }];
+/** After a message with both choices failed: whichever way it or another one goes out, only 보내기 with the choices on takes them along. */
+const privatePaths = [
+  ['retry', [], '다시 시도', '처음 부탁'],
+  ['restored', [], '보내기', '처음 부탁'],
+  ['retry-chosen', both, '다시 시도', '처음 부탁'],
+  ['withdrawn', [...both, diaryToo, tap('버킷리스트'), { wait: 300 }, tap('자료 제외'), { wait: 300 }, write('처음 부탁!')], '다시 시도', '처음 부탁'],
+  ['edited', [write('둘째 부탁'), ...both], '다시 시도', '처음 부탁'],
+  ['room', [write('둘째 부탁'), ...both, ...toRoom('새 대화'), ...toRoom(FIRST)], '다시 시도', '처음 부탁'],
+  ['new', [...both, tap('새 대화'), { wait: 500 }, write('둘째 부탁')], '보내기', '둘째 부탁'],
+  ['example', [...both, write(''), tap('25분 집중'), { wait: 300 }], '보내기', '25분'],
+  ['left', [...both, tap('뒤로'), { wait: 800 }, tap('자유 대화'), { wait: 800 }], '보내기', '처음 부탁'],
+];
 const inFront = [go('/bucket-list'), { wait: 800 }, { measure: page => page.goBack() }, { wait: 800 }];
 const leaveAndOpen = [tap('뒤로'), { wait: 800 }, tap('자유 대화'), { wait: 800 }];
 const reopen = [tap('대화 관리'), { wait: 400 }, tap(FIRST + ' 열기'), { wait: 500 }];
 
 export default [
+  ...privatePaths.map(([name, path, send, text]) => ({ name: 'ai-private-' + name, path: '/assistant', steps: [
+    ...saveKey(), tap('자유 대화'), ...(name === 'room' ? [write(FIRST), tap('보내기'), { wait: 1500 }, tap('새 대화'), { wait: 300 }, ...toRoom(FIRST)] : []),
+    ...failed, ...path, network('pass'), tap(send), { wait: 1500 }, wentWith(text, false),
+  ] })),
+  { name: 'ai-private-once', path: '/assistant', steps: [
+    ...saveKey(), tap('자유 대화'), ...failed, ...both, network('pass'), tap('보내기'), { wait: 1500 }, wentWith('처음 부탁', true), box('', ''),
+    network('pass'), write('둘째 부탁'), tap('보내기'), { wait: 1500 }, wentWith('둘째 부탁', false),
+  ] },
   { name: 'ai-unanswered-room', path: '/assistant', steps: [...leftBehind, ...inFront, ...reopen, box('기다리는 말', '')] },
   { name: 'ai-unanswered-room-full', path: '/assistant', steps: [
     ...leftBehind, ...inFront, write('다른 말'), ...reopen, box('다른 말', ''), { expectText: '기다리는 말' }, { expectText: '요청을 취소했어요.' },
@@ -106,14 +135,30 @@ export default [
     tap('대화 관리'), { wait: 400 }, tap('현재 대화 비우기'), { wait: 400 }, tap('비우기'), { wait: 600 }, box('', ''), ...leaveAndOpen, box('', ''), { rejectText: '기다리는 말' },
   ] },
   { name: 'ai-unanswered-choice', path: '/assistant', steps: [
-    // Turned off beside the request that came back, it stays off and the request is answered once.
-    ...saveKey(), tap('자유 대화'), network('fail'), write('처음 부탁'), diaryToo, { wait: 200 }, tap('보내기'), { wait: 6000 }, box('처음 부탁', '일기'),
+    // Nothing chosen comes back with it, and it is answered once.
+    ...saveKey(), tap('자유 대화'), network('fail'), write('처음 부탁'), diaryToo, { wait: 200 }, tap('보내기'), { wait: 6000 }, box('처음 부탁', ''),
     diaryToo, { wait: 200 }, tap('다시 시도'), { wait: 6000 }, box('처음 부탁', ''), diaryToo, { wait: 200 },
     network('pass'), tap('보내기'), { wait: 1500 }, box('', ''), { rejectText: '인터넷에 연결되어 있지 않아요.' }, ...leaveAndOpen, box('', ''),
   ] },
   { name: 'ai-unanswered-hub', path: '/assistant', steps: [
     ...saveKey(), network('hold'), { fill: { label: '무엇을 도와드릴까요?', value: '빨래 널기 추가해 줘' } }, tap('자유 대화'), { expectText: '답장을 쓰고 있어요' },
     ...leaveAndOpen, box('빨래 널기 추가해 줘', ''), network('pass'), tap('보내기'), { wait: 1500 }, { expectText: '선택한 1개 적용' },
+  ] },
+  { name: 'ai-unanswered-back', path: '/assistant', steps: [
+    ...saveKey(), tap('자유 대화'), write(FIRST), tap('보내기'), { wait: 1500 }, tap('새 대화'), { wait: 300 }, ...toRoom(FIRST),
+    network('fail'), write('처음 부탁'), tap('보내기'), { wait: 6000 }, ...toRoom('새 대화'), box('', ''), ...toRoom(FIRST), box('처음 부탁', ''),
+    network('pass'), tap('보내기'), { wait: 1500 }, sent('처음 부탁', '둘째 부탁'), box('', ''),
+  ] },
+  { name: 'ai-unanswered-hub-again', path: '/assistant', steps: [
+    ...saveKey(), tap('자유 대화'), network('fail'), write('빨래 널기 추가해 줘'), tap('보내기'), { wait: 6000 }, tap('뒤로'), { wait: 800 },
+    { fill: { label: '무엇을 도와드릴까요?', value: '빨래 널기 추가해 줘' } }, tap('자유 대화'), { wait: 7000 },
+    network('pass'), tap('다시 시도'), { wait: 1500 }, { expectText: '선택한 1개 적용' }, box('', ''),
+  ] },
+  { name: 'ai-unanswered-two', path: '/assistant', steps: [
+    ...saveKey(), tap('자유 대화'), network('fail'), write('처음 부탁'), tap('보내기'), { wait: 6000 }, tap('뒤로'), { wait: 800 },
+    network('hold'), { fill: { label: '무엇을 도와드릴까요?', value: '둘째 부탁' } }, tap('자유 대화'), { expectText: '답장을 쓰고 있어요' }, tap('취소'), { wait: 500 },
+    box('처음 부탁', ''), { expectText: '둘째 부탁' }, { expectText: '요청을 취소했어요.' },
+    network('pass'), tap('다시 시도'), { wait: 1500 }, sent('둘째 부탁', '처음 부탁'), box('처음 부탁', ''),
   ] },
   { name: 'ai-retry-same', path: '/assistant', steps: [
     ...saveKey(), tap('자유 대화'), network('fail'), write('처음 부탁'), tap('보내기'), { wait: 6000 }, { expectText: '인터넷에 연결되어 있지 않아요.' }, box('처음 부탁', ''),
