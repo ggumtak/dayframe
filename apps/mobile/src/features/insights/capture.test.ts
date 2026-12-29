@@ -43,6 +43,7 @@ test('실행 취소 of 새로 적기 has the shared text once, as it was edited 
   const short = (old: string, now: string) => undoStartOver({ ...EMPTY_NOTE, text: old }, { ...EMPTY_NOTE, text: '새 글' }, { ...EMPTY_NOTE, text: now }).text;
   assert.deepEqual([short('예전 글\n\n새 글!', '새 글!'), short('새 글!\n\n예전 글', '새 글!')], ['예전 글\n\n새 글!', '새 글!\n\n예전 글']);
   assert.deepEqual([short('예전 글\n\n새 글!!', '새 글!'), short('예전 새 글!', '새 글!')], ['예전 글\n\n새 글!!\n\n새 글!', '예전 새 글!\n\n새 글!'], 'only a part of one');
+  assert.equal(short('예전 글\n\n새 글! ', '새 글!'), '예전 글\n\n새 글! ', 'a space at the end makes no other text');
   // `$&` is text like any other.
   assert.equal(text(before, quote + ' $& $1'), '예전 글\n\n' + quote + ' $& $1');
 });

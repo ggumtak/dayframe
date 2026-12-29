@@ -85,10 +85,14 @@ internal object LockScreen {
     return ours(context) && WallRules.refused(state, wanted(context, state, System.currentTimeMillis()))
   }
 
-  /** Null: the owner has certainly none any more, and what is written on our picture goes. Also sets the alarms anew. */
+  /**
+   * Null: the owner has certainly none any more, and what is written on our picture goes. Also sets the alarms anew.
+   * Another text than before starts the tries of a refused picture over.
+   */
   @Synchronized
   fun setText(context: Context, text: String?) {
-    kept.write(context, kept.read(context).copy(text = text))
+    val before = kept.read(context)
+    kept.write(context, if (before.text == text) before else before.copy(text = text, tried = null, failed = 0, retryAt = 0))
     sync(context)
   }
 

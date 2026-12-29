@@ -14,7 +14,7 @@ export function takeShared(now: { text: string; link: string }, shared: string):
 /** Two texts of one box. One that is there already, whole or as a block of its own, is not put there twice. */
 function joinTexts(earlier: string, later: string): string {
   if (!earlier.trim() || later.trim() === earlier.trim()) return later;
-  return later.trim() && !`\n\n${earlier}\n\n`.includes(`\n\n${later.trim()}\n\n`) ? earlier.trimEnd() + '\n\n' + later : earlier;
+  return later.trim() && !`\n\n${earlier.trim()}\n\n`.includes(`\n\n${later.trim()}\n\n`) ? earlier.trimEnd() + '\n\n' + later : earlier;
 }
 
 /** Whether `now` is still `text` with something added, cut or changed, not other writing. */

@@ -24,7 +24,7 @@ let told: string | null = null;
 /** The owner took the 다짐 back. If Android keeps the picture with it, they hear so at once, not only in 설정. */
 function tellWhatIsLeft(): void {
   const left = resolutionWall?.lockScreen().shown ?? null;
-  if (left && left !== told) showToast('잠금화면에 마지막 다짐이 남아 있어요. 휴대폰 설정에서 바꿀 수 있어요.', { tone: 'error' });
+  if (left && left !== told) showToast('잠금화면에 마지막 다짐이 남아 있어요. 휴대폰 설정에서 바꿀 수 있어요.', { tone: 'error', why: 'blocked' });
   told = left;
 }
 
