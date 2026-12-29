@@ -154,6 +154,7 @@ import { applyReadingSelection } from '@/features/reading/assistantApply';
 import { readingSaved } from '@/features/reading/copy';
 import { saveNewTaskDate, useSession } from '@/data/session';
 import { attachments, type Attachment, loadAttachment } from '@/features/ai/attachments';
+import { createClaims, stillTaken } from '@/features/ai/preparing';
 import { applyWorkoutEdit } from '@/features/ai/workoutWriting';
 import { restoreRotationGroup, undoRotationChange } from '@/features/routineRun/rotationsModel';
 import { createDirectoryReader } from '@/features/ai/workspaceCommands';
@@ -1792,7 +1793,7 @@ const AskComposer = memo(forwardRef<AskComposerHandle, {
         <Button
           label="보내기"
           kind={showDrafts ? 'secondary' : 'primary'}
-          disabled={loading || speaking || !text.trim()}
+          disabled={loading || sending || speaking || !text.trim()}
           onPress={handlePress} />
       </View>
     </>
@@ -1845,7 +1846,9 @@ export default function AskAssistant() {
   const [attachment, setAttachment] = useState<Attachment>();
   const [picking, setPicking] = useState(false);
   const [attachWriting, setAttachWriting] = useState(false);
-  const [sending, setSending] = useState(false);
+  const [claim] = useState(createClaims);
+  /** The room whose message still waits for its attachment. */
+  const [sending, setSending] = useState('');
   const [originLabel] = useState(() => screenTitle(origin.screen, appGuide(getTabBarConfig(), Platform.OS === 'android')));
   const selectionCount = (origin.taskIds?.length ?? 0) + (origin.habitIds?.length ?? 0);
 
@@ -4034,20 +4037,25 @@ export default function AskAssistant() {
   /** What was typed goes back into the box whenever it did not reach 에일리. */
   const submit = async (override?: string, previewOnly = false, targetRoomOverride?: string) => {
     if (stillListening()) return;
+    // A second tap comes before the first one can be drawn.
+    const release = claim(targetRoomOverride ?? roomId);
+    if (!release) return;
     const owner = claimedAccountId();
     const cleared: { putBack?: () => void } = {};
     let failed = false;
     try {
-      await send(cleared, override, previewOnly, targetRoomOverride);
+      await send(cleared, release, override, previewOnly, targetRoomOverride);
     } catch {
       failed = true;
+    } finally {
+      release();
     }
     if (!cleared.putBack || owner !== claimedAccountId()) return;
     cleared.putBack();
     if (failed) showToast('메시지를 보내지 못했어요. 입력창에 다시 넣어 뒀어요.', { tone: 'error' });
   };
 
-  const send = async (cleared: { putBack?: () => void }, override: string | undefined, previewOnly: boolean, targetRoomOverride?: string) => {
+  const send = async (cleared: { putBack?: () => void }, release: () => void, override: string | undefined, previewOnly: boolean, targetRoomOverride?: string) => {
     const scope = requestScope.current;
     if (!scope) return;
     const text = (override ?? composerRef.current?.getText() ?? '').trim();
@@ -4067,19 +4075,21 @@ export default function AskAssistant() {
     }
     if (included) {
       if (!account || claimedAccountId() !== account.id) return;
-      setSending(true);
+      setSending(targetRoomId);
       try { extra = await loadAttachment(account.id, included, included === programAi.area ? todayIso : origin.date ?? todayIso, startOfWeek, zone, dayStartHour, text); }
       catch { showToast('자료를 불러오지 못했어요.', { tone: 'error' }); return; }
-      finally { setSending(false); }
+      finally { setSending(''); }
+      // Another conversation came meanwhile: neither the attachment nor the box is this one's any more.
+      if (getActiveRoom().id !== targetRoomId) return;
     }
     if (scope.signal.aborted) return;
     setAttachWriting(false);
     setAttachment(undefined);
     followEnd.current = true;
-    composerRef.current?.clear();
+    if (stillTaken({ room: targetRoomId, text }, { room: getActiveRoom().id, text: composerRef.current?.getText() })) composerRef.current?.clear();
     cleared.putBack = () => {
+      if (getActiveRoom().id !== targetRoomId) return;
       composerRef.current?.restoreIfEmpty(text);
-      if (activeRoomIdRef.current !== targetRoomId) return;
       setAttachWriting(shareWriting);
       setAttachment(included || undefined);
     };
@@ -4469,6 +4479,7 @@ export default function AskAssistant() {
     }
     const { putBack } = cleared;
     cleared.putBack = undefined;
+    release();
     const answer = await runAskInBackground({
       privateTurn: !!extra?.program,
       signal: scope.signal,
@@ -4655,7 +4666,7 @@ export default function AskAssistant() {
 
   const handleNewRoom = () => {
     haptic.tap();
-    if (activeRoom.messages.length === 0 && isAskRoomBusy(roomId)) {
+    if (sending === roomId || (activeRoom.messages.length === 0 && isAskRoomBusy(roomId))) {
       showToast('현재 대화가 시작되는 중이에요. 잠시 후 새 대화를 만들어 주세요.', { why: 'blocked' });
       return;
     }
@@ -4854,7 +4865,7 @@ export default function AskAssistant() {
         loading={loading}
         hasMessages={messages.length > 0}
         showDrafts={showDrafts}
-        sending={sending}
+        sending={sending === roomId}
         onSubmit={handleComposerSubmit}
       />
     </View>

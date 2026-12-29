@@ -63,11 +63,13 @@ function phone(options: { device?: 'ready' | 'downloadable' | 'none'; usual?: bo
           || (focused !== null && box.focused !== focused)) return false;
         // Android's length filter.
         assert.ok(box.text.length - (end - start) + insert.length <= (p.max ?? Infinity));
+        const old = box.text;
         box.text = box.text.slice(0, start) + insert + box.text.slice(end);
         if (follow) box.start = box.end = start + insert.length;
         box.composing = false;
         const text = box.text;
-        // The screen hears of it before or after the promise.
+        // Android says nothing of a change that changes nothing. The screen hears of the others before or after the promise.
+        if (text === old) return true;
         if (p.queued) p.queued.push(text);
         else p.typed(text);
         return true;
@@ -581,6 +583,32 @@ test('words the screen has not heard of yet are refused and offered once its tex
     assert.deepEqual(p.lost, go === 'leave' ? ['첫 마디 둘째 셋째'] : [], go);
     // Typed by hand afterwards: its text again.
     assert.equal(p.typed('적던 글 첫 마디'), true);
+  }
+});
+
+test('what the owner types is never refused', async () => {
+  // The same word said over itself: no text event comes, and none is waited for.
+  for (const go of ['button', 'hand'] as const) {
+    const p = phone(), box = p.box('우유'), t = open(p);
+    box.start = 0;
+    await p.voice.toggle(t);
+    await p.say('final', '우유');
+    await p.say('end', 'stopped');
+    if (go === 'button') p.voice.drop(t);
+    else assert.equal(p.type(''), true);
+    assert.deepEqual(['ㅇ', '우', '웅', '우유'].map(p.type), [true, true, true, true], go);
+  }
+  // The refusal ends with the next text of the box, and by itself.
+  for (const go of ['typed', 'time'] as const) {
+    const p = phone(), t = open(p);
+    p.box();
+    p.queued = [];
+    await p.voice.toggle(t);
+    await p.say('final', '우유');
+    p.voice.drop(t);
+    if (go === 'time') await p.pass(500);
+    else assert.equal(p.type('우'), true);
+    assert.equal(p.type('우유'), true, go);
   }
 });
 
