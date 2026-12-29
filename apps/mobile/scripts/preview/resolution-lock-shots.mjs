@@ -69,9 +69,11 @@ export default [
   }))),
   { ...base(360), name: 'resolution-shared', path: '/', storage: { ...storage, ...chosen }, initScript: rpc + releases + native({}, ['첫 문장', '둘째 & 문장']),
     steps: [{ wait: 1200 }, { measure: async (page) => {
-      await page.waitForURL(/\/resolution\/capture\?shares=/, { timeout: 4000 });
-      const url = decodeURIComponent(page.url());
-      assert.ok(url.endsWith('?shares=id0,id1'), url);
-      assert.ok(!url.includes('문장'), 'the address holds none of the text');
+      await page.waitForURL(/\/resolution\/capture/, { timeout: 4000 });
+      assert.ok(!decodeURIComponent(page.url()).includes('문장'), 'the address holds none of the text');
+      const box = page.getByLabel('마음에 남은 말', { exact: true }).filter({ visible: true }).last();
+      await box.waitFor({ timeout: 4000 });
+      await page.waitForTimeout(600);
+      assert.equal(await box.inputValue(), '첫 문장\n\n둘째 & 문장');
     } }] },
 ];

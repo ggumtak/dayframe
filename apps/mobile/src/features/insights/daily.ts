@@ -22,16 +22,24 @@ export function dailyResolution(day: string): DailyResolution | null {
   return { id: item.id, text: item.text, yesterday: line ? lineText(line) : null };
 }
 
-const stores = [insights, resolutionSelection, resolutionLines];
+const chosen = () => !!activeResolution(insights.get(), resolutionSelection.get());
 
+/** The lines, years of them after a while, are read only once a 다짐 is chosen. */
 export function subscribeDaily(listener: () => void): () => void {
-  const off = stores.map(store => store.subscribe(listener));
-  return () => { off.forEach(stop => stop()); };
+  let offLines: (() => void) | undefined;
+  const changed = () => {
+    if (!offLines && chosen()) offLines = resolutionLines.subscribe(listener);
+    listener();
+  };
+  const off = [insights, resolutionSelection].map(store => store.subscribe(changed));
+  if (chosen()) offLines = resolutionLines.subscribe(listener);
+  return () => { off.forEach(stop => stop()); offLines?.(); };
 }
 
 /** For a caller that may run before the records are read. Rejects when one can't be read. */
 export async function dailyReady(): Promise<void> {
-  await Promise.all(stores.map(store => store.getWhenReady()));
+  await Promise.all([insights.getWhenReady(), resolutionSelection.getWhenReady()]);
+  if (chosen()) await resolutionLines.getWhenReady();
 }
 
 export const eveningDone = (day: string): boolean => dayLines(resolutionLines.get()[day]).length > 0;
