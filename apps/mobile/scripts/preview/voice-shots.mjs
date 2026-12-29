@@ -123,6 +123,10 @@ export default [
   // The shortcuts wait for the words too.
   { ...box, name: 'voice-shortcut', steps: [quick, start, say('ready'), say('final', '우유 사기'), { wait: 100 }, { press: 'Control+Enter' }, { wait: 300 },
     holds('할 일 입력', '우유 사기'), { press: 'Control+Shift+Enter' }, { wait: 300 }, holds('할 일 입력', '우유 사기')] },
+  // The chat: nothing is sent while it listens, and another room does not get the words.
+  { ...box, name: 'voice-chat', steps: [...ailey, tap('자유 대화'), start, say('ready'), say('final', '부탁 하나'), { wait: 100 }, { press: 'Control+Enter' }, { wait: 300 },
+    holds('자유 대화 메시지', '부탁 하나'), say('partial', '더 있어'), tap('새 대화'), { expectText: '말한 내용이 아직 전송되지 않았어요. 복사할 수 있어요.' }, holds('자유 대화 메시지', ''),
+    say('final', '더 있어'), { wait: 300 }, holds('자유 대화 메시지', '')] },
   ...[360, 320].map(width => ({ ...box, name: 'voice-holding' + (width === 320 ? '-320-large' : ''), viewport: { width, height: 740 },
     initScript: base.initScript + (width === 320 ? text13 : ''), steps: [quick, start, say('ready'), set({ composing: true }), say('final', '우유 사기'),
       { expectText: '글자를 다 쓰면 말한 내용을 넣을게요.' }, snap('waiting'), holds('할 일 입력', ''), words('지금 넣기'), { wait: 200 }, holds('할 일 입력', '우유 사기')] })),
