@@ -135,4 +135,62 @@ class PillRulesTest {
     assertEquals(0L, countdownTotal(state(target = 1_000L, savedAt = 0L), 5_000L))
     assertEquals(80_000L, countdownTotal(state(target = 101_000L, progress = 1000, savedAt = 21_000L), 51_000L))
   }
+
+  @Test fun onlyOneOfPillAndStatusBarShowsTheTimer() {
+    // Over another app, dragged away or in Dayframe, behind the lock screen.
+    assertTrue(pillStandsIn(drawn = true, covered = false, ended = false, before = false))
+    assertFalse(pillStandsIn(drawn = false, covered = false, ended = false, before = true))
+    assertFalse(pillStandsIn(drawn = true, covered = true, ended = false, before = true))
+    // Looked at again with nothing changed, nothing changes.
+    assertTrue(pillStandsIn(drawn = true, covered = false, ended = false, before = true))
+    assertFalse(pillStandsIn(drawn = true, covered = true, ended = false, before = false))
+    assertFalse(pillStandsIn(drawn = false, covered = false, ended = false, before = false))
+  }
+
+  @Test fun onlyWhatIsStillThereIsDrawnAgain() {
+    // The pill went: its timer has its chip again whatever the list says.
+    assertTrue(drawAgain(chip = true, shownHere = true) { false })
+    assertTrue(drawAgain(chip = true, shownHere = true) { null })
+    // The pill came: one swiped away stays away.
+    assertTrue(drawAgain(chip = false, shownHere = true) { true })
+    assertFalse(drawAgain(chip = false, shownHere = true) { false })
+    // Left by an earlier process, or by one before the phone restarted.
+    assertTrue(drawAgain(chip = true, shownHere = false) { true })
+    assertFalse(drawAgain(chip = true, shownHere = false) { false })
+    assertFalse(drawAgain(chip = true, shownHere = false) { null })
+  }
+
+  @Test fun betweenTwoRoundsTheOneThatShowedTheTimerGoesOn() {
+    assertTrue(pillStandsIn(drawn = false, covered = false, ended = true, before = true))
+    assertFalse(pillStandsIn(drawn = false, covered = false, ended = true, before = false))
+  }
+
+  @Test fun thePillInPlaceOfTheChipIsLookedAfter() {
+    val running = state(target = 150_000L)
+    val paused = state(phase = "paused", target = 0L)
+    assertEquals(30_200L, nextLook(listOf(running), 1_000L, standsIn = true, byText = false))
+    assertEquals(61_000L, nextLook(listOf(paused), 1_000L, standsIn = true, byText = false))
+    assertEquals(61_000L, nextLook(listOf(paused), 1_000L, standsIn = true, byText = true))
+    val stopwatch = state(countdown = false, target = 0L)
+    assertEquals(60_200L, nextLook(listOf(stopwatch), 1_000L, standsIn = true, byText = false))
+    // The first of two, in either order.
+    val sooner = state(target = 130_000L, routine = true)
+    assertEquals(10_200L, nextLook(listOf(running, sooner), 1_000L, standsIn = true, byText = false))
+    assertEquals(10_200L, nextLook(listOf(sooner, running), 1_000L, standsIn = true, byText = false))
+    assertEquals(30_200L, nextLook(listOf(paused, running), 1_000L, standsIn = true, byText = true))
+  }
+
+  @Test fun theAlarmIsOnlyForWhatNeedsIt() {
+    val running = state(target = 150_000L)
+    assertNull(nextLook(listOf(running), 1_000L, standsIn = false, byText = false))
+    assertEquals(30_200L, nextLook(listOf(running), 1_000L, standsIn = false, byText = true))
+    assertNull(nextLook(listOf(state(phase = "paused")), 1_000L, standsIn = false, byText = true))
+    assertNull(nextLook(listOf(state(target = 500L)), 1_000L, standsIn = true, byText = true))
+    assertNull(nextLook(emptyList(), 1_000L, standsIn = true, byText = true))
+  }
+
+  @Test fun theNextMinuteOfEachClock() {
+    assertEquals(60_200L, nextMinuteChange(state(target = 120_000L), 0L))
+    assertEquals(120_200L, nextMinuteChange(state(countdown = false, target = 0L), 61_000L))
+  }
 }

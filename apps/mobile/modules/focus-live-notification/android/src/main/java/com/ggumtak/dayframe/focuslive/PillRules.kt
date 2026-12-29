@@ -59,6 +59,43 @@ internal fun pillEnded(state: LiveState, now: Long): Boolean =
   state.isCountdown && !state.isPaused && state.targetEpochMs <= now
 
 /**
+ * Whether the pill stands in for the status-bar chip: only one of the two shows a timer at a time. `drawn`: it is on
+ * screen, `covered`: the lock screen is over it. Between two rounds (`ended`) the one that showed the last goes on.
+ */
+internal fun pillStandsIn(drawn: Boolean, covered: Boolean, ended: Boolean, before: Boolean): Boolean =
+  if (ended) before else drawn && !covered
+
+/** The instant at which the minutes of a running timer next read differently. */
+internal fun nextMinuteChange(state: LiveState, now: Long): Long {
+  if (state.isCountdown) {
+    val left = (state.targetEpochMs - now).coerceAtLeast(0L)
+    val shown = (left + 59_999L) / 60_000L
+    return state.targetEpochMs - (shown - 1) * 60_000L + 200L
+  }
+  val elapsed = (now - state.targetEpochMs).coerceAtLeast(0L)
+  return state.targetEpochMs + (elapsed / 60_000L + 1) * 60_000L + 200L
+}
+
+/**
+ * Whether a notification that does not fit the pill is drawn again. A pill that goes always leaves the chip of its timer
+ * (`shownHere`). Else one swiped away, or left by an earlier process and over since, stays away. `posted`: whether it is
+ * there, null when Android gives no answer.
+ */
+internal fun drawAgain(chip: Boolean, shownHere: Boolean, posted: () -> Boolean?): Boolean =
+  chip && shownHere || posted() == true
+
+private const val PAUSED_LOOK_MS = 60_000L
+
+/**
+ * When the timers (`shown`) are next looked after, or null for never. A chip that cannot count (`byText`) needs its
+ * next minute. A pill that stands in for the chip is looked after too: should Android end the process, neither would
+ * be left, and this alarm brings the pill back.
+ */
+internal fun nextLook(shown: List<LiveState>, now: Long, standsIn: Boolean, byText: Boolean): Long? =
+  shown.filter { !pillEnded(it, now) && (standsIn || byText && !it.isPaused) }
+    .minOfOrNull { if (it.isPaused) now + PAUSED_LOOK_MS else nextMinuteChange(it, now) }
+
+/**
  * The timer a new process shows again, out of what the last one saved: the one drawn last, if it still runs and its
  * notification (`posted`) is still in the list. Without that one, the timer ended or the phone restarted meanwhile.
  */
