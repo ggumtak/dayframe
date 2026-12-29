@@ -264,6 +264,22 @@ const scenes = [
     await value(page, DID, '숨을 골랐다.');
     await seen(page, 'r0에 대해 쓴 글').waitFor({ timeout: 4000 });
   }, { storage: { ...storage, [drafts]: left(TUESDAY, { resolutionId: 'r0', action: 'r0에 대해 쓴 글' }) } }],
+  // Its line was emptied without saving, and then it was deleted: the boxes are for today's, and that line opens with a tap.
+  ['evening-gone-line', '/resolution/evening', TUESDAY, async (page) => {
+    await seen(page, saying).waitFor({ timeout: 4000 });
+    await value(page, DID, '');
+    await box(page, DID).fill('숨을 골랐다.');
+    await button(page, '적어 두기').click();
+    await page.waitForTimeout(600);
+    assert.deepEqual((await read(page, lines))[TUESDAY].edits.map((edit) => [edit.resolutionId, edit.action]).sort(), [['r0', '예전 한 줄'], ['r1', '숨을 골랐다.']]);
+    await go(page, '/resolution/evening');
+    await value(page, DID, '숨을 골랐다.');
+    await page.getByRole('button', { name: /예전 한 줄/ }).filter({ visible: true }).click();
+    await value(page, DID, '');
+    assert.equal(await page.getByText(saying, { exact: true }).filter({ visible: true }).count(), 0);
+  }, { storage: { ...storage, [lines]: JSON.stringify({ ...week, [TUESDAY]: { edits: [{ ...line('', '예전 한 줄', true, 'r0').edits[0], id: 'old' }] } }),
+    [drafts]: JSON.stringify({ [`evening:${TUESDAY}:old`]: { day: TUESDAY, resolutionId: 'r0', situation: '', action: '', kept: true,
+      before: { id: 'old', ids: ['old'], resolutionId: 'r0', situation: '', action: '예전 한 줄', kept: true, at: chosen } } }) } }],
   // Deleted while it is being written about.
   ['evening-deleted', '/resolution/evening', TUESDAY, async (page) => {
     await box(page, DID).fill('적던 말');

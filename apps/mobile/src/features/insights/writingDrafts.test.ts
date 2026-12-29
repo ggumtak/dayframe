@@ -27,7 +27,7 @@ test('a draft goes back whole to the 다짐 it was begun for, whatever is chosen
     assert.deepEqual([again.saved, again.left], [page.saved, { ...page.saved, action: 'A에 대해 쓴 글', kept: false }]);
   }
   assert.equal(eveningPage(day, undefined, {}, undefined), null);
-  assert.equal(lastUnsavedEvening(drafts, '2026-12-29'), day);
+  assert.deepEqual(lastUnsavedEvening(drafts, '2026-12-29'), { day, line: undefined });
   assert.equal(lastUnsavedEvening(drafts, day), undefined);
 });
 
@@ -57,9 +57,17 @@ test('an evening without writing is no draft, and one whose 다짐 is gone is te
   // A saved line of the deleted one is not opened by itself in place of today's: it stands among the others.
   const line = row('a', 'A', '하나'), gone = goneFrom([item('B')]), fresh = eveningPage(day, line, {}, 'B', undefined, gone)!;
   assert.deepEqual([slot(fresh), fresh.saved.resolutionId, otherLines(line, fresh).length], ['new', 'B', 1]);
-  // Correcting that line goes on, and nothing of it is lost.
-  const edit = leave(eveningPage(day, line, {}, 'B', 'a', gone)!, { action: '고치던 글' });
-  assert.deepEqual([eveningPage(day, line, edit, 'B', undefined, gone)?.left?.action, lostTexts(edit, gone)], ['고치던 글', []]);
+  // Nor is what was left of an edit of it, emptied or not. Opened on purpose it goes on, from the list or from another day.
+  for (const action of ['', '고치던 글']) {
+    const edit = leave(eveningPage(day, line, {}, 'B', 'a', gone)!, { action }), next = eveningPage(day, line, tidy(edit, line), 'B', undefined, gone)!;
+    assert.deepEqual([slot(next), next.saved.resolutionId, next.left, otherLines(line, next).map(it => it.id)], ['new', 'B', null, ['a']]);
+    assert.equal(eveningPage(day, line, edit, 'B', 'a', gone)?.left?.action, action);
+    assert.deepEqual(lastUnsavedEvening(edit, '2026-12-29', gone, { [day]: line }), { day, line: 'a' });
+    assert.deepEqual(lostTexts(edit, gone, { [day]: line }), []);
+    // Its line was cleared on another phone: nothing is left to open, so the words are shown.
+    assert.deepEqual(lostTexts(edit, gone, {}).map(([, text]) => text), action ? [action] : []);
+    assert.equal(lastUnsavedEvening(edit, '2026-12-29', gone, {}), undefined);
+  }
 });
 
 test('an emptied blank is still empty the next time', () => {

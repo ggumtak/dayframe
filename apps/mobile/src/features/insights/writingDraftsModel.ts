@@ -73,8 +73,9 @@ export function readNote(value: unknown): NoteDraft | null {
 
 /** A new line nobody wrote in: choosing how it begins is no writing. */
 export const isBlank = (draft: Draft): boolean => 'before' in draft && !draft.before && !hasWriting(draft);
-/** It must not be saved under a 다짐 that is gone. A line saved while that was there may still be corrected. */
-export const isOrphan = (draft: EveningDraft, gone: Gone): boolean => !draft.before && gone(draft.resolutionId);
+/** It must not be saved under a 다짐 that is gone. A line saved while that was there may still be corrected, as long as it is in `lines`. */
+export const isOrphan = (draft: EveningDraft, gone: Gone, lines?: ResolutionLines): boolean =>
+  gone(draft.resolutionId) && !(draft.before && (!lines || lineFrom(dayLines(lines[draft.day]), draft.before.id)));
 
 const WORDS = ['situation', 'action', 'text', 'moment', 'meaning', 'link'] as const;
 /** The same writing for the same target, whenever it was sent. */
@@ -88,9 +89,9 @@ export function withOldBox(now: NoteDraft | null, old: { kind: InsightKind; text
 }
 
 /** What no box can take back, as plain text. */
-export function lostTexts(drafts: Drafts, gone: Gone = never): [key: string, text: string][] {
+export function lostTexts(drafts: Drafts, gone: Gone = never, lines?: ResolutionLines): [key: string, text: string][] {
   return Object.entries(drafts).flatMap(([key, value]) => {
-    const evening = readEvening(key, value), orphan = !!evening && !isBlank(evening) && isOrphan(evening, gone);
+    const evening = readEvening(key, value), orphan = !!evening && hasWriting(evening) && isOrphan(evening, gone, lines);
     if (value === null || (!orphan && (key.startsWith(EVENING) || key.startsWith(NOTE)))) return [];
     const words = WORDS.map(name => fields(value)[name]).filter(isText).filter(text => text.trim());
     return [[key, isText(value) ? value : words.join('\n') || JSON.stringify(value)]];
@@ -149,7 +150,8 @@ const isAbout = ({ key, saved }: EveningPage, line: ResolutionLine) => !!saved.b
 
 /**
  * What the screen opens with: the line asked for, else what was left unsaved, the line about today's 다짐, another one of
- * the day, or an empty one. Null when there is no 다짐 to write about. What was begun for one that is `gone` is in `lostTexts`.
+ * the day, or an empty one. Null when there is no 다짐 to write about. Nothing of one that is `gone` opens
+ * unasked: a line of it stands among the others, and what was begun without one is in `lostTexts`.
  */
 export function eveningPage(day: string, row: LineDay | undefined, drafts: Drafts, activeId: string | undefined, asked?: string, gone: Gone = never): EveningPage | null {
   const lines = dayLines(row), prefix = eveningKey(day, '');
@@ -158,7 +160,8 @@ export function eveningPage(day: string, row: LineDay | undefined, drafts: Draft
     return draft && !isBlank(draft) && !isOrphan(draft, gone) ? [pageOf(day, key.slice(prefix.length), draft.before, draft.resolutionId, draft)] : [];
   });
   const own = asked ? lineFrom(lines, asked) : undefined;
-  if (!own && left.length) return left[0];
+  const next = own ? undefined : left.find(page => !gone(page.saved.resolutionId));
+  if (next) return next;
   const line = own ?? lines.find(item => item.resolutionId === activeId) ?? lines.find(item => !gone(item.resolutionId)) ?? (activeId ? undefined : lines[0]);
   if (line) return left.find(page => isAbout(page, line)) ?? pageOf(day, line.id, line, line.resolutionId);
   return activeId ? pageOf(day, NEW + ':' + activeId, null, activeId) : null;
@@ -167,9 +170,9 @@ export function eveningPage(day: string, row: LineDay | undefined, drafts: Draft
 /** The other lines of the same day. */
 export const otherLines = (row: LineDay | undefined, page: EveningPage): ResolutionLine[] => dayLines(row).filter(line => !isAbout(page, line));
 
-/** The latest day before `today` whose 오늘의 한 줄 was begun and left. */
-export const lastUnsavedEvening = (drafts: Drafts, today: string, gone: Gone = never): string | undefined =>
+/** The latest day before `today` whose 오늘의 한 줄 was begun and left, with the line when one was being changed. */
+export const lastUnsavedEvening = (drafts: Drafts, today: string, gone: Gone = never, lines?: ResolutionLines): { day: string; line?: string } | undefined =>
   Object.entries(drafts).flatMap(([key, value]) => {
     const draft = readEvening(key, value);
-    return draft && !isBlank(draft) && !isOrphan(draft, gone) ? draft.day : [];
-  }).filter(day => day < today).sort().at(-1);
+    return draft && !isBlank(draft) && !isOrphan(draft, gone, lines) ? { day: draft.day, line: draft.before?.id } : [];
+  }).filter(({ day }) => day < today).sort((a, b) => a.day.localeCompare(b.day)).at(-1);

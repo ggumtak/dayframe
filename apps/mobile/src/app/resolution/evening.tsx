@@ -75,7 +75,7 @@ function Evening({ past, page, others, saying, onBegin, onRetire }: {
   const blank = (name: typeof BLANKS[number]) => ({
     ...box(name), value: value[name], onText: (text: string) => write({ [name]: text }),
   });
-  const unsaved = lastUnsavedEvening(useDrafts(), day, goneFrom(insights.useValue()));
+  const unsaved = lastUnsavedEvening(useDrafts(), day, goneFrom(insights.useValue()), resolutionLines.useValue());
 
   const canSave = !saving && (hasWriting(value) || !!before);
   const save = async () => {
@@ -127,10 +127,10 @@ function Evening({ past, page, others, saying, onBegin, onRetire }: {
         </SectionCard>
       ) : null}
       {unsaved && !past ? (
-        <Pressable accessibilityRole="button" onPress={() => { haptic.tap(); router.push({ pathname: '/resolution/evening', params: { day: unsaved } }); }}
+        <Pressable accessibilityRole="button" onPress={() => { haptic.tap(); router.push({ pathname: '/resolution/evening', params: unsaved }); }}
           style={({ pressed }) => [styles.switch, pressed && { opacity: 0.6 }]}>
           <Txt variant="small" style={{ color: colors.accentText }}>
-            {formatDiaryDay(Temporal.PlainDate.from(unsaved), Temporal.PlainDate.from(day))} · {copy.leftUnsaved}
+            {formatDiaryDay(Temporal.PlainDate.from(unsaved.day), Temporal.PlainDate.from(day))} · {copy.leftUnsaved}
           </Txt>
         </Pressable>
       ) : null}
