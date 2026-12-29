@@ -10,6 +10,8 @@ import live from '../../../modules/focus-live-notification';
 import { joinAccount, leaveAccount } from './render';
 
 let here = false;
+/** See `holdForSelfCheck`. */
+let held = false;
 let clearing: Promise<unknown> = Promise.resolve();
 
 /**
@@ -19,6 +21,7 @@ let clearing: Promise<unknown> = Promise.resolve();
  */
 export function accountLeft(): Promise<void> {
   here = false;
+  if (held) return clearing.then(() => {});
   // Both can name what is being done, and only the open app takes them away by itself.
   for (const drop of [() => live?.dismiss(), () => live?.dismissWorkout?.()]) {
     try { drop(); } catch { /* One that fails must not keep the others. */ }
@@ -34,9 +37,18 @@ export function accountLeft(): Promise<void> {
 
 /** Someone signed in, or was all along. */
 export function accountHere(): void {
+  held = false;
   if (here) return;
   here = true;
   void joinAccount().catch(() => {});
+}
+
+/**
+ * The self-check of a smoke-test build (lib/selfCheck) runs with nobody signed in and leaves an alert and a timer up for
+ * the test to read. Nothing there is an account's, so it stays until the first one signs in. No other build calls this.
+ */
+export function holdForSelfCheck(): void {
+  held = true;
 }
 
 /**

@@ -396,6 +396,25 @@ test('a session that ends after the work did is cleared up while the runtime sti
   nothingLeft();
 });
 
+test('what the self-check of a smoke-test build puts up stays while nobody is signed in, and is an account\'s from the first one on', async () => {
+  mine();
+  state.disk.delete('dayframe-auth');
+  state.api.openTasks = async () => { throw new Error('401'); };
+  accounts.holdForSelfCheck();
+  const [alerts, onScreen] = [[...state.alerts.keys()], [...state.onScreen.keys()]];
+  assert.ok(alerts.length && onScreen.length && state.live);
+  // The app's start without an account, a request without a session, and a widget.
+  await accounts.accountLeft();
+  state.authEvent('SIGNED_OUT');
+  await refresh('Upcoming');
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual([[...state.alerts.keys()], [...state.onScreen.keys()], state.live, state.asked], [alerts, onScreen, true, 0]);
+  accounts.accountHere();
+  state.authEvent('SIGNED_OUT');
+  await new Promise(resolve => setTimeout(resolve, 20));
+  nothingLeft();
+});
+
 test('a clearing that was cut off is finished before anything is drawn again, and redrawn by each work after it', async () => {
   mine();
   state.disk.delete('dayframe-auth');
