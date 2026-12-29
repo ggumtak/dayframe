@@ -48,6 +48,8 @@ export interface WidgetDoneToday {
 /** What the app leaves for the widgets: enough to draw them and to act on them without the app. */
 export interface WidgetSnapshot {
   signedIn: boolean;
+  /** Signed in, but the lists have not been here yet: an empty one does not mean that there is nothing. */
+  unread?: boolean;
   tasks: WidgetTask[];
   doneToday?: WidgetDoneToday;
   habits?: WidgetHabit[];

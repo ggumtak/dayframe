@@ -159,6 +159,9 @@ const SIGNED_OUT = {
   resolution: RESOLUTION_SIGNED_OUT,
 } as const;
 
+/** While the lists have not been here since the sign-in. */
+const UNREAD = '앱을 열면 내용을 불러올 수 있어요.';
+
 function SectionLabel({ label, danger, palette, uri, actionLabel, actionClick, actionData }: {
   label: string; danger?: boolean; palette: Palette; uri?: string;
   actionLabel?: string; actionClick?: string; actionData?: Record<string, unknown>;
@@ -240,11 +243,12 @@ export interface TodayWidgetProps {
   progress: number | null;
   doneCount: number;
   signedIn: boolean;
+  unread?: boolean;
   notice?: string | null;
   accent?: AccentId;
 }
 
-function Today({ items, subtitle, progress, doneCount, signedIn, notice, palette }: TodayWidgetProps & { palette: Palette }) {
+function Today({ items, subtitle, progress, doneCount, signedIn, unread, notice, palette }: TodayWidgetProps & { palette: Palette }) {
   const hasTasks = items.some((item) => item.kind === 'task');
   const addUri = overlayQuickAddUri('task', 'Today', 'today');
   return (
@@ -255,6 +259,7 @@ function Today({ items, subtitle, progress, doneCount, signedIn, notice, palette
         subtitleColor={notice ? palette.danger : undefined}
         subtitle={notice ?? subtitle} />
       {!signedIn ? <Message text={SIGNED_OUT.tasks} palette={palette} uri="dayframe:///" />
+        : !hasTasks && unread ? <Message text={UNREAD} palette={palette} uri="dayframe:///" />
         : !hasTasks ? (
           <Message
             text={doneCount > 0 ? `오늘 할 일 ${doneCount}개를 모두 마쳤어요.` : '오늘 남은 할 일이 없어요.'}
@@ -281,12 +286,13 @@ export const todayWidget = (props: TodayWidgetProps) => both(Today, props);
 export interface UpcomingWidgetProps {
   rows: UpcomingRow[];
   signedIn: boolean;
+  unread?: boolean;
   stamp?: number;
   notice?: string | null;
   accent?: AccentId;
 }
 
-function Upcoming({ rows, signedIn, stamp = 0, notice, palette }: UpcomingWidgetProps & { palette: Palette }) {
+function Upcoming({ rows, signedIn, unread, stamp = 0, notice, palette }: UpcomingWidgetProps & { palette: Palette }) {
   const count = rows.filter((row) => row.kind === 'task').length;
   const addUri = overlayQuickAddUri('task', 'Upcoming', 'tomorrow');
   return (
@@ -297,6 +303,7 @@ function Upcoming({ rows, signedIn, stamp = 0, notice, palette }: UpcomingWidget
         subtitleColor={notice ? palette.danger : undefined}
         uri="dayframe:///upcoming" add={signedIn} addUri={addUri} refresh={signedIn} palette={palette} />
       {!signedIn ? <Message text={SIGNED_OUT.tasks} palette={palette} uri="dayframe:///" />
+        : count === 0 && unread ? <Message text={UNREAD} palette={palette} uri="dayframe:///" />
         : count === 0 ? <Message text="앞으로 7일 동안 예정된 할 일이 없어요." palette={palette} uri={addUri} />
           : (
             <ListWidget style={{ height: 'match_parent', width: 'match_parent' }}>
@@ -318,11 +325,12 @@ export interface HabitWidgetRow { priority: Priority; id: string; name: string; 
 export interface HabitsWidgetProps {
   rows: HabitWidgetRow[];
   signedIn: boolean;
+  unread?: boolean;
   notice?: string | null;
   accent?: AccentId;
 }
 
-function Habits({ rows, signedIn, notice, palette }: HabitsWidgetProps & { palette: Palette }) {
+function Habits({ rows, signedIn, unread, notice, palette }: HabitsWidgetProps & { palette: Palette }) {
   const done = rows.filter((row) => row.ratio >= 1).length;
   const ordered = [...rows].sort((a, b) => Number(a.ratio >= 1) - Number(b.ratio >= 1));
   const progress = rows.length > 0 ? done / rows.length : null;
@@ -335,6 +343,7 @@ function Habits({ rows, signedIn, notice, palette }: HabitsWidgetProps & { palet
         subtitleColor={notice ? palette.danger : undefined}
         subtitle={notice ?? (signedIn && rows.length ? '오늘 ' + done + '/' + rows.length + ' 달성' : '')} />
       {!signedIn ? <Message text={SIGNED_OUT.habits} palette={palette} uri="dayframe:///" />
+        : ordered.length === 0 && unread ? <Message text={UNREAD} palette={palette} uri="dayframe:///" />
         : ordered.length === 0 ? <Message text="오늘 실천할 습관을 만들어 보세요." palette={palette} uri={addUri} />
           : (
             <ListWidget style={{ height: 'match_parent', width: 'match_parent' }}>
@@ -508,6 +517,7 @@ export const quickAddWidget = (props: QuickAddWidgetProps = {}) => both(QuickAdd
 
 export interface CalendarWidgetProps {
   signedIn: boolean;
+  unread?: boolean;
   title: string;
   weeks: ({ date: string; day: number; today: boolean; count: number; weekend: boolean } | null)[][];
   /** Changes on every draw so tapping the same day twice still opens it. */
@@ -573,7 +583,7 @@ function CalendarAgendaRow({ row, palette }: { row: WidgetRow; palette: Palette 
 }
 
 function Calendar({
-  signedIn, title, weeks, stamp, canBack, canAhead, startOfWeek = 'monday',
+  signedIn, unread, title, weeks, stamp, canBack, canAhead, startOfWeek = 'monday',
   selectedDate, selectedDateLabel, selectedRows, notice, palette,
 }: CalendarWidgetProps & { palette: Palette }) {
   const weekdays = startOfWeek === 'sunday' ? SUNDAY_FIRST_DAYS : MONDAY_FIRST_DAYS;
@@ -596,7 +606,7 @@ function Calendar({
           accessibilityLabel="이번 달" style={{ height: 32, width: 28, padding: 6 }} />
         <NavButton label="다음 달" direction={1} enabled={canAhead} palette={palette} />
       </FlexWidget>
-      {!signedIn ? <Message text={SIGNED_OUT.calendar} palette={palette} uri="dayframe:///" /> : (
+      {!signedIn || unread ? <Message text={signedIn ? UNREAD : SIGNED_OUT.calendar} palette={palette} uri="dayframe:///" /> : (
         <FlexWidget style={{ width: 'match_parent', height: 'match_parent', paddingHorizontal: 8 }}>
           <FlexWidget style={{ width: 'match_parent', flexDirection: 'row' }}>
             {weekdays.map((name) => (

@@ -7,17 +7,23 @@ import { registerWidgetTaskHandler } from 'react-native-android-widget';
 import { beforeFetch } from '@/features/reminders/fetched';
 import { handleReminderAction, scheduleSingleTaskAlert } from '@/features/reminders/notify';
 import { cancelIdleInstall } from '@/features/update/apkCancel';
+import { clearIfSignedOut } from '@/features/widget/accountLeft';
 import { widgetAlerts } from '@/features/widget/events';
-import { saveWidget, widgetTaskHandler } from '@/features/widget/render';
-import { auth } from '@/lib/auth';
+import { widgetTaskHandler } from '@/features/widget/render';
 import { whileBusy } from '@/lib/inUse';
 
 const NOTIFICATION_TASK = 'dayframe-notification-actions';
 
+/** Android may stop this run as soon as the work ends, so what a session that ended leaves behind is cleared up first. */
+const whileSignedIn = (work: () => Promise<void>) => whileBusy(async () => {
+  await clearIfSignedOut();
+  try { await work(); } finally { await clearIfSignedOut(); }
+});
+
 TaskManager.defineTask<Notifications.NotificationTaskPayload>(NOTIFICATION_TASK, async ({ data }) => {
   if (!data || !('actionIdentifier' in data)) return;
   cancelIdleInstall();
-  await whileBusy(() => handleReminderAction(data));
+  await whileSignedIn(() => handleReminderAction(data));
 });
 Notifications.registerTaskAsync(NOTIFICATION_TASK).catch(() => {});
 
@@ -26,13 +32,9 @@ Notifications.setNotificationHandler({
   handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: false }),
 });
 
-// A session the server ends while only a widget or an alert runs: no screen is there to clear up after it. Not awaited,
-// since auth holds its lock meanwhile and a tap in the widget's queue may be waiting for that.
-auth.onAuthStateChange((event) => { if (event === 'SIGNED_OUT') void saveWidget(null).catch(() => {}); });
-
 Object.assign(widgetAlerts, { beforeFetch, forTask: scheduleSingleTaskAlert });
 registerWidgetTaskHandler((props) => {
   // Only a tap: Android also redraws the widgets by itself, every half hour.
   if (props.widgetAction === 'WIDGET_CLICK') cancelIdleInstall();
-  return whileBusy(() => widgetTaskHandler(props));
+  return whileSignedIn(() => widgetTaskHandler(props));
 });

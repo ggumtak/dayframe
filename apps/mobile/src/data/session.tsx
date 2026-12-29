@@ -3,7 +3,6 @@ import { useQuery } from '@tanstack/react-query';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
 import { flushWriters } from '@/features/notes/writer';
-import { clearReminders } from '@/features/reminders/notify';
 import { bindPreferences, unbindPreferences } from '@/features/settings/accountPreferences';
 import { usePreferenceSync } from '@/features/settings/usePreferenceSync';
 import { bindRecords, detachRecords, onRecordChange, programSnapshot, recordOwner, workoutSnapshot } from '@/features/sync/storage';
@@ -11,7 +10,7 @@ import { programRestEnd } from '@/features/workout/program/state';
 import { programDiskPrefix } from '@/features/workout/program/replica';
 import { useRecordSync } from '@/features/sync/useRecordSync';
 import { useFilterNames } from '@/features/tasks/useFilterNames';
-import { saveWidget } from '@/features/widget/render';
+import { accountHere, accountLeft } from '@/features/widget/accountLeft';
 import { dropWorkoutPill, resumeWorkoutPill, useWorkoutPill } from '@/features/workout/useWorkoutPill';
 import { useWorkoutPresses } from '@/features/workout/useWorkoutPresses';
 import { restAlert } from '@/features/workout/workoutPill';
@@ -134,6 +133,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         void claimLocalData(next, metadata).then(() => {
           if (!active || version !== request) return;
           setClaimedAccount(next.id);
+          accountHere();
           resumeWorkoutPill();
           setAccount((current) => (current?.id === next.id && current.email === next.email ? current : next));
           setLoading(false);
@@ -173,8 +173,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         });
         trackSessionClaim(cleanup);
         ownership = cleanup.catch(() => {});
-        // The widgets and the lock screen let go in src/background.ts, which hears this with the app closed too.
-        void Promise.all([silenced, clearReminders()]).catch(() => {});
+        void silenced.catch(() => {});
+        // Not awaited: auth holds its lock during this call, and a tap that the widgets still save may be waiting for it.
+        void accountLeft();
         void cleanup.finally(() => {
           if (!active || version !== request) return;
           settled = true;
@@ -187,7 +188,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         // Only without an account there is no workout either. One that could not be opened keeps its title and its alert.
         if (stored === null) dropWorkoutPill();
         // It may have ended while the app was closed, before anything here could hear of it.
-        if (stored === null) void saveWidget(null).catch(() => {});
+        if (stored === null) void accountLeft();
         apply(stored ?? null);
       });
     });
@@ -213,7 +214,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       ownership = cleanup.catch(() => {});
       await cleanup;
       // Alerts and the widget must not keep showing this account's tasks.
-      await Promise.all([cancelAlert('workout'), clearReminders(), saveWidget(null)]).catch(() => {});
+      await Promise.all([cancelAlert('workout'), accountLeft()]).catch(() => {});
       await auth.signOut({ scope: 'local' });
     },
   }), [account, isLoading]);

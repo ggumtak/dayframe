@@ -13,13 +13,13 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   export const state = {};
   export default {
     async getItem(key) { state.read(key); return state.disk.get(key) ?? null; },
-    async setItem(key, value) { state.disk.set(key, value); },
+    async setItem(key, value) { state.write(key); state.disk.set(key, value); },
     async removeItem(key) { state.disk.delete(key); },
     setFocusUntil(at) { state.android.push(['block', at]); },
     setFocusQuietUntil() { throw new Error('gone'); },
     setBreakBanners(json) { state.android.push(['banners', json]); },
     dismiss() { state.android.push(['live']); },
-    setTurns() {},
+    async setTurns() {},
     async forget() { state.android.push(['forget']); return state.cleared; },
     async multiGet(keys) { return keys.map(key => [key, state.disk.get(key) ?? null]); },
   };
@@ -30,12 +30,12 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   export const analyzeTask = ({ text }) => ({ tokens: [],
     task: { title: text.replace(/ @.*/, ''), tags: text.split(' @').slice(1), priority: 4, project: null, due_at: null, all_day: false } });
   export const uuid = () => 'id' + ++state.ids;
-  export const requestWidgetUpdate = async () => {}, recordStorage = { getItem: async () => null, removeItem: async () => {} };
-  const noop = () => null;
+  export const requestWidgetUpdate = async ({ widgetName, renderWidget }) => { state.draw(widgetName, renderWidget()); }, recordStorage = { getItem: async () => null, removeItem: async () => {} };
+  const noop = () => null, same = props => props;
   export const resolutionWidget = ({ face }) => face;
   export { noop as movedOccurrenceSlot, noop as nextOccurrence, noop as occurrenceFloor, noop as recurrence, noop as setFocusSessionMod, noop as moveFocusEnd, noop as startClosedFocus, noop as endLinkedRest,
     noop as cancelHabitAlert, noop as cancelOccurrence, noop as cancelAlert, noop as scheduleAlert,
-    noop as calendarWidget, noop as focusWidget, noop as habitsWidget, noop as quickAddWidget, noop as todayWidget, noop as upcomingWidget };
+    same as calendarWidget, noop as focusWidget, same as habitsWidget, noop as quickAddWidget, same as todayWidget, noop as upcomingWidget };
   export const AppState = { addEventListener() {} }, EMPTY_SESSION_MOD = {}, getCalendars = () => [{ timeZone: state.zone ?? 'Asia/Seoul' }];
 `);
 const mocked = new Set(['@react-native-async-storage/async-storage', 'react-native-android-widget', 'expo-localization', 'react-native', '../../../modules/widget-quick-add', '../../../modules/resolution-wall',
@@ -69,7 +69,7 @@ before(async () => {
 let created: string[];
 beforeEach(() => {
   created = [];
-  Object.assign(state, { disk: new Map([['dayframe-personal-prefs-v1', '{"dayStartHour":0}']]), read: () => {}, owners: [], android: [], ids: 0, api: {
+  Object.assign(state, { disk: new Map([['dayframe-personal-prefs-v1', '{"dayStartHour":0}']]), read: () => {}, write: () => {}, draw: () => {}, cleared: true, owners: [], android: [], ids: 0, api: {
     createTask: async (input: Task) => { created.push(input.title); return input; },
     tags: async () => [],
     createTag: async (name: string) => {
@@ -228,19 +228,98 @@ test('a 다짐 changed and changed back at once ends as it began', async () => {
   assert.equal(snapshot().resolution, null);
 });
 
-test('an account that leaves takes its whole snapshot and its lock screen with it', async () => {
-  state.disk.set('dayframe-widget', JSON.stringify({ signedIn: true, tasks: [{ id: 'a' }], habits: [{ id: 'h' }], focus: { running: null },
-    calendar: { '2026-12-29': 2 }, resolution: words('A') }));
-  state.cleared = true;
-  assert.equal(await render.leaveAccount(), true);
+/** What each widget was asked to show last. */
+function drawings() {
+  const seen: Record<string, any> = {};
+  state.draw = (name: string, picture: unknown) => { seen[name] = picture; };
+  return seen;
+}
+const breaks = (key: string) => (asked: string) => { if (asked === key) throw new Error('SQLITE_FULL'); };
+
+test('an account that leaves takes its whole snapshot and its lock screen with it, also when that was not readable', async () => {
+  const mine = JSON.stringify({ signedIn: true, tasks: [{ id: 'a' }], habits: [{ id: 'h' }], focus: { running: null },
+    calendar: { '2026-12-29': 2 }, resolution: words('A') });
+  state.disk.set('dayframe-widget', mine);
+  state.read = breaks('dayframe-widget');
+  assert.deepEqual(await render.leaveAccount(), { wall: true, widgets: true });
   assert.deepEqual(snapshot(), { signedIn: false, tasks: [] });
-  // What is said to someone signed out stays, and Android is asked once more.
-  state.disk.set('dayframe-widget', JSON.stringify({ signedIn: false, tasks: [], notice: 'kept' }));
+  // Each time anew: the launcher may have missed the last one.
+  const seen = drawings();
   state.cleared = false;
-  assert.equal(await render.leaveAccount(), false);
-  assert.equal(notice(), 'kept');
+  assert.deepEqual(await render.leaveAccount(), { wall: false, widgets: true });
+  assert.equal(seen.Resolution.kind, 'signedOut');
   assert.deepEqual(state.android, [['forget'], ['forget']]);
+  state.draw = () => { throw new Error('launcher'); };
+  assert.equal((await render.leaveAccount()).widgets, false);
 });
+
+test('what an account left on a full disk is shown to nobody, and goes with the next write', async () => {
+  state.disk.set('dayframe-widget', JSON.stringify({ signedIn: true, tasks: [row('a')], resolution: words('A') }));
+  state.write = breaks('dayframe-widget');
+  const seen = drawings();
+  assert.equal((await render.leaveAccount()).widgets, false);
+  assert.equal(snapshot().resolution.text, 'A');
+  await render.redrawWidgets();
+  assert.equal(seen.Resolution.kind, 'signedOut');
+  state.write = () => {};
+  await render.joinAccount();
+  assert.deepEqual([snapshot().tasks, snapshot().resolution], [[], undefined]);
+});
+
+test('a snapshot that cannot be read is neither replaced nor drawn as if nobody were signed in', async () => {
+  const mine = JSON.stringify({ signedIn: true, tasks: [row('a')], resolution: words('A') });
+  state.disk.set('dayframe-widget', mine);
+  state.read = breaks('dayframe-widget');
+  const seen = drawings();
+  await render.saveResolution(words('B'));
+  await render.joinAccount();
+  await render.redrawWidgets();
+  let pictures = 0;
+  await render.widgetTaskHandler({ widgetInfo: { widgetName: 'Resolution' }, widgetAction: 'WIDGET_UPDATE', renderWidget: () => { pictures++; } } as never);
+  assert.deepEqual([state.disk.get('dayframe-widget'), seen, pictures], [mine, {}, 0]);
+  // One failed read is asked again.
+  let failed = false;
+  state.read = (key: string) => { if (key === 'dayframe-widget' && !failed) { failed = true; throw new Error('SQLITE_BUSY'); } };
+  await render.saveResolution(words('B'));
+  assert.equal(snapshot().resolution.text, 'B');
+});
+
+test('someone signed in is not asked to sign in, and an unknown list is not called empty', async () => {
+  const seen = drawings();
+  await render.joinAccount();
+  await render.saveResolution(words('A'));
+  assert.equal(seen.Resolution.text, 'A');
+  assert.deepEqual([seen.Today.signedIn, seen.Today.unread, seen.Habits.unread], [true, true, true]);
+  await render.saveWidget([], { habits: [] });
+  assert.deepEqual([seen.Today.unread, seen.Habits.unread, snapshot().resolution.text], [undefined, false, 'A']);
+  const before = state.disk.get('dayframe-widget');
+  state.write = () => { throw new Error('written although nothing changed'); };
+  await render.joinAccount();
+  assert.equal(state.disk.get('dayframe-widget'), before);
+});
+
+for (const ended of ['refused', 'done', 'moved'] as const) {
+  test('a task tapped under one account changes nothing under the next: ' + ended, async () => {
+    server();
+    let answer = () => {};
+    const waiting = new Promise<void>(resolve => { answer = resolve; });
+    let updated = 0;
+    Object.assign(state.api, {
+      complete: async () => { await waiting; return ended === 'done' ? { status: 'done', completedAt: new Date().toISOString(), task: row('a') } : { status: 'failed' }; },
+      task: async () => { await waiting; return row('a'); },
+      updateTask: async () => { updated++; return row('a'); },
+    });
+    const tapped = click(ended === 'moved' ? 'POSTPONE' : 'COMPLETE', { id: 'a', occurrence: '' });
+    await wait(20);
+    await render.leaveAccount();
+    await render.joinAccount();
+    await render.saveWidget([row('theirs')] as never);
+    const theirs = state.disk.get('dayframe-widget');
+    answer();
+    await tapped;
+    assert.deepEqual([state.disk.get('dayframe-widget'), updated], [theirs, 0]);
+  });
+}
 
 test('a changed time zone reaches the widget although the runtime stays', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-29T12:30:00Z') });

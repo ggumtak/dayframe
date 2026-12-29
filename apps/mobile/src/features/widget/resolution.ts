@@ -3,7 +3,7 @@ import { Temporal } from '@js-temporal/polyfill';
 /** From this hour until the day ends the widget asks for the evening's line. */
 export const EVENING_HOUR = 21;
 
-/** The 다짐 as the widget keeps it, with enough for the day after: it turns with the app closed. */
+/** The 다짐 as the widget keeps it, with enough for the days around: it turns with the app closed, and back with the phone's zone. */
 export interface WidgetResolution {
   text: string;
   /** The line written the evening before, by the day it is shown on. */
@@ -34,12 +34,13 @@ export function widgetResolution(
 ): WidgetResolution | null {
   const current = read(today);
   if (!current) return null;
-  const tomorrow = Temporal.PlainDate.from(today).add({ days: 1 }).toString();
+  const days = [-1, 0, 1].map((by) => Temporal.PlainDate.from(today).add({ days: by }).toString());
   const yesterday: Record<string, string> = {};
-  if (current.yesterday) yesterday[today] = current.yesterday;
-  const next = read(tomorrow)?.yesterday;
-  if (next) yesterday[tomorrow] = next;
-  return { text: current.text, yesterday, done: done(today) ? [today] : [] };
+  for (const day of days) {
+    const line = read(day)?.yesterday;
+    if (line) yesterday[day] = line;
+  }
+  return { text: current.text, yesterday, done: days.filter(done) };
 }
 
 /** What the widget shows on `day`, the app's own day, with the clock at `hour`. */

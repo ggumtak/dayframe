@@ -41,7 +41,7 @@ import {
   upcomingRows, widgetCheckAllowed, type WidgetDoneToday, type WidgetFocus, type WidgetHabit, type WidgetSnapshot, type WidgetTask, widgetRows,
 } from './items';
 import { externalChange, widgetAlerts } from './events';
-import { changePendingAdds, type PendingQuickAdd, readPendingAdds, readSnapshot, withTask, writeSnapshot } from './store';
+import { changePendingAdds, type PendingQuickAdd, readPendingAdds, readSnapshot, SIGNED_OUT_SNAPSHOT, withTask, writeSnapshot } from './store';
 import { ACTIONS, type WidgetName, WIDGETS } from './names';
 import { EVENING_HOUR, resolutionFace, type WidgetResolution } from './resolution';
 import { unclaimedCopy } from './unclaimedCopy';
@@ -137,18 +137,18 @@ function formatWidgetClock(text: string, timeFormat: TimeFormat): string {
 /** The picture of one widget, drawn from the snapshot at this moment. */
 export function drawWidget(name: string, snapshot: WidgetSnapshot, now = Date.now(), prefs: WidgetRenderPrefs = DEFAULT_WIDGET_PREFS) {
   const zone = deviceTimeZone();
-  const { signedIn, notice } = snapshot;
+  const { signedIn, unread, notice } = snapshot;
   const { accent, timeFormat, startOfWeek, dayStartHour } = prefs;
 
   switch (name) {
     case WIDGETS.upcoming: {
       const rows = upcomingRows(snapshot.tasks, now, zone, nextOccurrence, dayStartHour).map((row) =>
         row.kind === 'task' ? { ...row, when: formatWidgetClock(row.when, timeFormat) } : row);
-      return upcomingWidget({ rows, signedIn, stamp: now, notice, accent });
+      return upcomingWidget({ rows, signedIn, unread, stamp: now, notice, accent });
     }
     case WIDGETS.habits:
       return habitsWidget({
-        signedIn, notice, accent,
+        signedIn, unread: !snapshot.habits, notice, accent,
         rows: (snapshot.habits ?? []).map((habit) => {
           const today = habitToday(habit, now, dayStartHour, startOfWeek);
           const weekly = habit.cadence === 'weekly';
@@ -184,7 +184,7 @@ export function drawWidget(name: string, snapshot: WidgetSnapshot, now = Date.no
         ? calendarDateRows(snapshot.tasks, selectedDate, now, nextOccurrence, timeFormat, dayStartHour)
         : undefined;
       return calendarWidget({
-        signedIn, ...grid, stamp: now, canBack: offset > -CALENDAR_RANGE.back, canAhead: offset < CALENDAR_RANGE.ahead,
+        signedIn, unread, ...grid, stamp: now, canBack: offset > -CALENDAR_RANGE.back, canAhead: offset < CALENDAR_RANGE.ahead,
         startOfWeek, accent, notice,
         selectedDate,
         selectedDateLabel: selectedDate ? calendarDateLabel(selectedDate) : null,
@@ -203,6 +203,7 @@ export function drawWidget(name: string, snapshot: WidgetSnapshot, now = Date.no
         progress: overview.ratio,
         doneCount: overview.doneCount,
         signedIn,
+        unread,
         notice,
         accent,
       });
@@ -210,15 +211,14 @@ export function drawWidget(name: string, snapshot: WidgetSnapshot, now = Date.no
   }
 }
 
-/** Redraws every placed widget from a snapshot. Widgets not on the home screen cost nothing. */
-export async function redrawWidgets(snapshot?: WidgetSnapshot): Promise<void> {
-  const [current, prefs] = await Promise.all([
-    snapshot ? Promise.resolve(snapshot) : readSnapshot(),
-    readWidgetPrefs(),
-  ]);
+/** Redraws every placed widget from a snapshot. Widgets not on the home screen cost nothing. False when Android refused one. */
+export async function redrawWidgets(snapshot?: WidgetSnapshot): Promise<boolean> {
+  const [current, prefs] = await Promise.all([snapshot ?? shown(), readWidgetPrefs()]);
+  if (!current) return false;
   syncOverlayAccent(prefs.accent);
-  await Promise.all(Object.values(WIDGETS).map((widgetName) =>
-    requestWidgetUpdate({ widgetName, renderWidget: () => drawWidget(widgetName, current, Date.now(), prefs) }).catch(() => {})));
+  const drawn = await Promise.all(Object.values(WIDGETS).map((widgetName) =>
+    requestWidgetUpdate({ widgetName, renderWidget: () => drawWidget(widgetName, current, Date.now(), prefs) }).then(() => true, () => false)));
+  return drawn.every(Boolean);
 }
 
 // Each change reads the newest snapshot only after the one before it is written, so the app's saves and
@@ -226,14 +226,28 @@ export async function redrawWidgets(snapshot?: WidgetSnapshot): Promise<void> {
 let queue: Promise<unknown> = Promise.resolve();
 // Counts what the taps and the app wrote, so a list the server sent before one of them is not put over it (see `fetched`).
 let edits = 0;
+// Goes up when an account leaves the widgets: what was begun under it changes nothing there any more.
+let departures = 0;
+/** The disk still has what an account left. Until that is written over nothing reads it. */
+let stale = false;
+const shown = async () => (stale ? SIGNED_OUT_SNAPSHOT : readSnapshot());
 
-function update(change: (snapshot: WidgetSnapshot) => WidgetSnapshot | Promise<WidgetSnapshot>, edit = true): Promise<WidgetSnapshot> {
+type Change = (snapshot: WidgetSnapshot) => WidgetSnapshot | Promise<WidgetSnapshot>;
+
+/** Null when nothing was changed: the account has left since `departed`, or what the widgets hold could not be read. */
+function update(change: Change, edit = true, departed = departures): Promise<WidgetSnapshot | null> {
   const run = queue.then(async () => {
-    const current = await readSnapshot(), changed = await change(current);
+    if (departed !== departures) return null;
+    const current = await shown();
+    if (!current) return null;
+    const changed = await change(current);
+    // The change itself may have waited for the server.
+    if (departed !== departures) return null;
     if (changed === current && !edit) return current;
     const next = repairNotice(changed);
     if (edit) edits += 1;
-    await writeSnapshot(next);
+    // A full disk must not keep a tap from the server. The next change is written again.
+    await writeSnapshot(next).then(() => { stale = false; }, () => {});
     await redrawWidgets(next);
     return next;
   });
@@ -241,9 +255,15 @@ function update(change: (snapshot: WidgetSnapshot) => WidgetSnapshot | Promise<W
   return run;
 }
 
-/** Called by the app whenever its data changes. `null` tasks means signed out. */
+/** For one tap: `update` until the account it was made under leaves, and whether that has happened. */
+function tapping() {
+  const departed = departures;
+  return { update: (change: Change, edit = true) => update(change, edit, departed), left: () => departed !== departures };
+}
+
+/** Called by the app whenever its data changes. */
 export async function saveWidget(
-  tasks: Task[] | null,
+  tasks: Task[],
   extra: {
     habits?: WidgetHabit[];
     focus?: WidgetFocus | null;
@@ -253,7 +273,6 @@ export async function saveWidget(
     subtaskLabel?: (taskId: string) => string | undefined;
   } = {},
 ): Promise<void> {
-  if (!tasks) { await leaveAccount(); return; }
   const taskById = extra.projectName ? new Map(tasks.map((item) => [item.id, item])) : null;
   await update((previous) => ({
     signedIn: true,
@@ -278,17 +297,28 @@ export async function saveWidget(
 }
 
 /**
- * Signed out, or another account: nothing of the last one stays on the widgets or the lock screen. False when Android
- * kept the picture there. Doing it again costs nothing and tries that again.
+ * Signed out, or another account: nothing of the last one stays on the widgets or the lock screen. Says of both whether
+ * that is certain; doing it again tries again. See `accountLeft`, which every caller goes through.
  */
-export async function leaveAccount(): Promise<boolean> {
+export async function leaveAccount(): Promise<{ wall: boolean; widgets: boolean }> {
   // A list still on its way for that account is not put over this (see `fetched`).
   edits += 1;
-  const [cleared] = await Promise.all([
-    resolutionWall?.forget().catch(() => false),
-    update((previous) => (previous.signedIn || previous.tasks.length || previous.resolution ? { signedIn: false, tasks: [] } : previous), false),
-  ]);
-  return cleared !== false;
+  departures += 1;
+  stale = true;
+  // Without a look at what was there: a disk that cannot be read must not keep it on the home screen.
+  const clearing = queue.then(async () => {
+    const written = await writeSnapshot(SIGNED_OUT_SNAPSHOT).then(() => true, () => false);
+    if (written) stale = false;
+    return await redrawWidgets(SIGNED_OUT_SNAPSHOT) && written;
+  });
+  queue = clearing.catch(() => {});
+  const [wall, widgets] = await Promise.all([resolutionWall?.forget().catch(() => false) ?? true, clearing.catch(() => false)]);
+  return { wall, widgets };
+}
+
+/** An account is signed in, whether or not its lists can be loaded now. */
+export async function joinAccount(): Promise<void> {
+  await update((previous) => (previous.signedIn ? previous : { ...previous, signedIn: true, unread: true, notice: null }), false);
 }
 
 /** The 다짐 for its widget. Written only when it changed, since every write draws all widgets. */
@@ -301,8 +331,10 @@ export async function saveResolution(resolution: WidgetResolution | null): Promi
 export async function widgetTaskChanged(taskId: string, task: Task | null, completedAt?: string): Promise<void> {
   const prefs = await readWidgetPrefs();
   const completedOnDate = completedAt ? logicalToday(deviceTimeZone(), prefs.dayStartHour, Temporal.Instant.from(completedAt)).toString() : undefined;
+  const { update, left } = tapping();
   const snapshot = await update((current) => withTask(current, taskId, task, { completedOnDate }));
-  const running = snapshot.focus?.running;
+  if (left()) return;
+  const running = snapshot?.focus?.running;
   if (completedAt && running?.taskId === taskId && Date.parse(completedAt) >= Date.parse(running.startedAt)) {
     await completeFocus(running.id, prefs, Date.parse(completedAt));
   } else if (completedAt && !running) {
@@ -334,8 +366,8 @@ async function save(tap: Promise<void>): Promise<void> {
  * Fresh tasks (and optionally habits) from the server, used on periodic updates or when tapping the widget's refresh icon.
  * Asked for after the taps before it are saved, and once more when something changed while the answer was on its way.
  */
-async function fetched(snapshot: WidgetSnapshot, includeHabits = false, again = true): Promise<WidgetSnapshot> {
-  if (!snapshot.signedIn) return snapshot;
+async function fetched(snapshot: WidgetSnapshot | null, includeHabits = false, again = true): Promise<WidgetSnapshot | null> {
+  if (!snapshot?.signedIn) return snapshot;
   try {
     await Promise.allSettled([...saving]);
     await retryPendingQuickAdds().catch(() => {});
@@ -430,6 +462,7 @@ async function fetched(snapshot: WidgetSnapshot, includeHabits = false, again = 
     const latest = await update((current) => !upToDate() ? current : ({
       ...current,
       notice: null,
+      unread: false,
       tasks: snapshotTasks(tasks, Date.now(), {
         projectName: (wt) => {
           const full = openById.get(wt.id);
@@ -448,12 +481,12 @@ async function fetched(snapshot: WidgetSnapshot, includeHabits = false, again = 
     if (upToDate() && projects) await planAlerts?.({ tasks, projects, current: upToDate }).catch(() => {});
     if (upToDate()) return latest;
     // A tap came in between: neither the picture nor the alerts may stay as they were before it.
-    const newest = await readSnapshot();
+    const newest = await shown();
     return again ? await fetched(newest, includeHabits, false) : newest;
   } catch {
     // The session may have ended with this very request, and its widgets with it.
     await queue;
-    return readSnapshot();
+    return shown();
   }
 }
 
@@ -464,6 +497,7 @@ const habitInFlight = new Map<string, number>();
 const habitConfirmed = new Map<string, WidgetHabit>();
 
 async function checkInHabit(id: string): Promise<void> {
+  const { update, left } = tapping();
   const prefs = await readWidgetPrefs();
   // The next count is worked out inside the queue from the newest snapshot, so two quick taps make two check-ins.
   const tap: {
@@ -500,8 +534,9 @@ async function checkInHabit(id: string): Promise<void> {
     };
   });
   const { habit, after, date, next, seq } = tap;
-  if (!habit || !after || !date || !next || seq === undefined) return;
+  if (left() || !habit || !after || !date || !next || seq === undefined) return;
   const write = habitWrites.then(async () => {
+    if (left()) return;
     if (next.status === null) await api.deleteHabitLog(id, date);
     else await api.setHabitLog(id, date, { status: next.status, count: next.count });
   });
@@ -567,11 +602,13 @@ async function closeStale(running: { id: string; startedAt: string; plannedSecon
 }
 
 async function startFocus(minutes: number): Promise<void> {
+  const { update, left } = tapping();
   const startedAt = new Date().toISOString();
   const id = uuid();
   const start = () => api.startFocus({ id, started_at: startedAt, planned_seconds: minutes * 60 });
   try {
-    await closeStale((await readSnapshot()).focus?.running);
+    await closeStale((await shown())?.focus?.running);
+    if (left()) return;
     try {
       await start();
     } catch (error) {
@@ -602,6 +639,7 @@ async function startFocus(minutes: number): Promise<void> {
     ...current, notice: null,
     focus: { ...(current.focus ?? { date: '', count: 0, seconds: 0 }), running: { id, startedAt, plannedSeconds: minutes * 60 } },
   }));
+  if (left()) return;
   setFocusSessionMod(EMPTY_SESSION_MOD);
   await recordStorage.removeItem(FOCUS_MOD_KEY).catch(() => {});
   await startClosedFocus({ id, startedAt, plannedSeconds: minutes * 60, going: () => endedFocus !== id }).catch(() => {});
@@ -615,7 +653,8 @@ async function startFocus(minutes: number): Promise<void> {
 let endedFocus = '';
 
 async function stopFocus(id: string, prefs: WidgetRenderPrefs): Promise<void> {
-  const running = (await readSnapshot()).focus?.running;
+  const { update } = tapping();
+  const running = (await shown())?.focus?.running;
   const matched = running && running.id === id ? running : null;
   const pause = matched ? await readFocusMod(id) : { pausedAt: null, pausedMs: 0 };
   const finish = stopFocusFinish(matched, pause, Date.now());
@@ -658,6 +697,7 @@ async function stopFocus(id: string, prefs: WidgetRenderPrefs): Promise<void> {
 
 async function extendFocus(id: string, addSeconds: number): Promise<void> {
   const delta = Number.isFinite(addSeconds) && addSeconds > 0 ? Math.round(addSeconds) : 300;
+  const { update, left } = tapping();
   let extended = null as ExtendedFocus | null;
   // Read and written inside the queue, so a second quick tap adds to the first.
   await update(async (current) => {
@@ -677,13 +717,14 @@ async function extendFocus(id: string, addSeconds: number): Promise<void> {
     };
     return { ...current, notice: null, focus: { ...current.focus!, running: { ...running, plannedSeconds } } };
   });
-  if (!extended) return;
+  if (!extended || left()) return;
   await moveFocusEnd(extended);
   externalChange();
 }
 
 async function completeFocus(id: string, prefs: WidgetRenderPrefs, taskCompletedAt?: number): Promise<void> {
-  const running = (await readSnapshot()).focus?.running;
+  const { update, left } = tapping();
+  const running = (await shown())?.focus?.running;
   // A delayed tap must never clear a newer session or its scheduled alerts.
   if (!running || (id && running.id !== id)) return;
   const now = Date.now();
@@ -711,7 +752,7 @@ async function completeFocus(id: string, prefs: WidgetRenderPrefs, taskCompleted
       seconds: (sameDay ? prev.seconds : 0) + (counts && startedToday ? seconds : 0),
     } };
   });
-  if (!saved.focus?.running) {
+  if (!left() && !saved?.focus?.running) {
     endedFocus = running.id;
     await Promise.all([cancelAlert('focus'), cancelAlert('rest')]);
     releaseFocus();
@@ -744,6 +785,7 @@ const readAccount = () => AsyncStorage.getItem('dayframe-account');
 const account = () => readAccount().catch(readAccount).catch(() => null);
 
 async function quickAddTask(data: Record<string, unknown>, prefs: WidgetRenderPrefs, typedBy: string | null): Promise<void> {
+  const { update } = tapping();
   const text = String(data.text ?? '').trim();
   if (!text) return;
   const owner = typedBy === await account() ? typedBy : null;
@@ -791,6 +833,7 @@ export function retryPendingQuickAdds(): Promise<void> {
 async function addQuickTask(item: PendingQuickAdd, prefs: WidgetRenderPrefs, fresh: boolean, saved = true): Promise<CaptureOutcome> {
   const { id, text: rawText, defaultDate } = item;
   const { owner } = item;
+  const { update, left } = tapping();
   if (!owner || owner !== await account()) return 'retry';
   const updateOwned = (change: (current: WidgetSnapshot) => WidgetSnapshot) =>
     update(async current => owner === await account() ? change(current) : current);
@@ -889,7 +932,7 @@ async function addQuickTask(item: PendingQuickAdd, prefs: WidgetRenderPrefs, fre
     return again ? 'retry' : 'dropped';
   }
 
-  if (!created || owner !== await account()) return 'dropped';
+  if (!created || owner !== await account() || left()) return 'dropped';
   await widgetAlerts.forTask?.(created).catch(() => {});
   const matchedProject = item.project;
   await updateOwned((current) => {
@@ -903,6 +946,7 @@ async function addQuickTask(item: PendingQuickAdd, prefs: WidgetRenderPrefs, fre
 }
 
 async function quickAddHabit(data: Record<string, unknown>, prefs: WidgetRenderPrefs): Promise<void> {
+  const { update } = tapping();
   const name = String(data.name ?? '').trim();
   if (!name) return;
   const id = uuid();
@@ -937,7 +981,9 @@ async function quickAddHabit(data: Record<string, unknown>, prefs: WidgetRenderP
 
 async function postponeTask(id: string, occurrence: string, prefs: WidgetRenderPrefs): Promise<void> {
   if (!id) return;
-  const before = await readSnapshot();
+  const { update, left } = tapping();
+  const before = await shown();
+  if (!before) return;
   const existing = before.tasks.find((task) => task.id === id);
   const optimisticZone = existing?.timezone ?? deviceTimeZone();
   const optimisticTomorrow = logicalToday(optimisticZone, prefs.dayStartHour).add({ days: 1 });
@@ -961,6 +1007,7 @@ async function postponeTask(id: string, occurrence: string, prefs: WidgetRenderP
 
   try {
     const task = await api.task(id);
+    if (left()) return;
     if (task.completed_at) {
       await update((current) => withTask(current, id, null));
       externalChange();
@@ -979,6 +1026,7 @@ async function postponeTask(id: string, occurrence: string, prefs: WidgetRenderP
         ? { due_at: nextDueAt, expected_due_at: task.due_at, preserve_recurrence: true }
         : { due_at: nextDueAt, all_day: task.all_day },
     );
+    if (left()) return;
     const cancelTarget = occurrence || task.due_at;
     if (cancelTarget) await cancelOccurrence(id, cancelTarget);
     await widgetAlerts.forTask?.(updated).catch(() => {});
@@ -1002,7 +1050,9 @@ async function postponeTask(id: string, occurrence: string, prefs: WidgetRenderP
 }
 
 async function rescheduleOverdueTasks(prefs: WidgetRenderPrefs): Promise<void> {
-  const before = await readSnapshot();
+  const { update, left } = tapping();
+  const before = await shown();
+  if (!before) return;
   const nowMs = Date.now();
   const zone = deviceTimeZone();
   const shift = prefs.dayStartHour;
@@ -1049,14 +1099,16 @@ async function rescheduleOverdueTasks(prefs: WidgetRenderPrefs): Promise<void> {
   try {
     const plan = planOverdueMove(await api.openTasks(), nowMs, shift, zone);
     for (const { id, patch } of plan.patches) {
+      if (left()) return;
       try {
         await api.updateTask(id, patch);
       } catch (error) {
         if (!(error instanceof ApiFailure && (error.status === 404 || error.status === 409))) throw error;
       }
     }
+    if (left()) return;
     if (plan.useRpc) await api.rescheduleOverdue();
-    await fetched(await readSnapshot(), false);
+    await fetched(await shown(), false);
     externalChange();
   } catch {
     await update((current) => ({
@@ -1070,6 +1122,7 @@ async function rescheduleOverdueTasks(prefs: WidgetRenderPrefs): Promise<void> {
 
 async function completeWidgetTask(id: string, occurrence: string, prefs: WidgetRenderPrefs): Promise<void> {
   if (!id) return;
+  const { update, left } = tapping();
   const zone = deviceTimeZone();
   const todayDate = logicalToday(zone, prefs.dayStartHour).toString();
   let previous: WidgetTask | undefined;
@@ -1143,7 +1196,8 @@ async function completeWidgetTask(id: string, occurrence: string, prefs: WidgetR
     };
   });
 
-  const running = snapshot.focus?.running;
+  if (left()) return;
+  const running = snapshot?.focus?.running;
   if (completedAt && running?.taskId === id && Date.parse(completedAt) >= Date.parse(running.startedAt)) {
     await completeFocus(running.id, prefs, Date.parse(completedAt));
   } else if (completedAt && !running) {
@@ -1162,7 +1216,10 @@ export const widgetTaskHandler: WidgetTaskHandler = async ({ widgetInfo, widgetA
   const name = widgetInfo.widgetName as WidgetName;
   const data = clickActionData ?? {};
   const captureOwner = clickAction === ACTIONS.quickAdd || clickAction === ACTIONS.repairKind ? await account() : null;
+  const { update } = tapping();
   const prefs = await readWidgetPrefs();
+  // Nothing is drawn from what cannot be read: the widget keeps its picture until the next time.
+  const draw = (snapshot: WidgetSnapshot | null) => { if (snapshot) renderWidget(drawWidget(name, snapshot, Date.now(), prefs)); };
   if (widgetAction === 'WIDGET_CLICK') {
     if (clickAction === ACTIONS.complete) {
       await save(completeWidgetTask(String(data.id ?? ''), String(data.occurrence ?? ''), prefs));
@@ -1192,7 +1249,7 @@ export const widgetTaskHandler: WidgetTaskHandler = async ({ widgetInfo, widgetA
       const guard = async () => {
         if (!owner || owner !== await account()) throw new MutationAbortedError();
       };
-      if (owner && (await readSnapshot()).repairs?.some(r => r.id === id && r.owner === owner)) {
+      if (owner && (await shown())?.repairs?.some(r => r.id === id && r.owner === owner)) {
         try {
           await repairCheck(accountApi(owner), id, guard);
           await update(current => ({ ...current, notice: null, repairs: current.repairs?.filter(r => r.id !== id) }));
@@ -1223,21 +1280,22 @@ export const widgetTaskHandler: WidgetTaskHandler = async ({ widgetInfo, widgetA
         calendarSelectedDate: by === 0 ? current.calendarSelectedDate : null,
       }), false);
     } else if (clickAction === ACTIONS.refresh) {
-      const refreshed = await fetched(await readSnapshot(), true);
+      const refreshed = await fetched(await shown(), true);
       externalChange();
-      renderWidget(drawWidget(name, refreshed, Date.now(), prefs));
+      draw(refreshed);
       return;
     }
-    renderWidget(drawWidget(name, await readSnapshot(), Date.now(), prefs));
+    draw(await shown());
     return;
   }
   // Also right after it is placed, when no app start has set its alarms yet.
-  if (name === WIDGETS.resolution) resolutionWall?.setTurns(prefs.dayStartHour, EVENING_HOUR);
-  let snapshot = await readSnapshot();
-  renderWidget(drawWidget(name, snapshot, Date.now(), prefs));
+  const planned = name === WIDGETS.resolution ? resolutionWall?.setTurns(prefs.dayStartHour, EVENING_HOUR).catch(() => {}) : null;
+  let snapshot = await shown();
+  draw(snapshot);
+  await planned;
   if ((widgetAction === 'WIDGET_UPDATE' || widgetAction === 'WIDGET_ADDED')
     && (name === WIDGETS.today || name === WIDGETS.upcoming || name === WIDGETS.calendar || name === WIDGETS.habits)) {
     snapshot = await fetched(snapshot, name === WIDGETS.habits);
-    renderWidget(drawWidget(name, snapshot, Date.now(), prefs));
+    draw(snapshot);
   }
 };

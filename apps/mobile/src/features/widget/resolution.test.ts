@@ -40,6 +40,14 @@ test('keeps tonight’s line for tomorrow, so the widget has it before the app i
   assert.equal(widgetResolution('2026-12-31', () => null, () => false), null);
 });
 
+test('a day that comes back, after a flight west, is not asked about again', () => {
+  const lines: Record<string, string> = { '2026-12-28': '일요일 것', '2026-12-29': '월요일 것' };
+  // Published on Tuesday at 04:30 in Seoul; in Bangkok it is still Monday night, 02:30, for a day that starts at 04:00.
+  const kept = widgetResolution('2026-12-29', (day) => ({ text: '다짐', yesterday: lines[day] ?? null }), (day) => day === '2026-12-28');
+  assert.deepEqual(resolutionFace({ signedIn: true, resolution: kept }, '2026-12-28', 2, 4), { kind: 'day', text: '다짐', yesterday: '일요일 것' });
+  assert.equal(resolutionFace({ signedIn: true, resolution: kept }, '2026-12-29', 22, 4).kind, 'evening');
+});
+
 test('every face has a label of its own, and only the 다짐 by day reads out a sentence', () => {
   const labels = [{ kind: 'signedOut' }, { kind: 'none' }, { kind: 'evening', text: '비밀' }].map((face) => resolutionLabel(face as never));
   assert.ok(labels.every((label) => label && !label.includes('비밀')));

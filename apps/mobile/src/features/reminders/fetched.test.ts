@@ -15,17 +15,22 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   const read = async key => { if (state.unreadable === key) throw new Error('SQLITE_BUSY'); return state.disk.get(key) ?? null; };
   const write = async (key, value) => { state.disk.set(key, value); }, remove = async key => { state.disk.delete(key); };
   export default { getItem: read, setItem: write, removeItem: remove, multiGet: keys => Promise.all(keys.map(async key => [key, await read(key)])),
-    forget: async () => { state.forgotten = true; return true; },
+    forget: async () => { state.asked++; await state.forgetting; return state.cleared; },
     defineTask: (_, run) => { state.button = run; }, disarmIdleInstall: () => { state.disarmed++; } };
   export const defineTask = (_, run) => { state.button = run; };
   export const recordStorage = { getItem: read, getWhole: read, setItem: write, removeItem: remove };
-  export const auth = { onAuthStateChange: run => { state.auth = run; }, getSession: async () => ({ data: { session: { user: { id: await state.session } } } }) };
+  export const AUTH_STORAGE_KEY = 'dayframe-auth', registerAccountStoreReset = () => {};
+  export const auth = { getSession: async () => ({ data: { session: { user: { id: await state.session } } } }) };
   export const accountApi = () => state.api;
   export const api = new Proxy({}, { get: (_, name) => (...args) => state.api[name](...args) });
   export { ApiFailure } from '${new URL('../../lib/apiErrors.ts', import.meta.url).href}';
   export const uuid = () => 'dddddddd-0000-4000-8000-00000000000' + ++state.ids;
   const quiet = async () => {}, noop = () => null;
-  export { quiet as requestWidgetUpdate, quiet as setNotificationChannelAsync, quiet as setNotificationCategoryAsync, quiet as registerTaskAsync,
+  export const requestWidgetUpdate = async ({ widgetName, renderWidget }) => {
+    if (state.launcherFails) throw new Error('launcher');
+    if (widgetName === 'Upcoming') state.shown.push(renderWidget());
+  };
+  export { quiet as setNotificationChannelAsync, quiet as setNotificationCategoryAsync, quiet as registerTaskAsync,
     quiet as dismissNotificationAsync, noop as setNotificationHandler, noop as onRecordChange, noop as showToast, noop as setFocusSessionMod,
     noop as moveFocusEnd, noop as startClosedFocus, noop as endLinkedRest, noop as cancelAlert, noop as scheduleAlert, noop as releaseFocus,
     noop as calendarWidget, noop as focusWidget, noop as habitsWidget, noop as quickAddWidget, noop as resolutionWidget, noop as todayWidget };
@@ -47,9 +52,10 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
 const mocked = new Set(['@react-native-async-storage/async-storage', 'react-native-android-widget', 'expo-localization', 'react-native', 'react',
   'expo-notifications', 'expo-task-manager', '../../../modules/widget-quick-add', '../../../modules/resolution-wall', '../../../modules/apk-installer', '@/features/sync/storage', '@/features/focus/prefs',
   '@/features/focus/extend', '@/features/focus/rest', '@/features/focus/release', '@/features/settings/accountPreferences', '@/features/settings/prefsStore',
-  '@/lib/alerts', '@/lib/api', '@/lib/auth', '@/lib/ids', '@/lib/toast', './widgets']);
+  '@/lib/alerts', '@/lib/api', '@/lib/auth', '@/lib/ids', '@/lib/localStore', '@/lib/toast', './widgets']);
 const { state } = await import(mock);
 let notify: typeof import('./notify.ts');
+let accounts: typeof import('../widget/accountLeft.ts');
 before(async () => {
   const src = new URL('../../', import.meta.url).href;
   registerHooks({ resolve(name, context, next) {
@@ -60,6 +66,7 @@ before(async () => {
   } });
   await import('../../background.ts');
   notify = await import('./notify.ts');
+  accounts = await import('../widget/accountLeft.ts');
 });
 
 const HOUR = 3_600_000, DAY = 24 * HOUR;
@@ -89,10 +96,14 @@ async function waiting(...writes: [string[], unknown][]) {
 }
 
 let list: Task[];
-beforeEach(() => {
+beforeEach(async () => {
   list = [];
+  // Someone is signed in again after whatever the test before did.
+  Object.assign(state, { disk: new Map(), unreadable: '', shown: [], asked: 0, forgetting: null, cleared: true, launcherFails: false });
+  accounts.accountHere();
+  await new Promise(setImmediate);
   Object.assign(state, { unreadable: '', granted: true, session: 'me', scheduling: null, alerts: new Map(), log: [], ids: 0, disarmed: 0,
-    disk: new Map([['dayframe-account', 'me'], ['dayframe-widget', '{"signedIn":true,"tasks":[]}'], ['dayframe-reminder-settings', settings()]]),
+    shown: [], disk: new Map([['dayframe-auth', '{}'], ['dayframe-account', 'me'], ['dayframe-widget', '{"signedIn":true,"tasks":[]}'], ['dayframe-reminder-settings', settings()]]),
     api: { openTasks: async () => [...list], projects: async () => [{ id: 'home', name: 'home' }], completionsSince: async () => [] },
   });
 });
@@ -300,12 +311,84 @@ test('an answer about the sign-in that never comes holds up no other plan and no
   assert.deepEqual(planned(), [alertOf(milk)]);
 });
 
-test('a session the server ends while the app is closed leaves nothing of the account on a widget', async () => {
-  state.disk.set('dayframe-widget', JSON.stringify({ signedIn: true, tasks: [task(1, soon(DAY))], resolution: { text: 'mine', yesterday: {}, done: [] } }));
-  state.forgotten = false;
-  state.api.openTasks = async () => { state.auth('SIGNED_OUT', null); throw new Error('401'); };
-  await refresh('Upcoming');
+/** A widget with something private on it, and an alert that names it. */
+function mine() {
+  const milk = task(1, soon(DAY));
+  state.disk.set('dayframe-widget', JSON.stringify({ signedIn: true, tasks: [milk], resolution: { text: 'mine', yesterday: {}, done: [] } }));
+  state.alerts.set(alertOf(milk), { identifier: alertOf(milk), content: { title: milk.title } });
+  return milk;
+}
+const nothingLeft = () => {
   assert.deepEqual(JSON.parse(state.disk.get('dayframe-widget')), { signedIn: false, tasks: [] });
+  assert.deepEqual([planned(), state.shown.at(-1)], [[], []]);
+};
+
+test('a session the server ends while the app is closed leaves nothing of the account, before Android may stop the work', async () => {
+  mine();
+  state.api.openTasks = async () => { state.disk.delete('dayframe-auth'); throw new Error('401'); };
+  let cleared = () => {};
+  state.forgetting = new Promise<void>(resolve => { cleared = resolve; });
+  let ended = false;
+  const work = refresh('Upcoming').then(() => { ended = true; });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  const early = ended;
+  cleared();
+  await work;
+  assert.deepEqual([state.asked, early], [1, false]);
+  nothingLeft();
+});
+
+test('a clearing that was cut off is finished before anything is drawn again, and then only once', async () => {
+  mine();
+  state.disk.delete('dayframe-auth');
+  state.api.openTasks = async () => { throw new Error('401'); };
+  await refresh('Upcoming');
+  nothingLeft();
+  assert.ok(state.shown.every((rows: string[]) => !rows.length));
   assert.deepEqual(state.drawn, []);
-  assert.equal(state.forgotten, true);
+  await refresh('Upcoming');
+  await state.button({ data: { actionIdentifier: 'none', notification: { request: { identifier: 'x' } } } });
+  assert.equal(state.asked, 1);
+});
+
+test('what could not be cleared is tried again by the next work, whatever it was', async () => {
+  const fail: [() => void, () => void][] = [
+    [() => { state.cleared = false; }, () => { state.cleared = true; }],
+    [() => { state.launcherFails = true; }, () => { state.launcherFails = false; }],
+    [() => { state.unreadable = 'alerts'; }, () => { state.unreadable = ''; }],
+  ];
+  state.disk.delete('dayframe-auth');
+  for (const [breaks, works] of fail) {
+    mine();
+    breaks();
+    await refresh('Upcoming');
+    const asked = state.asked;
+    works();
+    await refresh('Upcoming');
+    assert.equal(state.asked, asked + 1);
+    nothingLeft();
+    await refresh('Upcoming');
+    assert.equal(state.asked, asked + 1);
+    accounts.accountHere();
+  }
+});
+
+test('a session that cannot be read, or an offline phone, clears nothing', async () => {
+  const milk = mine();
+  state.unreadable = 'dayframe-auth';
+  state.api.openTasks = async () => { throw new Error('offline'); };
+  await refresh('Upcoming');
+  assert.deepEqual([state.asked, planned(), state.drawn], [0, [alertOf(milk)], [milk.id]]);
+});
+
+test('a button of an alert says nothing of its task to the account that came after', async () => {
+  const milk = task(1, soon(-HOUR));
+  const repeat = { ...milk, recurrence_rule: 'FREQ=DAILY', due_at: soon(HOUR) };
+  Object.assign(state.api, { task: async () => milk, completeTask: async () => {
+    await accounts.accountLeft();
+    accounts.accountHere();
+    return { task: repeat };
+  } });
+  await state.button({ data: { actionIdentifier: 'complete', notification: { request: { identifier: alertOf(milk) } } } });
+  assert.deepEqual([planned(), JSON.parse(state.disk.get('dayframe-widget')).tasks], [[], []]);
 });
