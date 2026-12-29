@@ -83,6 +83,38 @@ test('a draft the disk refused is written when the app leaves the screen or the 
   }
 });
 
+test('after a save the page in front closes; one under another page is emptied, and has nothing left to save twice', async t => {
+  for (const way of ['front', 'covered', 'closed']) {
+    const p = await phone(t, 'after-' + way);
+    let boxes!: Boxes, open = () => {};
+    const close = await p.show(() => { p.drafts.useDraftsReady(); boxes = p.drafts.useDraft(CAPTURE, EMPTY_NOTE, null); }), done: string[] = [];
+    await act(async () => boxes.type({ text: '적은 글' }));
+    p.world.gate = new Promise(resolve => { open = resolve; });
+    const press = async () => {
+      if (!await boxes.save((it, id) => p.store.keepInsight('insight', it.text, it, id))) return;
+      boxes.finish(() => done.push('back'), () => { done.push('retired'); boxes.amend(() => EMPTY_NOTE); });
+    };
+    let saving!: Promise<void>;
+    await act(async () => { saving = press(); });
+    if (way === 'covered') await p.cover();
+    if (way === 'closed') await close();
+    await act(async () => { open(); await saving; });
+    assert.deepEqual(done, { front: ['back'], covered: ['retired'], closed: [] }[way]);
+    assert.deepEqual([p.json(INSIGHTS).length, p.json(DRAFTS)], [1, {}]);
+    if (way === 'covered') assert.equal(boxes.value.text, '');
+  }
+});
+
+test('an evening whose mode alone was switched leaves nothing behind', async t => {
+  const p = await phone(t, 'mode'), base = { day: '2026-12-28', before: null, resolutionId: 'A', situation: '', action: '', kept: true };
+  let boxes!: ReturnType<typeof p.drafts.useDraft<typeof base>>;
+  const close = await p.show(() => { p.drafts.useDraftsReady(); boxes = p.drafts.useDraft('evening:2026-12-28:new:A', base, null); });
+  await act(async () => boxes.type({ kept: false }));
+  assert.equal(boxes.value.kept, false);
+  await close();
+  assert.deepEqual(p.json(DRAFTS) ?? {}, {});
+});
+
 test('a share that arrives late goes to the disk with the boxes that are open by then', async t => {
   const p = await phone(t, 'late-share');
   let old!: Boxes, now!: Boxes;

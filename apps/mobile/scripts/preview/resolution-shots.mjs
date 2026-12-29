@@ -61,6 +61,17 @@ const retry = async (page) => {
   await page.evaluate(() => { window.peek = true; });
   await button(page, '다시 시도').click();
 };
+const go = (page, path) => page.evaluate((to) => { history.pushState(null, '', to); dispatchEvent(new PopStateEvent('popstate', { state: null })); }, path);
+/** 설정 opens over the page while that is being saved, and goes again. The page below stays and may not close 설정. */
+const cover = async (page, below) => {
+  await page.keyboard.press('Control+,');
+  await page.waitForURL(/settings/, { timeout: 4000 });
+  await page.waitForTimeout(4000);
+  assert.match(page.url(), /settings/);
+  assert.equal(await page.getByLabel(below, { exact: true }).count(), 1);
+  await page.goBack();
+  await page.waitForTimeout(600);
+};
 const boxes = (page) => page.getByRole('textbox').filter({ visible: true }).count();
 const frozen = async (page, ...labels) => {
   await page.waitForTimeout(300);
@@ -229,7 +240,7 @@ const scenes = [
     await slowDisk(page, 'resolution-lines', 3000);
     await button(page, '적어 두기').click();
     await button(page, '닫기').click();
-    await page.evaluate(() => { history.pushState(null, '', '/resolution/evening'); dispatchEvent(new PopStateEvent('popstate', { state: null })); });
+    await go(page, '/resolution/evening');
     await page.waitForTimeout(700);
     assert.equal(await boxes(page), 0);
     await box(page, DID).waitFor({ timeout: 6000 });
@@ -238,6 +249,51 @@ const scenes = [
     await button(page, '적어 두기').click();
     await page.waitForTimeout(4000);
     assert.deepEqual((await read(page, lines))[TUESDAY].edits.map((edit) => edit.action), ['숨을 고르고 걸었다.']);
+  }],
+  // Its 다짐 was deleted since: to be read and copied, while the boxes are for the one shown.
+  ['evening-gone', '/resolution/evening', TUESDAY, async (page) => {
+    await seen(page, 'r0에 대해 쓴 글').waitFor({ timeout: 4000 });
+    await seen(page, saying).waitFor({ timeout: 4000 });
+    await value(page, DID, '');
+    await box(page, DID).fill('숨을 골랐다.');
+    await button(page, '적어 두기').click();
+    await page.waitForTimeout(600);
+    const saved = await lineOf(page, TUESDAY), kept = Object.values(await read(page, drafts));
+    assert.deepEqual([saved.resolutionId, saved.action, kept.map((draft) => draft.action)], ['r1', '숨을 골랐다.', ['r0에 대해 쓴 글']]);
+    await go(page, '/resolution/evening');
+    await value(page, DID, '숨을 골랐다.');
+    await seen(page, 'r0에 대해 쓴 글').waitFor({ timeout: 4000 });
+  }, { storage: { ...storage, [drafts]: left(TUESDAY, { resolutionId: 'r0', action: 'r0에 대해 쓴 글' }) } }],
+  // Deleted while it is being written about.
+  ['evening-deleted', '/resolution/evening', TUESDAY, async (page) => {
+    await box(page, DID).fill('적던 말');
+    await page.evaluate(([key, all]) => window.previewRecordChange(key, all), [insights, rows.slice(1)]);
+    await seen(page, '적던 말').waitFor({ timeout: 4000 });
+    assert.equal(await button(page, '적어 두기').count(), 0);
+  }],
+  // Only the mode was switched: the next one opens as new.
+  ['evening-mode', '/', TUESDAY, async (page) => {
+    await button(page, '오늘의 한 줄 적기').click();
+    await seen(page, '마음처럼 안 됐다면, 다음엔 어떻게 할지 적기').click();
+    await box(page, NEXT).waitFor({ timeout: 4000 });
+    await button(page, '닫기').click();
+    await page.waitForTimeout(500);
+    assert.deepEqual(await read(page, drafts) ?? {}, {});
+    await button(page, '오늘의 한 줄 적기').click();
+    await value(page, DID, '');
+  }],
+  // Another page opens over it while it is saved: that one stays, and below it is the saved line.
+  ['evening-covered', '/', TUESDAY, async (page) => {
+    await button(page, '오늘의 한 줄 적기').click();
+    await box(page, DID).fill('숨을 골랐다.');
+    await slowDisk(page, 'resolution-lines', 2500);
+    await button(page, '적어 두기').click();
+    await cover(page, DID);
+    await value(page, DID, '숨을 골랐다.');
+    await button(page, '적어 두기').click();
+    await page.waitForTimeout(4000);
+    assert.equal((await read(page, lines))[TUESDAY].edits.length, 1);
+    assert.deepEqual(await read(page, drafts), {});
   }],
   // Another 다짐 arrives before the first letter: what is shown is what the line is saved for. After it, nothing moves.
   ['evening-arrived', '/resolution/evening', TUESDAY, async (page) => {
@@ -385,8 +441,20 @@ const scenes = [
     await page.waitForTimeout(1500);
     await button(page, '새로 적기').click();
     await value(page, WORDS, '두 번째 글');
+    await box(page, WORDS).fill('두 번째 글에 덧붙임');
     await seen(page, '실행 취소').click();
-    await value(page, WORDS, '작은 것부터\n\n두 번째 글');
+    await value(page, WORDS, '작은 것부터\n\n두 번째 글에 덧붙임');
+  }],
+  ['capture-covered', '/', TUESDAY, async (page) => {
+    await go(page, '/resolution/capture');
+    await box(page, WORDS).fill('걷는 동안은 괜찮다');
+    await slowDisk(page, insights, 2500);
+    await button(page, '저장').click();
+    await cover(page, WORDS);
+    await value(page, WORDS, '');
+    assert.equal(await button(page, '저장').isEnabled(), false);
+    assert.equal((await read(page, insights)).filter((row) => row.text === '걷는 동안은 괜찮다').length, 1);
+    assert.deepEqual(await read(page, drafts), {});
   }],
   ['capture-save', '/resolution/capture?text=' + encodeURIComponent('작은 것부터 하면 된다\nhttps://youtu.be/abc'), TUESDAY, async (page) => {
     await box(page, MEANING).fill('하나만 하자');

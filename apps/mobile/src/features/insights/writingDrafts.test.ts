@@ -5,7 +5,7 @@ import { dayLines, type LineDay, mergeLineDays, type ResolutionLine, writeLine }
 import { recordKeys } from '../sync/records.ts';
 import type { Insight } from './model.ts';
 import {
-  BOX, CAPTURE, type Drafts, EMPTY_NOTE, type EveningPage, eveningPage, lastUnsavedEvening, lostTexts, noteKey, noteOf, otherLines,
+  BOX, CAPTURE, type Drafts, EMPTY_NOTE, type EveningPage, eveningPage, goneFrom, isBlank, lastUnsavedEvening, lostTexts, noteKey, noteOf, otherLines,
   parseDrafts, readNote, sameDraft, targetOf, tidyDrafts, withOldBox,
 } from './writingDraftsModel.ts';
 
@@ -20,7 +20,7 @@ const slot = (page: EveningPage | null) => page?.key.split(':')[2];
 
 test('a draft goes back whole to the 다짐 it was begun for, whatever is chosen by then', () => {
   const page = eveningPage(day, undefined, {}, 'A')!;
-  assert.deepEqual(page, { key: `evening:${day}:new`, left: null, saved: { day, before: null, resolutionId: 'A', situation: '', action: '', kept: true } });
+  assert.deepEqual(page, { key: `evening:${day}:new:A`, left: null, saved: { day, before: null, resolutionId: 'A', situation: '', action: '', kept: true } });
   const drafts = leave(page, { action: 'A에 대해 쓴 글', kept: false });
   for (const active of ['B', undefined]) {
     const again = eveningPage(day, undefined, tidy(drafts), active)!;
@@ -29,6 +29,37 @@ test('a draft goes back whole to the 다짐 it was begun for, whatever is chosen
   assert.equal(eveningPage(day, undefined, {}, undefined), null);
   assert.equal(lastUnsavedEvening(drafts, '2026-12-29'), day);
   assert.equal(lastUnsavedEvening(drafts, day), undefined);
+});
+
+test('an evening without writing is no draft, and one whose 다짐 is gone is text to copy, never saved under it', () => {
+  const page = eveningPage(day, undefined, {}, 'A')!, item = (id: string, kind: Insight['kind'] = 'resolve') => ({ id, kind, text: id, createdAt: '2026-12-01T00:00:00.000Z' });
+  // Only the mode was switched.
+  assert.ok(isBlank({ ...page.saved, kept: false }) && !isBlank({ ...page.saved, action: '글' }));
+  assert.deepEqual(tidy(leave(page, { kept: false })), {});
+  assert.equal(slot(eveningPage(day, undefined, tidy(leave(page, { kept: false })), 'B')), 'new');
+  assert.equal(eveningPage(day, undefined, tidy(leave(page, { kept: false })), 'B')?.saved.resolutionId, 'B');
+
+  const drafts = tidy(leave(page, { situation: '회의', action: 'A에 대해 쓴 글' }));
+  // A deleted, or made a 깨달음.
+  for (const gone of [goneFrom([item('B')]), goneFrom([item('A', 'insight'), item('B')])]) {
+    const next = eveningPage(day, undefined, drafts, 'B', undefined, gone)!;
+    assert.deepEqual([next.left, next.saved.resolutionId], [null, 'B']);
+    assert.deepEqual(lostTexts(drafts, gone).map(([, text]) => text), ['회의\nA에 대해 쓴 글']);
+    assert.equal(lastUnsavedEvening(drafts, '2026-12-29', gone), undefined);
+    assert.equal(eveningPage(day, undefined, drafts, undefined, undefined, gone), null);
+    // What is written for B has a place of its own.
+    const both = leave(next, { action: 'B에 대해 쓴 글' }, drafts);
+    assert.deepEqual([Object.keys(both).length, eveningPage(day, undefined, both, 'B', undefined, gone)?.left?.action], [2, 'B에 대해 쓴 글']);
+  }
+  // The deletion was undone: it opens again.
+  const back = goneFrom([item('A'), item('B')]);
+  assert.deepEqual([eveningPage(day, undefined, drafts, 'B', undefined, back)?.left?.action, lostTexts(drafts, back)], ['A에 대해 쓴 글', []]);
+  // A saved line of the deleted one is not opened by itself in place of today's: it stands among the others.
+  const line = row('a', 'A', '하나'), gone = goneFrom([item('B')]), fresh = eveningPage(day, line, {}, 'B', undefined, gone)!;
+  assert.deepEqual([slot(fresh), fresh.saved.resolutionId, otherLines(line, fresh).length], ['new', 'B', 1]);
+  // Correcting that line goes on, and nothing of it is lost.
+  const edit = leave(eveningPage(day, line, {}, 'B', 'a', gone)!, { action: '고치던 글' });
+  assert.deepEqual([eveningPage(day, line, edit, 'B', undefined, gone)?.left?.action, lostTexts(edit, gone)], ['고치던 글', []]);
 });
 
 test('an emptied blank is still empty the next time', () => {
