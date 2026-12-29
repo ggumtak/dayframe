@@ -18,7 +18,8 @@ const rows = [
   { id: 'r2', kind: 'resolve', text: '먼저 듣고 나중에 말하기', createdAt: chosen },
   { id: 'i1', kind: 'insight', text: '걸으면 생각이 정리된다.', createdAt: chosen },
 ];
-const line = (situation, action, kept = true) => ({ resolutionId: 'r1', situation, action, kept, at: chosen });
+let edits = 0;
+const line = (situation, action, kept = true, resolutionId = 'r1') => ({ edits: [{ id: 'e' + ++edits, resolutionId, situation, action, kept, at: chosen }] });
 const week = {
   '2026-12-22': line('일이 한꺼번에 몰렸을', '하나씩 적고 시작했다.'), '2026-12-25': line('비교하는 마음이 들었을', '물 한 잔 마시고 쉬기', false),
   '2026-12-28': line('답장이 늦게 왔을', '하던 일을 계속했다.'),
@@ -36,9 +37,23 @@ const value = async (page, label, text) => {
 };
 const restart = async (page) => { await page.reload({ waitUntil: 'load' }); await page.waitForTimeout(1500); };
 const WHEN = '필요했던 순간', DID = '내가 한 일', NEXT = '다음에 할 일', WORDS = '마음에 남은 말', MOMENT = '그때 나는', MEANING = '내 말로 풀면';
-const lineOf = async (page, day) => (await read(page, lines))[day];
+const lineOf = async (page, day) => (await read(page, lines))[day].edits.at(-1);
+const both = { ...week, '2026-12-28': { edits: [...week['2026-12-28'].edits, ...line('회의가 길어졌을', '끝까지 들었다.', true, 'r2').edits] } };
+const LONG = '긴 글이에요. '.repeat(300).trim();
+
+// Counts how often the whole record of the evenings is parsed: once by the sync, and again when a screen reads it.
+const account = { ...storage, 'dayframe-account': USER_ID };
+const counted = rpc + releases + `;(() => { const parse = JSON.parse; window.linesRead = 0;
+  JSON.parse = (text, ...rest) => { if (typeof text === 'string' && text.startsWith('{"2026-12-22"')) window.linesRead += 1; return parse(text, ...rest); }; })();`;
+const readsLines = (count) => async (page) => {
+  await page.waitForTimeout(1500);
+  assert.equal(await page.evaluate(() => window.linesRead), count);
+};
 
 const scenes = [
+  // Without a 다짐 할 일 never reads them.
+  ['card-none', '/', TUESDAY, readsLines(1), { initScript: counted, storage: { ...account, [marker]: JSON.stringify({ id: null, at: chosen }) } }],
+  ['card-read', '/', TUESDAY, readsLines(2), { initScript: counted, storage: account }],
   ['card', '/', TUESDAY, async (page) => {
     await seen(page, '답장이 늦게 왔을 때, 나는 하던 일을 계속했다.').waitFor({ timeout: 4000 });
     await button(page, '오늘의 한 줄 적기').waitFor({ timeout: 4000 });
@@ -87,11 +102,55 @@ const scenes = [
     await value(page, WHEN, '');
     assert.equal((await lineOf(page, '2026-12-27')).situation, '말이 빨라졌을');
     assert.equal(await page.getByText(/적던 한 줄이 남아 있어요/).filter({ visible: true }).count(), 0);
-  }, { storage: { ...storage, [drafts]: JSON.stringify({ 'evening:2026-12-27:situation': { from: '', text: '말이 빨라졌을' } }) } }],
+  }, { storage: { ...storage, [drafts]: JSON.stringify({ 'evening:2026-12-27:new:situation': { from: '', text: '말이 빨라졌을' } }) } }],
   ['evening-past', '/resolution/evening?day=2026-12-25', TUESDAY, async (page) => {
     await seen(page, '그날, 이 말이 필요했던 순간은?').waitFor({ timeout: 4000 });
     await value(page, NEXT, '물 한 잔 마시고 쉬기');
   }],
+  // The disk takes nothing: the text stays on the screen and in its draft, and the next press saves it.
+  ['evening-full', '/resolution/evening', TUESDAY, async (page) => {
+    await box(page, DID).fill('숨을 골랐다.');
+    await page.waitForTimeout(1200);
+    await page.evaluate(() => { window.realSet = Storage.prototype.setItem; Storage.prototype.setItem = () => { throw new Error('full'); }; });
+    await button(page, '적어 두기').click();
+    await page.getByText(/기기에 저장하지 못했어요/).filter({ visible: true }).first().waitFor({ timeout: 4000 });
+    await value(page, DID, '숨을 골랐다.');
+    assert.equal(Object.keys(await read(page, drafts)).filter((key) => key.endsWith(':action')).length, 1);
+    assert.equal((await read(page, lines))[TUESDAY], undefined);
+    await page.evaluate(() => { Storage.prototype.setItem = window.realSet; });
+    await button(page, '적어 두기').click();
+    await page.waitForTimeout(800);
+    assert.equal((await lineOf(page, TUESDAY)).action, '숨을 골랐다.');
+    assert.deepEqual(await read(page, drafts), {});
+  }],
+  // Two lines of one day, for two 다짐: each opens as itself, and a change stays on its own.
+  ['evening-two', '/resolution/evening?day=2026-12-28', TUESDAY, async (page) => {
+    await value(page, DID, '하던 일을 계속했다.');
+    await page.getByText('회의가 길어졌을 때, 나는 끝까지 들었다.').filter({ visible: true }).click();
+    await value(page, DID, '끝까지 들었다.');
+    await box(page, DID).fill('끝까지 듣고 적었다.');
+    await button(page, '적어 두기').click();
+    await page.waitForTimeout(600);
+    const { edits: now } = (await read(page, lines))['2026-12-28'];
+    assert.deepEqual(now.map((row) => [row.resolutionId, row.action]).sort(), [['r1', '하던 일을 계속했다.'], ['r2', '끝까지 듣고 적었다.']]);
+  }, { storage: { ...storage, [lines]: JSON.stringify(both) } }],
+  ['evening-two-shown', '/resolution/evening?day=2026-12-28', TUESDAY, (page) => seen(page, '이날 쓴 다른 한 줄').waitFor({ timeout: 4000 }),
+    { storage: { ...storage, [lines]: JSON.stringify(both) } }],
+  // Begun for the 다짐 of that time: another one chosen since does not get it.
+  ['evening-switched', '/resolution/evening', TUESDAY, async (page) => {
+    await box(page, DID).fill('숨을 골랐다.');
+    await page.waitForTimeout(1200);
+    await page.evaluate(([key, other]) => localStorage.setItem(key, other), [marker, JSON.stringify({ id: 'r2', at: '2026-12-29T02:00:00.000Z' })]);
+    await restart(page);
+    await value(page, DID, '숨을 골랐다.');
+    await seen(page, saying).waitFor({ timeout: 4000 });
+    await button(page, '적어 두기').click();
+    await page.waitForTimeout(600);
+    assert.equal((await lineOf(page, TUESDAY)).resolutionId, 'r1');
+  }],
+  // A day that another day start put ahead of today still opens as itself.
+  ['evening-ahead', '/resolution/evening?day=2026-12-30', TUESDAY, (page) => value(page, DID, '늦게까지 버텼다.'),
+    { storage: { ...storage, [lines]: JSON.stringify({ ...week, '2026-12-30': line('', '늦게까지 버텼다.') }) } }],
   // Emptied and brought back.
   ['evening-clear', '/resolution/evening?day=2026-12-28', TUESDAY, async (page) => {
     await value(page, DID, '하던 일을 계속했다.');
@@ -99,7 +158,7 @@ const scenes = [
     await box(page, DID).fill('');
     await button(page, '적어 두기').click();
     await seen(page, '한 줄을 지웠어요.').waitFor({ timeout: 4000 });
-    assert.equal((await lineOf(page, '2026-12-28')).action, '');
+    assert.equal(await lineOf(page, '2026-12-28'), undefined);
     await seen(page, '실행 취소').click();
     await page.waitForTimeout(300);
     assert.equal((await lineOf(page, '2026-12-28')).action, '하던 일을 계속했다.');
@@ -156,6 +215,25 @@ const scenes = [
     await value(page, MOMENT, '점심 먹고 걷다가');
     await seen(page, '적던 글을 다시 불러왔어요.').waitFor({ timeout: 4000 });
     assert.ok(!page.url().includes('text='));
+  }],
+  // Nothing is cut: the whole text stays, and saving waits.
+  ['capture-long', '/resolution/capture', TUESDAY, async (page) => {
+    await box(page, WORDS).fill(LONG);
+    await page.getByText(LONG.length + '/2000자 · 줄이면 저장할 수 있어요').filter({ visible: true }).waitFor({ timeout: 4000 });
+    assert.ok(await button(page, '저장').isDisabled());
+    await page.waitForTimeout(1200);
+    await restart(page);
+    await value(page, WORDS, LONG);
+  }],
+  // Written after 새로 적기: 실행 취소 brings the old text back beside it.
+  ['capture-undo-late', '/resolution/capture', TUESDAY, async (page) => {
+    await box(page, WORDS).fill('예전 글');
+    await page.waitForTimeout(1200);
+    await restart(page);
+    await button(page, '새로 적기').click();
+    await box(page, WORDS).fill('방금 쓴 글');
+    await seen(page, '실행 취소').click();
+    await value(page, WORDS, '예전 글\n\n방금 쓴 글');
   }],
   ['capture-over', '/resolution/capture?text=' + encodeURIComponent('작은 것부터'), TUESDAY, async (page) => {
     await page.waitForTimeout(1500);
@@ -219,7 +297,7 @@ const shot = ([name, path, day, measure, rest = {}], suffix = '', view = {}) => 
   name: 'resolution-' + name + suffix, path, viewport: { width: 360, height: 780 }, initScript: rpc + releases, storage, now: at(day, '21:10'),
   steps: [{ wait: 800 }, { measure }], ...rest, ...view,
 });
-const small = new Set(['card', 'evening-empty', 'evening-missed', 'evening-none', 'sunday-hidden', 'sunday-shown', 'capture-share', 'sheet']);
+const small = new Set(['card', 'evening-two-shown', 'capture-long', 'evening-empty', 'evening-missed', 'evening-none', 'sunday-hidden', 'sunday-shown', 'capture-share', 'sheet']);
 export default [
   ...scenes.map((scene) => shot(scene)),
   ...scenes.filter(([name]) => small.has(name)).map((scene) => shot(scene, '-320-large', { viewport: { width: 320, height: 640 }, initScript: rpc + releases + larger })),
