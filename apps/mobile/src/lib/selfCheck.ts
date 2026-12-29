@@ -9,6 +9,7 @@ import { chipReportLine } from '../features/focus/chipStatus';
 import { parseDone, parseRunState } from '../features/routineRun/plan';
 import { defaultReminderSettings, planReminders, reminderId } from '../features/reminders/plan';
 import { DEFAULT_ACCENT } from '../features/settings/palettes';
+import { holdForSelfCheck } from '../features/widget/accountLeft';
 import { widgetRows } from '../features/widget/items';
 import { colorsFor } from '../theme/tokens';
 import { deviceTimeZone, formatDue, Temporal } from './dates';
@@ -21,6 +22,7 @@ import { analyzeTask, nextOccurrence } from './shared';
  * Korean dates and cross time zones on a real Android runtime before anyone installs it.
  */
 export function runSelfCheck(): void {
+  holdForSelfCheck();
   const checks: Record<string, () => boolean> = {
     parser: () => {
       const { task, tokens } = analyzeTask({

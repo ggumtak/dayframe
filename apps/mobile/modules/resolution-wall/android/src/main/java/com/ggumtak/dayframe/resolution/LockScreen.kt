@@ -119,20 +119,20 @@ internal object LockScreen {
     val state = state(app)
     val wanted = wanted(app, state, now)
     val change = if (asked) WallRules.sentence(wanted) != null else ours(app) && WallRules.outdated(state, wanted)
-      && WallRules.heldUntil(state.tried, wanted, state.retryAt, now) == 0L
+      && !WallRules.gaveUp(state, wanted) && WallRules.heldUntil(state.tried, wanted, state.retryAt, now) == 0L
     if (!change) {
       DayAlarms.plan(app)
       return !asked
     }
     val done = runCatching {
       val size = screen(app)
-      val picture = render(app, WallRules.sentence(wanted), usesPhoto(app), day(now), size.x, size.y)
+      val picture = render(app, WallRules.sentence(wanted), background(app, state) != null, day(now), size.x, size.y)
       try { put(app, picture, wanted, asked) } finally { picture.recycle() }
     }.onFailure { Log.w(TAG, "The lock screen picture was not set", it) }.getOrDefault(false)
     // Read anew: [put] may have noted a picture it could not take down.
     val left = state(app)
     if (!done && (left.on || !asked) && left.drawn != wanted) {
-      val failed = if (left.tried == wanted) left.failed + 1 else 1
+      val failed = if (left.tried == wanted && !asked) left.failed + 1 else 1
       val later = left.copy(tried = wanted, failed = failed, retryAt = WallRules.retryAt(failed, now, TimeZone.getDefault()))
       // Not even that could be written: no alarm before the next morning, or it would come back every minute.
       runCatching { kept.write(app, later) }
@@ -144,9 +144,11 @@ internal object LockScreen {
 
   private fun day(now: Long) = WallRules.pictureDay(now, TimeZone.getDefault())
 
+  private fun background(context: Context, state: Wall) =
+    WallRules.background(state, if (hasPhoto(context)) photoFile(context).lastModified() else null)
+
   /** Names the picture that belongs there now. */
-  private fun wanted(context: Context, state: Wall, now: Long) =
-    WallRules.name(state.text, if (state.photo && hasPhoto(context)) photoFile(context).lastModified() else null, day(now))
+  private fun wanted(context: Context, state: Wall, now: Long) = WallRules.name(state.text, background(context, state), day(now))
 
   private fun put(context: Context, picture: Bitmap, drawn: String, asked: Boolean): Boolean {
     // The owner may have put up a picture of their own while this one was drawn.

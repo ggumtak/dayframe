@@ -84,6 +84,7 @@ const without = (...fields: string[]) => {
 for (const [name, raw] of Object.entries({
   'no end': without('expires_at'), 'no access token': without('access_token'), 'no user': without('user'),
   'a blank user': JSON.stringify({ ...session(3600), user: { id: ' ' } }), 'an end that is no number': JSON.stringify({ ...session(3600), expires_at: null }),
+  'an end of zero': JSON.stringify({ ...session(3600), expires_at: 0 }),
 })) {
   test('a stored session with a gap is kept as it is until the server is asked: ' + name, async () => {
     disk.set(KEY, raw);
@@ -93,6 +94,25 @@ for (const [name, raw] of Object.entries({
     assert.deepEqual([disk.get(KEY), events], [raw, []]);
     now = says(200, session(3600, 'new'));
     assert.equal(await accessToken('me'), 'a.b.c');
+    assert.equal(JSON.parse(disk.get(KEY)).refresh_token, 'new');
+    assert.ok(!events.includes('SIGNED_OUT'));
+  });
+  test('a session with a gap outlasts a long time offline: ' + name, async (t) => {
+    disk.set(KEY, raw);
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: Date.now() });
+    /** Lets the clock run on for so many seconds, with everything that waits for it. */
+    const pass = async (seconds: number) => { for (let i = 0; i < seconds * 2; i++) { t.mock.timers.tick(500); await settle(); } };
+    let now: () => Promise<Response> = offline;
+    const { accessToken, events, asked } = await start(() => now());
+    await pass(40);
+    const given = asked();
+    assert.ok(given > 3, 'the client has tried and given up');
+    // Never a token that is none: the server would turn it away, and the app would take that for a sign-out.
+    const answer = async () => { const token = accessToken('me').then((value) => 'token:' + value, (error) => error.name); await pass(40); return token; };
+    assert.equal(await answer(), 'AuthUnreachable');
+    now = says(200, session(3600, 'new'));
+    await pass(70);
+    assert.equal(await answer(), 'token:a.b.c');
     assert.equal(JSON.parse(disk.get(KEY)).refresh_token, 'new');
     assert.ok(!events.includes('SIGNED_OUT'));
   });

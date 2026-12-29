@@ -22,6 +22,8 @@ internal object WallRules {
   /** The most of a photo held in memory, about 64 MB. */
   const val MAX_PIXELS = 4096L * 4096L
   private val RETRY_MINUTES = intArrayOf(5, 30, 120)
+  /** So often is the same picture offered to Android by itself: at once, after each of the gaps, and on a week of mornings. */
+  const val MAX_TRIES = 11
   private const val LINE_WIDTH = 0.76f
   /** How much of the height the text may take, below the clock and above the notifications. */
   private const val TEXT_HEIGHT = 0.28f
@@ -49,6 +51,18 @@ internal object WallRules {
   fun heldUntil(tried: String?, wanted: String, retryAt: Long, now: Long): Long =
     if (tried == wanted && retryAt > now && retryAt - now <= 25 * 3_600_000L) retryAt else 0L
 
+  /** Android has refused this very picture for a week. It is left at that until another is wanted or the owner asks again. */
+  fun gaveUp(wall: Wall, wanted: String) = wall.tried == wanted && wall.failed >= MAX_TRIES
+
+  /**
+   * The photo the picture stands on, by its number, or null for the wall. `kept`: the one in the app, if any. With the
+   * changes switched off a photo picked since is only being looked at: what takes the sentence off then is drawn on what is
+   * up already, and on the wall if that photo is gone.
+   */
+  fun background(wall: Wall, kept: Long?): Long? =
+    if (wall.on || !wall.text.isNullOrBlank()) kept.takeIf { wall.photo }
+    else kept?.takeIf { wall.drawn?.startsWith("photo $it ") == true }
+
   /** Names a picture by all it is drawn from. The wall has new light every day; the owner's photo stays as they took it. */
   fun name(text: String?, photo: Long?, day: Long) = (if (photo != null) "photo $photo " else "wall $day ") + (text?.takeIf { it.isNotBlank() } ?: "")
 
@@ -67,7 +81,7 @@ internal object WallRules {
 
   /** When a picture of ours is drawn next with the app closed: again soon if it is outdated, else for the wall's new light. */
   fun nextDrawing(wall: Wall, wanted: String, now: Long, zone: TimeZone): Long? = when {
-    outdated(wall, wanted) -> maxOf(now + 60_000L, heldUntil(wall.tried, wanted, wall.retryAt, now))
+    outdated(wall, wanted) && !gaveUp(wall, wanted) -> maxOf(now + 60_000L, heldUntil(wall.tried, wanted, wall.retryAt, now))
     wall.on && sentence(wanted) != null && wanted.startsWith("wall ") -> next(now, NEW_LIGHT_HOUR, zone)
     else -> null
   }
