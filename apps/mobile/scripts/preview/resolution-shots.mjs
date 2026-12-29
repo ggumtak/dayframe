@@ -24,7 +24,8 @@ const week = {
   '2026-12-22': line('일이 한꺼번에 몰렸을', '하나씩 적고 시작했다.'), '2026-12-25': line('비교하는 마음이 들었을', '물 한 잔 마시고 쉬기', false),
   '2026-12-28': line('답장이 늦게 왔을', '하던 일을 계속했다.'),
 };
-const storage = { 'account-sync/mirror-owner': USER_ID, [insights]: JSON.stringify(rows), [lines]: JSON.stringify(week),
+// Signed in before, as on a phone: a first sign-in clears what an earlier account left.
+const storage = { 'dayframe-account': USER_ID, 'account-sync/mirror-owner': USER_ID, [insights]: JSON.stringify(rows), [lines]: JSON.stringify(week),
   [marker]: JSON.stringify({ id: 'r1', at: chosen }) };
 const read = (page, key) => page.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? 'null'), key);
 const seen = (page, text) => page.getByText(text, { exact: true }).filter({ visible: true }).last();
@@ -54,6 +55,13 @@ const lateDrafts = `;(() => { const real = Storage.prototype.getItem;
   Storage.prototype.getItem = function get(key) {
     if (key === '${drafts}' && !window.peek) throw new Error('busy');
     return real.call(this, key); }; })();`;
+const STUCK = '쓰다 둔 글을 아직 못 불러왔지만, 지워지지 않고 그대로 있어요.';
+const stuck = { initScript: rpc + releases + lateDrafts };
+const retry = async (page) => {
+  await page.evaluate(() => { window.peek = true; });
+  await button(page, '다시 시도').click();
+};
+const boxes = (page) => page.getByRole('textbox').filter({ visible: true }).count();
 const frozen = async (page, ...labels) => {
   await page.waitForTimeout(300);
   for (const label of labels) assert.equal(await box(page, label).isEditable(), false, label);
@@ -61,7 +69,6 @@ const frozen = async (page, ...labels) => {
 const LONG = '긴 글이에요. '.repeat(300).trim();
 
 // Counts how often the whole record of the evenings is parsed: once by the sync, and again when a screen reads it.
-const account = { ...storage, 'dayframe-account': USER_ID };
 const counted = rpc + releases + `;(() => { const parse = JSON.parse; window.linesRead = 0;
   JSON.parse = (text, ...rest) => { if (typeof text === 'string' && text.startsWith('{"2026-12-22"')) window.linesRead += 1; return parse(text, ...rest); }; })();`;
 const readsLines = (count) => async (page) => {
@@ -71,8 +78,8 @@ const readsLines = (count) => async (page) => {
 
 const scenes = [
   // Without a 다짐 할 일 never reads them.
-  ['card-none', '/', TUESDAY, readsLines(1), { initScript: counted, storage: { ...account, [marker]: JSON.stringify({ id: null, at: chosen }) } }],
-  ['card-read', '/', TUESDAY, readsLines(2), { initScript: counted, storage: account }],
+  ['card-none', '/', TUESDAY, readsLines(1), { initScript: counted, storage: { ...storage, [marker]: JSON.stringify({ id: null, at: chosen }) } }],
+  ['card-read', '/', TUESDAY, readsLines(2), { initScript: counted }],
   ['card', '/', TUESDAY, async (page) => {
     await seen(page, '답장이 늦게 왔을 때, 나는 하던 일을 계속했다.').waitFor({ timeout: 4000 });
     await button(page, '오늘의 한 줄 적기').waitFor({ timeout: 4000 });
@@ -204,6 +211,57 @@ const scenes = [
     await value(page, DID, '적던 말');
     assert.equal(Object.values(await read(page, drafts))[0].action, '적던 말');
   }, { initScript: rpc + releases + lateDrafts, storage: { ...storage, [drafts]: left(TUESDAY, { action: '적던 말' }) } }],
+  // They stay unreadable: that is said, and 다시 시도 opens the boxes.
+  ['evening-stuck', '/resolution/evening', TUESDAY, async (page) => {
+    await seen(page, STUCK).waitFor({ timeout: 12_000 });
+    assert.equal(await boxes(page), 0);
+  }, { ...stuck, storage: { ...storage, [drafts]: left(TUESDAY, { action: '적던 말' }) } }],
+  ['evening-retry', '/resolution/evening', TUESDAY, async (page) => {
+    await seen(page, STUCK).waitFor({ timeout: 12_000 });
+    await retry(page);
+    await value(page, DID, '적던 말');
+    assert.equal(await page.getByText(STUCK).count(), 0);
+  }, { ...stuck, storage: { ...storage, [drafts]: left(TUESDAY, { action: '적던 말' }) } }],
+  // Opened again while its save still runs: no box until that is settled, then the saved line.
+  ['evening-reopened', '/', TUESDAY, async (page) => {
+    await button(page, '오늘의 한 줄 적기').click();
+    await box(page, DID).fill('숨을 골랐다.');
+    await slowDisk(page, 'resolution-lines', 3000);
+    await button(page, '적어 두기').click();
+    await button(page, '닫기').click();
+    await page.evaluate(() => { history.pushState(null, '', '/resolution/evening'); dispatchEvent(new PopStateEvent('popstate', { state: null })); });
+    await page.waitForTimeout(700);
+    assert.equal(await boxes(page), 0);
+    await box(page, DID).waitFor({ timeout: 6000 });
+    await value(page, DID, '숨을 골랐다.');
+    await box(page, DID).fill('숨을 고르고 걸었다.');
+    await button(page, '적어 두기').click();
+    await page.waitForTimeout(4000);
+    assert.deepEqual((await read(page, lines))[TUESDAY].edits.map((edit) => edit.action), ['숨을 고르고 걸었다.']);
+  }],
+  // Another 다짐 arrives before the first letter: what is shown is what the line is saved for. After it, nothing moves.
+  ['evening-arrived', '/resolution/evening', TUESDAY, async (page) => {
+    const choose = (id, time) => page.evaluate((to) => window.previewRecordChange('dayframe-active-resolution-v1', to), { id, at: `2026-12-29T${time}:00.000Z` });
+    await box(page, DID).waitFor({ timeout: 4000 });
+    await choose('r2', '03:00');
+    await seen(page, rows[1].text).waitFor({ timeout: 6000 });
+    await box(page, DID).fill('끝까지 들었다.');
+    await choose('r1', '04:00');
+    await page.waitForTimeout(2500);
+    await seen(page, rows[1].text).waitFor({ timeout: 1000 });
+    await button(page, '적어 두기').click();
+    await page.waitForTimeout(600);
+    assert.deepEqual([(await lineOf(page, TUESDAY)).resolutionId, (await read(page, marker)).id], ['r2', 'r1']);
+  }],
+  // A stored day that can't be read is never written over: the words wait as a draft.
+  ['evening-damaged', '/resolution/evening', TUESDAY, async (page) => {
+    await box(page, DID).fill('숨을 골랐다.');
+    await button(page, '적어 두기').click();
+    await page.getByText(/기기에 저장하지 못했어요/).filter({ visible: true }).first().waitFor({ timeout: 4000 });
+    await value(page, DID, '숨을 골랐다.');
+    assert.deepEqual((await read(page, lines))[TUESDAY], { edits: [{ id: 'x' }] });
+    assert.equal(Object.values(await read(page, drafts))[0].action, '숨을 골랐다.');
+  }, { storage: { ...storage, [lines]: JSON.stringify({ ...week, [TUESDAY]: { edits: [{ id: 'x' }] } }) } }],
   // A draft no box can take is there to be copied, and the box is free.
   ['evening-lost', '/resolution/evening', TUESDAY, async (page) => {
     await seen(page, '마음이 급했을\n숨을 골랐다.').waitFor({ timeout: 4000 });
@@ -370,6 +428,27 @@ const scenes = [
     assert.equal(await box(page, MOMENT).count(), 0);
     assert.deepEqual(await read(page, drafts), {});
   }],
+  // Left in the box of an older version, with the words of a saved entry: it opens all the same, with its notes.
+  ['box-old', '/diary?section=insight', TUESDAY, async (page) => {
+    await value(page, '깨달음 입력', rows[2].text);
+    await value(page, MOMENT, '창가에서');
+    assert.deepEqual([(await read(page, drafts))['note:box'].text, await read(page, 'dayframe-box-drafts-v1')], [rows[2].text, {}]);
+  }, { storage: { ...storage, 'dayframe-box-drafts-v1': JSON.stringify({ insight: rows[2].text }),
+    [drafts]: JSON.stringify({ 'note:box': { text: '', moment: '창가에서', meaning: '', link: '' } }) } }],
+  // The drafts can't be read: the entries can, and nothing is there to type into.
+  ['box-stuck', '/diary?section=insight', TUESDAY, async (page) => {
+    await seen(page, STUCK).waitFor({ timeout: 12_000 });
+    assert.equal(await page.getByLabel('깨달음 입력', { exact: true }).count(), 0);
+  }, stuck],
+  ['sheet-stuck', '/diary?section=insight&item=r1', TUESDAY, async (page) => {
+    await seen(page, STUCK).waitFor({ timeout: 12_000 });
+    await seen(page, rows[0].moment).waitFor({ timeout: 4000 });
+  }, stuck],
+  ['sheet-retry', '/diary?section=insight&item=r1', TUESDAY, async (page) => {
+    await seen(page, STUCK).waitFor({ timeout: 12_000 });
+    await retry(page);
+    await value(page, MOMENT, rows[0].moment);
+  }, stuck],
   ['box-saving', '/diary?section=insight', TUESDAY, async (page) => {
     await box(page, '깨달음 입력').fill('비 오는 날은 천천히');
     await button(page, '그때의 나도 적기').click();
@@ -380,7 +459,7 @@ const scenes = [
     await page.waitForTimeout(3500);
     await value(page, '깨달음 입력', '');
     assert.equal((await read(page, insights)).at(-1).moment, '창가에서');
-    assert.deepEqual([await read(page, drafts), await read(page, 'dayframe-box-drafts-v1')], [{}, {}]);
+    assert.deepEqual([await read(page, drafts), await read(page, 'dayframe-box-drafts-v1')], [{}, null]);
   }],
   // One entry is still being saved while another is open: that one stays, with its own drafts.
   ['sheet-other', '/diary?section=insight&item=r1', TUESDAY, async (page) => {
@@ -442,8 +521,8 @@ const shot = ([name, path, day, measure, rest = {}], suffix = '', view = {}) => 
   name: 'resolution-' + name + suffix, path, viewport: { width: 360, height: 780 }, initScript: rpc + releases, storage, now: at(day, '21:10'),
   steps: [{ wait: 800 }, { measure }], ...rest, ...view,
 });
-const small = new Set(['card', 'evening-lost', 'evening-two-shown', 'capture-long', 'evening-empty', 'evening-missed', 'evening-none', 'sunday-hidden', 'sunday-shown', 'capture-share', 'sheet']);
+const small = new Set(['card', 'evening-lost', 'evening-two-shown', 'capture-long', 'evening-empty', 'evening-missed', 'evening-none', 'sunday-hidden', 'sunday-shown', 'capture-share', 'sheet', 'evening-stuck', 'sheet-stuck']);
 export default [
   ...scenes.map((scene) => shot(scene)),
-  ...scenes.filter(([name]) => small.has(name)).map((scene) => shot(scene, '-320-large', { viewport: { width: 320, height: 640 }, initScript: rpc + releases + larger })),
+  ...scenes.filter(([name]) => small.has(name)).map((scene) => shot(scene, '-320-large', { viewport: { width: 320, height: 640 }, initScript: (scene[4]?.initScript ?? rpc + releases) + larger })),
 ];
