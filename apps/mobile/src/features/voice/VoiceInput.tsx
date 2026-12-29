@@ -22,6 +22,8 @@ export function VoiceButton({ target, disabled, style }: { target: VoiceTarget; 
   const canDownload = useVoiceState(target, (state) => state.canDownload);
   const listening = phase === 'listening';
   const on = phase === 'starting' || listening || phase === 'finishing';
+  // What is on can always be stopped.
+  const off = phase === 'finishing' || (!!disabled && !on);
   const beat = useSharedValue(0);
   useEffect(() => {
     if (!listening || reduced) return;
@@ -42,15 +44,15 @@ export function VoiceButton({ target, disabled, style }: { target: VoiceTarget; 
         ) : null}
         <Pressable
           accessibilityRole="button" accessibilityLabel={on ? voiceCopy.stop : voiceCopy.start}
-          accessibilityState={{ disabled: !!disabled || phase === 'finishing', busy: phase === 'starting' || phase === 'finishing', selected: listening }}
-          disabled={disabled || phase === 'finishing'}
+          accessibilityState={{ disabled: off, busy: phase === 'starting' || phase === 'finishing', selected: listening }}
+          disabled={off}
           onPress={() => {
             haptic.light();
             void toggle(target);
           }}
           style={({ pressed }) => [
             styles.button,
-            { backgroundColor: on ? colors.accent : pressed ? colors.border : colors.surfaceMuted, opacity: disabled || phase === 'finishing' ? 0.5 : pressed ? 0.85 : 1 },
+            { backgroundColor: on ? colors.accent : pressed ? colors.border : colors.surfaceMuted, opacity: off ? 0.5 : pressed ? 0.85 : 1 },
           ]}>
           <Icon name={on ? 'square' : 'mic'} size={on ? 18 : 21} color={on ? colors.onAccent : colors.text} />
         </Pressable>
@@ -76,13 +78,18 @@ export function VoiceStrip({ target, style, children }: { target: VoiceTarget; s
   const { width, fontScale } = useWindowDimensions();
   const state = useVoiceState(target, (now) => now);
   if (!voice || !state || state.phase === 'asking') return null;
-  const { phase, shown, note, rest, canUndo, tidy } = state;
-  const { undo, download, other } = voice;
-  const status = phase === 'starting' ? voiceCopy.starting : phase === 'listening' ? voiceCopy.listening : phase === 'finishing' ? voiceCopy.finishing
+  const { phase, shown, holding, note, rest, canUndo, tidy } = state;
+  const { undo, download, other, insertNow } = voice;
+  const status = holding ? voiceCopy.holding : phase === 'starting' ? voiceCopy.starting : phase === 'listening' ? voiceCopy.listening : phase === 'finishing' ? voiceCopy.finishing
     : tidy ? voiceCopy.tidy[tidy] : note ? voiceNotes[note] : canUndo ? voiceCopy.placed : '';
   if (!status) return null;
-  const actions: { label: string; run: () => void }[] = phase !== 'idle' ? []
-    : rest ? [{ label: voiceCopy.copy, run: () => void copySpoken(rest) }]
+  const actions: { label: string; run: () => void }[] = holding ? [{ label: voiceCopy.insertNow, run: insertNow }]
+    : phase !== 'idle' ? []
+    : rest ? [
+      { label: note === 'noUndo' ? voiceCopy.copyBefore : voiceCopy.copy, run: () => void copySpoken(rest) },
+      // The part that did fit may have gone over selected words.
+      ...(canUndo ? [{ label: voiceCopy.undo, run: () => void undo() }] : []),
+    ]
       : tidy === 'tidy' || tidy === 'raw' ? [
         { label: tidy === 'tidy' ? voiceCopy.tidy.toRaw : voiceCopy.tidy.toTidy, run: () => void other() },
         { label: voiceCopy.tidy.remove, run: () => void undo() },

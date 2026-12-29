@@ -37,15 +37,22 @@ export const voice = native && createVoice({
   permission,
   told: async () => await AsyncStorage.getItem(TOLD_KEY).catch(() => null) === '1',
   setTold: () => { void AsyncStorage.setItem(TOLD_KEY, '1').catch(() => {}); },
-  hold: () => {
-    const closed = noteOpen();
-    activateKeepAwakeAsync(AWAKE).catch(() => {});
-    return () => {
-      closed();
-      deactivateKeepAwake(AWAKE).catch(() => {});
+  front: () => new Promise((done) => {
+    if (AppState.currentState === 'active') return done(true);
+    const end = (now: boolean) => {
+      clearTimeout(timer);
+      change.remove();
+      done(now);
     };
+    const change = AppState.addEventListener('change', (now) => { if (now === 'active') end(true); });
+    const timer = setTimeout(end, 3000, false);
+  }),
+  hold: noteOpen,
+  awake: () => {
+    activateKeepAwakeAsync(AWAKE).catch(() => {});
+    return () => { deactivateKeepAwake(AWAKE).catch(() => {}); };
   },
-  lost: (words) => showToast(voiceCopy.left, { actionLabel: voiceCopy.copy, onAction: () => void copySpoken(words) }),
+  lost: (words, unsent) => showToast(unsent ? voiceCopy.unsent : voiceCopy.left, { actionLabel: voiceCopy.copy, onAction: () => void copySpoken(words) }),
   after: (ms, run) => {
     const timer = setTimeout(run, ms);
     return () => clearTimeout(timer);
@@ -60,27 +67,39 @@ function tagOf(input: TextInputInstance | null): number | null {
   return Platform.OS === 'web' ? input as unknown as number : findNodeHandle(input) ?? null;
 }
 
+interface VoiceOptions extends Pick<VoiceTarget, 'tidy' | 'write' | 'unsent'> { max?: number; active?: boolean; of?: string }
+
 /**
  * Lets a text box be spoken into: give the result to a `VoiceButton` beside the box and a `VoiceStrip` above or below it.
  * The words arrive in the box like typed ones, through its own `onChangeText`; `max` is its `maxLength`. `field` may
  * also be a function, for a screen with several boxes. Listening ends when the component goes away; `active: false` ends it
- * when the screen is left behind. With `tidy` the words of a dictation are tidied once it is over; such a box calls
- * `voice.typed()` in its `onChangeText`.
+ * when the screen is left behind or the box closed, and so does another `of`, what the box writes for. With `tidy` the
+ * words of a dictation are tidied once it is over; such a box calls `voice.typed()` in its `onChangeText`. A box that
+ * loses its text with its screen gives `unsent`, and calls `voice.done()` when that was sent.
  */
-export function useVoice(field: RefObject<TextInputInstance | null> | (() => TextInputInstance | null), { max, active = true, tidy }: { max?: number; active?: boolean; tidy?: VoiceTarget['tidy'] } = {}): VoiceTarget {
-  const box = useRef({ field, max, tidy });
-  useEffect(() => { box.current = { field, max, tidy }; });
+export function useVoice(field: RefObject<TextInputInstance | null> | (() => TextInputInstance | null), { active = true, of, ...rest }: VoiceOptions = {}): VoiceTarget {
+  const box = useRef({ field, ...rest });
+  useEffect(() => { box.current = { field, ...rest }; });
+  const keeps = !rest.unsent;
   const target = useMemo<VoiceTarget>(() => ({
     field: () => {
       const { field: input } = box.current;
       return tagOf(typeof input === 'function' ? input() : input.current);
     },
     max: () => box.current.max,
-    tidy: (spoken, signal) => box.current.tidy?.(spoken, signal) ?? null,
-  }), []);
+    tidy: async () => await box.current.tidy?.() ?? null,
+    write: (spoken) => box.current.write?.(spoken) ?? spoken,
+    ...(keeps ? {} : { unsent: () => box.current.unsent?.() ?? '' }),
+  }), [keeps]);
   useEffect(() => { if (!active) voice?.stopFor(target); }, [active, target]);
+  useEffect(() => () => { void voice?.settle(target); }, [of, target]);
   useEffect(() => () => voice?.leave(target), [target]);
   return target;
+}
+
+/** The words said for this box are not wanted any more: what it was for is being deleted. */
+export function dropSpeech(target: VoiceTarget, input: TextInputInstance | null | undefined): void {
+  voice?.drop(target, tagOf(input ?? null));
 }
 
 const nothing = () => () => {};
@@ -91,6 +110,9 @@ export function useVoiceState<T>(target: VoiceTarget, select: (state: VoiceState
   const read = () => voice ? select(voice.get(target)) : NONE;
   return useSyncExternalStore(voice?.subscribe ?? nothing, read, read);
 }
+
+/** The same for a key or a call that may be ahead of the screen. */
+export const voiceBusy = (target: VoiceTarget): boolean => !!voice && voice.get(target).phase !== 'idle';
 
 /** While the words are still coming a box is not sent or saved by its button: the last ones would be left behind. */
 export function useVoiceBusy(target: VoiceTarget): boolean {

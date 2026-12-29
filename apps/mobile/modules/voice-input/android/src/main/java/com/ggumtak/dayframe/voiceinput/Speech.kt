@@ -23,12 +23,19 @@ internal class Speech(private val now: () -> Long) {
   var stopping: End? = null
     private set
   private var heard = false
+  /** A sound that may be a voice. Noise makes these too. */
   private var lastHeard = now()
+  private var lastWords = now()
+  private var empty = 0
   private var partStarted = 0L
+  private var spoken = false
   private var short = 0
   private var failures = 0
 
-  fun partBegins() { partStarted = now() }
+  fun partBegins() {
+    partStarted = now()
+    spoken = false
+  }
 
   fun voice() { lastHeard = now() }
 
@@ -52,18 +59,26 @@ internal class Speech(private val now: () -> Long) {
   private fun heardSomething() {
     heard = true
     lastHeard = now()
+    lastWords = lastHeard
+    spoken = true
+    empty = 0
     short = 0
     failures = 0
   }
 
   fun stop(end: End) { if (stopping == null) stopping = end }
 
-  fun quiet() = now() - lastHeard >= if (heard) QUIET_MS else NOTHING_MS
+  /** Sounds without a word put the end off only so far. */
+  fun quiet(): Boolean {
+    val limit = if (heard) QUIET_MS else NOTHING_MS
+    return now() - lastHeard >= limit || now() - lastWords >= limit + NOISE_MS
+  }
 
   /** After a part that ended in the usual way: with words, or because nobody spoke. */
   fun afterPart(): Next {
     stopping?.let { return Next.Done(it) }
-    if (quiet()) return Next.Done(End.QUIET)
+    if (!spoken) empty++
+    if (quiet() || empty > MAX_EMPTY) return Next.Done(End.QUIET)
     // A recogniser that gives up at once must not be started for ever.
     if (now() - partStarted < SHORT_MS) short++ else short = 0
     if (short > MAX_SHORT) return Next.Done(End.BUSY)
@@ -90,6 +105,9 @@ internal class Speech(private val now: () -> Long) {
     /** A long silence ends it. Shorter while nothing was said at all: likely a tap by mistake. */
     const val QUIET_MS = 60_000L
     const val NOTHING_MS = 20_000L
+    const val NOISE_MS = 20_000L
+    /** Parts in a row without a word. */
+    const val MAX_EMPTY = 25
     private const val SHORT_MS = 700L
     private const val MAX_SHORT = 4
     private const val MAX_FAILURES = 2

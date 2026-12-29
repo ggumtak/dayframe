@@ -82,4 +82,38 @@ class SpeechTest {
     speech.stop(End.QUIET)
     assertEquals(Next.Done(End.STOPPED), speech.afterError(5))
   }
+
+  /** A sound every two seconds that is no word. */
+  private fun noise(): Next {
+    speech.partBegins()
+    time += 500
+    speech.voice()
+    time += 1500
+    speech.result(null)
+    return speech.afterError(7)
+  }
+
+  @Test fun `noise without a word does not keep it on for ever`() {
+    while (noise() is Next.Again) assertTrue(time < 100_000)
+    assertTrue(time in 38_000..42_000)
+  }
+
+  @Test fun `noise after words ends it too, and words start the count again`() {
+    speech.partial("네")
+    repeat(20) { assertTrue(noise() is Next.Again) }
+    speech.partBegins()
+    speech.partial("응")
+    val from = time
+    while (noise() is Next.Again) assertTrue(time < from + 100_000)
+    assertTrue(time - from in 50_000..80_000)
+  }
+
+  @Test fun `long parts of noise end by the clock`() {
+    speech.partial("네")
+    time = 79_000
+    speech.voice()
+    assertTrue(!speech.quiet())
+    time = 80_000
+    assertTrue(speech.quiet())
+  }
 }

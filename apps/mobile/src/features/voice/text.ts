@@ -48,19 +48,58 @@ export function changeBetween(before: string, after: string): Change {
   return { start, end: before.length - same, insert: after.slice(start, after.length - same) };
 }
 
-/** The spoken stretches after somebody typed. What was typed into one is no longer part of it. */
-export function followEdit(before: string, after: string, added: readonly Added[]): Added[] {
-  if (before === after) return [...added];
-  const edit = changeBetween(before, after);
-  const shift = edit.insert.length - (edit.end - edit.start);
+/** The spoken stretches after a change. What was changed inside one is no longer part of it. */
+export function followChange(before: string, change: Change, added: readonly Added[]): Added[] {
+  const shift = change.insert.length - (change.end - change.start);
   return added.flatMap((item) => {
     const end = item.at + item.text.length;
-    if (end <= edit.start) return [item];
-    if (item.at >= edit.end) return [{ ...item, at: item.at + shift }];
-    const left = { ...item, text: before.slice(item.at, edit.start) };
-    const right = { at: edit.end + shift, text: before.slice(edit.end, end), over: left.text ? '' : item.over };
-    return [...(edit.start > item.at ? [left] : []), ...(end > edit.end ? [right] : [])];
+    if (end <= change.start) return [item];
+    if (item.at >= change.end) return [{ ...item, at: item.at + shift }];
+    const left = { ...item, text: before.slice(item.at, Math.max(item.at, change.start)) };
+    const right = { at: change.end + shift, text: before.slice(change.end, end), over: left.text ? '' : item.over };
+    const kept = [...(left.text ? [left] : []), ...(right.text ? [right] : [])];
+    // Spoken words that were deleted still know what they once replaced.
+    return kept.length || change.insert || !item.over ? kept : [{ at: change.start, text: '', over: item.over }];
   });
+}
+
+/** One change of the box as the phone saw it: `removed` at `start` became `inserted`. */
+export interface Edit { start: number; removed: string; inserted: string }
+interface Followed {
+  added: Added[];
+  /** False when the texts alone cannot say which letters were spoken and which were typed. */
+  sure: boolean;
+}
+
+/** `from`: the change is known to lie behind it. */
+function followText(before: string, after: string, added: readonly Added[], from = 0): Followed {
+  if (before === after) return { added: [...added], sure: true };
+  let change = changeBetween(before, after);
+  const found = followChange(before, change, added);
+  if (change.insert && change.end > change.start) return { added: found, sure: true };
+  // "네 " typed before a spoken "네 " looks like the same typed behind it. That matters only if undo would differ.
+  const undone = withoutSpoken(after, found);
+  for (let steps = 0; change.start > from; steps++) {
+    const last = before[change.start - 1];
+    if (last !== (change.insert ? change.insert.at(-1) : before[change.end - 1])) break;
+    change = { start: change.start - 1, end: change.end - 1, insert: change.insert && last + change.insert.slice(0, -1) };
+    if (steps > 100 || withoutSpoken(after, followChange(before, change, added)) !== undone) return { added: found, sure: false };
+  }
+  return { added: found, sure: true };
+}
+
+/** The spoken stretches after somebody typed: by every single change where the phone gave them, or by the two texts. */
+export function follow(before: string, after: string, added: readonly Added[], edits?: readonly Edit[]): Followed {
+  let text = before, now: Followed = { added: [...added], sure: true };
+  for (const { start, removed, inserted } of edits ?? []) {
+    if (text.slice(start, start + removed.length) !== removed) return followText(before, after, added);
+    const next = text.slice(0, start) + inserted + text.slice(start + removed.length);
+    const step = removed && inserted ? followText(text, next, now.added, start)
+      : { added: followChange(text, { start, end: start + removed.length, insert: inserted }, now.added), sure: true };
+    now = { added: step.added, sure: now.sure && step.sure };
+    text = next;
+  }
+  return edits && text === after ? now : followText(before, after, added);
 }
 
 /** The text as it would be without the spoken words. */
@@ -68,4 +107,17 @@ export function withoutSpoken(text: string, added: readonly Added[]): string {
   return [...added].sort((a, b) => b.at - a.at).reduce((left, { at, text: spoken, over }) => (
     left.slice(at, at + spoken.length) === spoken ? left.slice(0, at) + over + left.slice(at + spoken.length) : left
   ), text);
+}
+
+/** `spoken` was put over `start`..`end`. Where that held spoken words already, what those had replaced counts. */
+export function addSpoken(before: string, { start, end, insert }: Change, added: readonly Added[]): Added[] {
+  const under = added.flatMap(({ at, text, over }) => {
+    const last = at + text.length;
+    if (!text) return at > start && at < end ? [{ at: at - start, text, over }] : [];
+    if (last <= start || at >= end) return [];
+    const from = Math.max(at, start), to = Math.min(last, end);
+    return [{ at: from - start, text: before.slice(from, to), over: from === at && to === last ? over : '' }];
+  });
+  return [...followChange(before, { start, end, insert }, added),
+    { at: start, text: insert, over: withoutSpoken(before.slice(start, end), under) }];
 }

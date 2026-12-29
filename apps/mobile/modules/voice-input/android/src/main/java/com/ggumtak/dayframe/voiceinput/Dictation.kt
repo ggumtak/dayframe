@@ -86,6 +86,8 @@ internal class Dictation(
   @SuppressLint("NewApi") // onDevice comes from a check that runs only on 31 and later.
   private fun listen(fresh: Boolean) {
     if (over) return
+    // Never behind another app: the watch below looks only once a second.
+    if (!inFront()) return finish(End.BACKGROUND)
     if (fresh) release()
     try {
       val current = recognizer ?: (if (onDevice) SpeechRecognizer.createOnDeviceSpeechRecognizer(context)

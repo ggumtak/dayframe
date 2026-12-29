@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { type Added, changeBetween, followEdit, joinSpoken, placeSpoken, withoutSpoken } from './text.ts';
+import { type Added, addSpoken, changeBetween, follow, joinSpoken, placeSpoken, withoutSpoken } from './text.ts';
+
+const followEdit = (before: string, after: string, added: readonly Added[]) => follow(before, after, added).added;
 
 /** `|` is the cursor, `[…]` a selection. */
 function say(box: string, words: string, max?: number) {
@@ -102,4 +104,42 @@ test('several parts with typing between them', () => {
   type('제목: ' + text);
   assert.equal(text, '제목: 첫 마디, 손으로 둘째 마디');
   assert.equal(withoutSpoken(text, added), '제목: , 손으로');
+});
+
+test('typing the same letters before the spoken ones: every change is told, or undo is not sure', () => {
+  const said = [{ at: 0, text: '비', over: '원본' }];
+  // As the keyboard does it, letter by letter.
+  const edits = [
+    { start: 0, removed: '', inserted: 'ㅂ' }, { start: 0, removed: 'ㅂ', inserted: '비' }, { start: 1, removed: '', inserted: '밀' },
+    { start: 2, removed: '', inserted: ' ' },
+  ];
+  const told = follow('비', '비밀 비', said, edits);
+  assert.deepEqual([withoutSpoken('비밀 비', told.added), told.sure], ['비밀 원본', true]);
+  assert.equal(follow('비', '비밀 비', said).sure, false);
+  // Changes that do not lead to this text are not used.
+  assert.equal(follow('비', '비밀 비', said, edits.slice(1)).sure, false);
+  assert.equal(follow('내일 치과', '내일 치과 꼭', [{ at: 2, text: ' 치과', over: '' }]).sure, true);
+  assert.equal(follow('네', '네 네', [{ at: 0, text: '네', over: '' }]).sure, false);
+});
+
+test('deleting one of two equal letters', () => {
+  const said = [{ at: 1, text: '네', over: '' }];
+  assert.equal(follow('네네', '네', said).sure, false);
+  assert.deepEqual(follow('네네', '네', said, [{ start: 0, removed: '네', inserted: '' }]), { added: [{ at: 0, text: '네', over: '' }], sure: true });
+});
+
+test('speaking over spoken words: undo brings back what was there before the first', () => {
+  const text = '내일 원본 가기';
+  const first = addSpoken(text, { start: 3, end: 5, insert: '치과' }, []);
+  assert.deepEqual(first, [{ at: 3, text: '치과', over: '원본' }]);
+  const second = addSpoken('내일 치과 가기', { start: 3, end: 5, insert: '병원' }, first);
+  assert.equal(withoutSpoken('내일 병원 가기', second), text);
+  // Over a part of it, with something typed before.
+  const part = addSpoken('내일 치과 가기', { start: 0, end: 4, insert: '모레 병' }, first);
+  assert.equal(withoutSpoken('모레 병과 가기', part), '내일 원본 가기');
+});
+
+test('spoken words deleted by hand still know what they replaced', () => {
+  const { added } = follow('내일 치과 가기', '내일  가기', [{ at: 3, text: '치과', over: '원본' }]);
+  assert.equal(withoutSpoken('내일  가기', added), '내일 원본 가기');
 });
