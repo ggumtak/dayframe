@@ -23,6 +23,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
     return { granted: state.granted, canAskAgain: true };
   };
   export const getAllScheduledNotificationsAsync = async () => state.scheduled;
+  export const getPresentedNotificationsAsync = async () => [];
   export const cancelScheduledNotificationAsync = async id => {
     state.scheduled = state.scheduled.filter(item => item?.identifier !== id);
   };

@@ -28,7 +28,7 @@ export async function syncReminders(
   _extra?: { overrides?: ReminderOverrides; habits?: HabitReminderInfo[]; timeFormat?: TimeFormat; dayStartHour?: number; rewriteDoneOn?: string | null;
     list?: { at: number; known: ReadonlySet<string> } },
 ): Promise<void> {}
-export async function clearReminders(): Promise<boolean> { return true; }
+export async function clearReminders(): Promise<void> {}
 export async function handleReminderAction(_response: unknown): Promise<void> {}
 export function listenForReminders(
   _open: (target: ReminderTarget) => void,

@@ -62,13 +62,13 @@ const fakes = 'data:text/javascript,' + encodeURIComponent(`
   export const nativeBuildVersion = '30800', applicationId = 'app', Platform = { OS: 'android' }, Paths = {}, env = {};
   export class File {}
   export const defineTask = (name, run) => { state.tasks[name] = run; }, registerTaskAsync = async () => {}, setNotificationHandler = nothing;
-  export const registerWidgetTaskHandler = (run) => { state.widget = run; }, widgetTaskHandler = async () => { state.log.push('widget'); }, clearIfSignedOut = async () => {};
+  export const registerWidgetTaskHandler = (run) => { state.widget = run; }, widgetTaskHandler = async () => { state.log.push('widget'); }, clearIfSignedOut = async () => false, renewed = async () => {};
   export const handleReminderAction = async () => { state.log.push('reminder'); }, widgetAlerts = {}, beforeFetch = nothing, scheduleSingleTaskAlert = nothing;
   export const useSyncExternalStore = (listen, now) => { state.cover ??= { listen, now }; };
 `);
 const faked = new Set(['../../../modules/apk-installer', 'expo-application', 'expo-file-system', 'expo-intent-launcher', 'react-native', 'react', '@/lib/env',
   'expo-notifications', 'expo-task-manager', 'react-native-android-widget', '@/features/reminders/fetched', '@/features/reminders/notify',
-  '@/features/widget/events', '@/features/widget/accountLeft', '@/features/widget/render']);
+  '@/features/widget/events', '@/features/widget/accountLeft', '@/features/widget/render', '@/lib/auth']);
 const { state } = await import(fakes);
 let installApk: (file: never, expected?: number | null) => Promise<void>;
 let closing: typeof import('./apkClosing.ts');

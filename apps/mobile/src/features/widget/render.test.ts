@@ -241,23 +241,21 @@ test('an account that leaves takes its whole snapshot and its lock screen with i
     calendar: { '2026-12-29': 2 }, resolution: words('A') });
   state.disk.set('dayframe-widget', mine);
   state.read = breaks('dayframe-widget');
-  assert.deepEqual(await render.leaveAccount(), { wall: true, widgets: true });
+  assert.equal(await render.leaveAccount(), true);
   assert.deepEqual(snapshot(), { signedIn: false, tasks: [] });
   // Each time anew: the launcher may have missed the last one.
   const seen = drawings();
   state.cleared = false;
-  assert.deepEqual(await render.leaveAccount(), { wall: false, widgets: true });
+  assert.equal(await render.leaveAccount(), false);
   assert.equal(seen.Resolution.kind, 'signedOut');
   assert.deepEqual(state.android, [['forget'], ['forget']]);
-  state.draw = () => { throw new Error('launcher'); };
-  assert.equal((await render.leaveAccount()).widgets, false);
 });
 
 test('what an account left on a full disk is shown to nobody, and goes with the next write', async () => {
   state.disk.set('dayframe-widget', JSON.stringify({ signedIn: true, tasks: [row('a')], resolution: words('A') }));
   state.write = breaks('dayframe-widget');
   const seen = drawings();
-  assert.equal((await render.leaveAccount()).widgets, false);
+  await render.leaveAccount();
   assert.equal(snapshot().resolution.text, 'A');
   await render.redrawWidgets();
   assert.equal(seen.Resolution.kind, 'signedOut');

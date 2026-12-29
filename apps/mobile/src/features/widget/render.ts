@@ -211,14 +211,13 @@ export function drawWidget(name: string, snapshot: WidgetSnapshot, now = Date.no
   }
 }
 
-/** Redraws every placed widget from a snapshot. Widgets not on the home screen cost nothing. False when Android refused one. */
-export async function redrawWidgets(snapshot?: WidgetSnapshot): Promise<boolean> {
+/** Redraws every placed widget from a snapshot. Widgets not on the home screen cost nothing. */
+export async function redrawWidgets(snapshot?: WidgetSnapshot): Promise<void> {
   const [current, prefs] = await Promise.all([snapshot ?? shown(), readWidgetPrefs()]);
-  if (!current) return false;
+  if (!current) return;
   syncOverlayAccent(prefs.accent);
-  const drawn = await Promise.all(Object.values(WIDGETS).map((widgetName) =>
-    requestWidgetUpdate({ widgetName, renderWidget: () => drawWidget(widgetName, current, Date.now(), prefs) }).then(() => true, () => false)));
-  return drawn.every(Boolean);
+  await Promise.all(Object.values(WIDGETS).map((widgetName) =>
+    requestWidgetUpdate({ widgetName, renderWidget: () => drawWidget(widgetName, current, Date.now(), prefs) }).catch(() => {})));
 }
 
 // Each change reads the newest snapshot only after the one before it is written, so the app's saves and
@@ -297,23 +296,22 @@ export async function saveWidget(
 }
 
 /**
- * Signed out, or another account: nothing of the last one stays on the widgets or the lock screen. Says of both whether
- * that is certain; doing it again tries again. See `accountLeft`, which every caller goes through.
+ * Signed out, or another account: nothing of the last one stays on the widgets or the lock screen. False when the lock
+ * screen may still show it; doing it again tries again. See `accountLeft`, which every caller goes through.
  */
-export async function leaveAccount(): Promise<{ wall: boolean; widgets: boolean }> {
+export async function leaveAccount(): Promise<boolean> {
   // A list still on its way for that account is not put over this (see `fetched`).
   edits += 1;
   departures += 1;
   stale = true;
   // Without a look at what was there: a disk that cannot be read must not keep it on the home screen.
   const clearing = queue.then(async () => {
-    const written = await writeSnapshot(SIGNED_OUT_SNAPSHOT).then(() => true, () => false);
-    if (written) stale = false;
-    return await redrawWidgets(SIGNED_OUT_SNAPSHOT) && written;
+    await writeSnapshot(SIGNED_OUT_SNAPSHOT).then(() => { stale = false; }, () => {});
+    await redrawWidgets(SIGNED_OUT_SNAPSHOT);
   });
   queue = clearing.catch(() => {});
-  const [wall, widgets] = await Promise.all([resolutionWall?.forget().catch(() => false) ?? true, clearing.catch(() => false)]);
-  return { wall, widgets };
+  const [wall] = await Promise.all([resolutionWall?.forget().catch(() => false) ?? true, queue]);
+  return wall;
 }
 
 /** An account is signed in, whether or not its lists can be loaded now. */
@@ -329,9 +327,9 @@ export async function saveResolution(resolution: WidgetResolution | null): Promi
 
 /** Applies a completion or reschedule made outside the app to the widgets. */
 export async function widgetTaskChanged(taskId: string, task: Task | null, completedAt?: string): Promise<void> {
+  const { update, left } = tapping();
   const prefs = await readWidgetPrefs();
   const completedOnDate = completedAt ? logicalToday(deviceTimeZone(), prefs.dayStartHour, Temporal.Instant.from(completedAt)).toString() : undefined;
-  const { update, left } = tapping();
   const snapshot = await update((current) => withTask(current, taskId, task, { completedOnDate }));
   if (left()) return;
   const running = snapshot?.focus?.running;
@@ -347,6 +345,7 @@ export async function widgetTaskChanged(taskId: string, task: Task | null, compl
 export async function widgetHabitChanged(
   habitId: string, date: string, todayCount: number, progressOf: (startOfWeek: StartOfWeek) => number,
 ): Promise<void> {
+  const { update } = tapping();
   const progress = progressOf((await readWidgetPrefs()).startOfWeek);
   await update((snapshot) => ({
     ...snapshot,
@@ -428,10 +427,10 @@ async function fetched(snapshot: WidgetSnapshot | null, includeHabits = false, a
       const activeHabits = ordered.filter((h) => habitApplies(habitMeta[h.id]?.days, kindOn(h), activeDayKindIds));
       const logsList = await timeout(Promise.all(activeHabits.map((h) => api.recentHabitLogs(h.id, 35).catch(() => null))));
       // A habit skipped or rested today, or not set for today's weekday, is off 오늘's list and the widget (schedule.ts).
-      freshHabits = activeHabits.flatMap((habit, idx) => {
+      // A failed read says nothing about its habit, so the rows stay as they were.
+      freshHabits = logsList.includes(null) ? undefined : activeHabits.flatMap((habit, idx) => {
         const d = logicalToday(habit.timezone, prefs.dayStartHour).toString();
-        const logs = logsList[idx];
-        if (!logs) return []; // A failed read cannot supply a zero for the widget's next check-in.
+        const logs = logsList[idx]!;
         const log = logs.find((l) => l.log_date === d);
         if (!showsToday(habitDayStatus(habit, habitMeta[habit.id], log, d, kindOn(habit), activeDayKindIds))) return [];
         return [{
@@ -642,7 +641,7 @@ async function startFocus(minutes: number): Promise<void> {
   if (left()) return;
   setFocusSessionMod(EMPTY_SESSION_MOD);
   await recordStorage.removeItem(FOCUS_MOD_KEY).catch(() => {});
-  await startClosedFocus({ id, startedAt, plannedSeconds: minutes * 60, going: () => endedFocus !== id }).catch(() => {});
+  await startClosedFocus({ id, startedAt, plannedSeconds: minutes * 60, going: () => endedFocus !== id && !left() }).catch(() => {});
   // A break alert the app scheduled for an earlier round has nothing to announce now.
   await cancelAlert('rest');
   await scheduleAlert('focus', Date.parse(startedAt) + minutes * 60_000, `집중 ${minutes}분 완료`, `${minutes >= 50 ? 10 : 5}분 쉬어 가세요.`);
@@ -713,7 +712,7 @@ async function extendFocus(id: string, addSeconds: number): Promise<void> {
       linked: running.taskId ? { kind: 'task', id: running.taskId } : running.habitId ? { kind: 'habit', id: running.habitId } : null,
       nameOf: target => (target?.kind === 'task' ? current.tasks.find(task => task.id === target.id)?.title
         : current.habits?.find(habit => habit.id === target?.id)?.name),
-      going: () => endedFocus !== running.id,
+      going: () => endedFocus !== running.id && !left(),
     };
     return { ...current, notice: null, focus: { ...current.focus!, running: { ...running, plannedSeconds } } };
   });
@@ -1205,7 +1204,7 @@ async function completeWidgetTask(id: string, occurrence: string, prefs: WidgetR
   }
   await cancelOccurrence(id, occurrence);
   // A repeat counted from its completion has only now a next date.
-  if (outcome.status === 'done' && outcome.task?.recurrence_mode === 'completion') await widgetAlerts.forTask?.(outcome.task).catch(() => {});
+  if (!left() && outcome.status === 'done' && outcome.task?.recurrence_mode === 'completion') await widgetAlerts.forTask?.(outcome.task).catch(() => {});
   externalChange();
 }
 

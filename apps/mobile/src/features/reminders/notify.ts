@@ -60,10 +60,10 @@ export function sameAlertsSince(): () => boolean {
 }
 
 /** Serializes reminder sync and clear operations so overlapping calls never race or wipe each other's alerts. */
-function enqueueSync<T>(run: (epoch: number) => Promise<T>): Promise<T> {
+function enqueueSync(run: (epoch: number) => Promise<void>): Promise<void> {
   const epoch = ++syncEpoch;
   const next = syncQueue.then(() => run(epoch));
-  syncQueue = next.then(() => {}, () => {});
+  syncQueue = next.catch(() => {});
   return next;
 }
 
@@ -370,17 +370,22 @@ export function syncFetchedReminders(
   return next;
 }
 
-/** Withdraws every task, habit, diary and briefing alert on sign-out. False when one may be left. */
-export function clearReminders(): Promise<boolean> {
+/** Every task, habit, diary and briefing alert, and the ones that say a button of theirs did not work. */
+const isReminder = (request: Notifications.NotificationRequest | undefined) => typeof request?.identifier === 'string'
+  && ([REMINDER_PREFIX, SNOOZE_PREFIX, HABIT_PREFIX, HABIT_SNOOZE_PREFIX, BRIEFING_PREFIX, REWRITE_PREFIX].some((prefix) => request.identifier.startsWith(prefix))
+    || /^dayframe:\/\/\/(task|habit)\//.test(String(request.content?.data?.url)));
+
+/** Withdraws the alerts on sign-out, those still to come and those on screen. */
+export function clearReminders(): Promise<void> {
   signOuts++;
   return enqueueSync(async () => {
-    const scheduled = await scheduledRequests().catch(() => null);
-    if (!scheduled) return false;
-    const withdrawn = await Promise.all(scheduled
-      .filter((request) => typeof request?.identifier === 'string'
-        && [REMINDER_PREFIX, SNOOZE_PREFIX, HABIT_PREFIX, HABIT_SNOOZE_PREFIX, BRIEFING_PREFIX, REWRITE_PREFIX].some((prefix) => request.identifier.startsWith(prefix)))
-      .map((request) => Notifications.cancelScheduledNotificationAsync(request.identifier).then(() => true, () => false)));
-    return withdrawn.every(Boolean);
+    const scheduled = await scheduledRequests().catch(() => []);
+    await Promise.all(scheduled.filter(isReminder)
+      .map((request) => Notifications.cancelScheduledNotificationAsync(request.identifier).catch(() => {})));
+    // Read last: one of them may have come up meanwhile.
+    const shown = await Notifications.getPresentedNotificationsAsync().catch(() => []);
+    await Promise.all(shown.filter(({ request }) => isReminder(request))
+      .map(({ request }) => Notifications.dismissNotificationAsync(request.identifier).catch(() => {})));
   });
 }
 
@@ -485,7 +490,9 @@ export async function handleReminderAction(response: Response): Promise<void> {
       return;
     }
     await cancelOccurrence(parsed.taskId, parsed.occurrence);
+    if (session !== signOuts) return;
     if (outcome.status === 'done') await scheduleSingleTaskAlert(outcome.task);
+    if (session !== signOuts) return;
     await widgetTaskChanged(parsed.taskId, outcome.task);
     return;
   }
@@ -500,9 +507,11 @@ export async function handleReminderAction(response: Response): Promise<void> {
     return;
   }
   await cancelOccurrence(parsed.taskId, parsed.occurrence);
+  if (session !== signOuts) return;
   // Completion-mode repeating tasks only know their next due date once completed, so schedule it right away.
   if (outcome.status === 'done' && !outcome.task.completed_at && outcome.task.due_at && outcome.task.recurrence_rule) {
     await scheduleSingleTaskAlert(outcome.task);
+    if (session !== signOuts) return;
   }
   await widgetTaskChanged(parsed.taskId, outcome.task, outcome.status === 'done' ? outcome.completedAt : undefined);
 }
@@ -560,6 +569,7 @@ async function logHabitFromAlert(habitId: string, date: string): Promise<void> {
     const next = nextCheckIn(habit, todayCount, progress);
     if (!next.status) return;
     await api.setHabitLog(habitId, date, { status: next.status, count: next.count });
+    if (session !== signOuts) return;
     await widgetHabitChanged(habitId, date, next.count,
       (startOfWeek) => periodProgress(habit, logs, date, startOfWeek) + next.count - todayCount);
   } catch {

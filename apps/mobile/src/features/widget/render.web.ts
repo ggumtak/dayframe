@@ -17,7 +17,7 @@ export async function saveWidget(
     subtaskLabel?: (taskId: string) => string | undefined;
   },
 ): Promise<void> {}
-export async function leaveAccount(): Promise<{ wall: boolean; widgets: boolean }> { return { wall: true, widgets: true }; }
+export async function leaveAccount(): Promise<boolean> { return true; }
 export async function joinAccount(): Promise<void> {}
 export async function saveResolution(_resolution: WidgetResolution | null): Promise<void> {}
 export async function widgetTaskChanged(_taskId: string, _task: Task | null, _completedAt?: string): Promise<void> {}

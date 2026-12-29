@@ -34,11 +34,13 @@ interface SessionValue { account: Account | null; isLoading: boolean; signOut: (
 const SessionContext = createContext<SessionValue>({ account: null, isLoading: true, signOut: async () => {} });
 const ACCOUNT_KEY = 'dayframe-account';
 
-/** The account saved on this device, read without the network. Undefined: that could not be read. */
+/** The account saved on this device, read without the network. Null only without a session; undefined: whose it is cannot be read. */
 async function storedAccount(): Promise<Account | null | undefined> {
   try {
-    const user = JSON.parse((await AsyncStorage.getItem(AUTH_STORAGE_KEY)) ?? 'null')?.user;
-    return typeof user?.id === 'string' ? { id: user.id, email: user.email ?? null } : null;
+    const raw = await AsyncStorage.getItem(AUTH_STORAGE_KEY);
+    if (raw === null) return null;
+    const user = JSON.parse(raw)?.user;
+    return typeof user?.id === 'string' ? { id: user.id, email: user.email ?? null } : undefined;
   } catch {
     return undefined;
   }
@@ -159,7 +161,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     });
 
     const { data } = auth.onAuthStateChange((event, session) => {
-      if (session) apply({ id: session.user.id, email: session.user.email ?? null }, session.user.user_metadata);
+      // One stored without its user belongs to nobody known: that is not a sign-out either.
+      if (session?.user?.id) apply({ id: session.user.id, email: session.user.email ?? null }, session.user.user_metadata);
       else if (event === 'SIGNED_OUT') {
         const version = ++request;
         // Both at once, Android told of the alert first: at the very end of a rest it would still sound.
@@ -174,8 +177,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         trackSessionClaim(cleanup);
         ownership = cleanup.catch(() => {});
         void silenced.catch(() => {});
-        // Not awaited: auth holds its lock during this call, and a tap that the widgets still save may be waiting for it.
-        void accountLeft();
         void cleanup.finally(() => {
           if (!active || version !== request) return;
           settled = true;
