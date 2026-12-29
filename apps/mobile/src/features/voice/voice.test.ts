@@ -37,11 +37,12 @@ function phone(options: { device?: 'ready' | 'downloadable' | 'none'; usual?: bo
       finish: async () => { p.calls.push('finish'); if (p.live) { p.live = false; listener({ id: p.id, type: 'end', text: 'stopped' }); } },
       download: async () => { p.calls.push('download'); return true; },
       readField: async (tag) => { const box = boxes.get(tag); if (!box) throw new Error('gone'); return { ...box }; },
-      replaceInField: async (tag, expected, start, end, insert) => {
+      replaceInField: async (tag, expected, start, end, insert, follow) => {
         const box = boxes.get(tag);
         if (!box || box.text !== expected) return false;
         box.text = box.text.slice(0, start) + insert + box.text.slice(end);
-        box.start = box.end = start + insert.length;
+        if (follow) box.start = box.end = start + insert.length;
+        p.voice?.typed();
         box.composing = false;
         return true;
       },
@@ -237,4 +238,125 @@ test('why it ended is said', async () => {
     await p.say('end', why);
     assert.equal(p.voice.get(t).note, note);
   }
+});
+
+const RAW = '음 지금 세 시고 어 카페에 앉아 있어', TIDY = '지금 세 시고, 카페에 앉아 있어.';
+/** One dictation in a box that is tidied; `answer` ends the wait for the AI. */
+async function dictated(before = '', max?: number) {
+  const p = phone(), box = p.box(before);
+  const asked: { spoken: string; signal: AbortSignal; answer: (text: string) => Promise<void>; fail: () => Promise<void> }[] = [];
+  const t: VoiceTarget = { field: () => 1, max: () => max, tidy: (spoken, signal) => new Promise((done, fail) => {
+    asked.push({ spoken, signal, answer: async (text) => { done(text); await settle(); }, fail: async () => { fail(Error('x')); await settle(); } });
+  }) };
+  const speak = async (words: string, end = 'stopped') => {
+    await p.voice.toggle(t);
+    await p.say('final', words);
+    await p.say('end', end);
+  };
+  const type = async (text: string) => { box.text = text; await p.voice.typed(); await settle(); };
+  return { p, box, t, asked, speak, type, tidy: () => p.voice.get(t).tidy };
+}
+
+test('only the spoken part is tidied, in its place, and one tap goes back and forth', async () => {
+  const d = await dictated('점심.');
+  await d.speak(RAW);
+  assert.deepEqual([d.box.text, d.tidy(), d.asked.map((ask) => ask.spoken)], ['점심. ' + RAW, 'asking', [RAW]]);
+  await d.asked[0].answer(TIDY);
+  assert.equal(d.box.text, '점심. ' + RAW);
+  await d.p.pass(700);
+  assert.deepEqual([d.box.text, d.tidy()], ['점심. ' + TIDY, 'tidy']);
+  await d.p.voice.other();
+  assert.deepEqual([d.box.text, d.tidy()], ['점심. ' + RAW, 'raw']);
+  await d.p.pass(600_000);
+  await d.p.voice.other();
+  assert.deepEqual([d.box.text, d.tidy()], ['점심. ' + TIDY, 'tidy']);
+  await d.type('아침. ' + d.box.text);
+  await d.type(d.box.text + ' 끝');
+  await d.p.voice.undo();
+  assert.equal(d.box.text, '아침. 점심. 끝');
+});
+
+test('typing beside the spoken part goes on, typing in it leaves it alone', async () => {
+  const beside = await dictated();
+  await beside.speak(RAW);
+  await beside.type(RAW + ' 그리고');
+  await beside.asked[0].answer(TIDY);
+  await beside.type(RAW + ' 그리고 비');
+  await beside.p.pass(700);
+  assert.equal(beside.box.text, RAW + ' 그리고 비');
+  await beside.p.pass(700);
+  assert.equal(beside.box.text, TIDY + ' 그리고 비');
+  await beside.type(TIDY.replace('카페', '집') + ' 그리고 비');
+  assert.equal(beside.tidy(), null);
+
+  const inside = await dictated();
+  await inside.speak(RAW);
+  const mine = RAW.replace('카페', '집');
+  await inside.type(mine);
+  assert.deepEqual([inside.tidy(), inside.asked[0].signal.aborted], [null, true]);
+  await inside.asked[0].answer(TIDY);
+  await inside.p.pass(2000);
+  assert.equal(inside.box.text, mine);
+});
+
+test('changed by the owner while the answer waits for a pause', async () => {
+  const d = await dictated();
+  await d.speak(RAW);
+  await d.asked[0].answer(TIDY);
+  d.box.text = RAW.replace('세 시', '네 시');
+  await d.p.pass(700);
+  await d.p.pass(700);
+  assert.deepEqual([d.box.text, d.tidy()], [RAW.replace('세 시', '네 시'), null]);
+});
+
+test('an error, an odd answer, no answer and a full box leave the words as they were said', async () => {
+  for (const end of ['fail', 'odd', 'late'] as const) {
+    const d = await dictated();
+    await d.speak(RAW);
+    if (end === 'fail') await d.asked[0].fail();
+    else if (end === 'odd') await d.asked[0].answer('오늘 하루도 고생 많으셨어요. 푹 쉬세요.');
+    else await d.p.pass(90_000);
+    assert.deepEqual([d.box.text, d.tidy(), d.p.voice.get(d.t).canUndo], [RAW, 'failed', true], end);
+  }
+  const full = await dictated('', RAW.length);
+  await full.speak(RAW);
+  await full.asked[0].answer(RAW);
+  assert.deepEqual([full.box.text, full.tidy()], [RAW, null]);
+});
+
+test('nothing is asked for a few words, a call, words that did not fit, or with the switch off', async () => {
+  const short = await dictated();
+  await short.speak('음 졸려');
+  assert.equal(short.asked.length, 0);
+  const call = await dictated();
+  await call.speak(RAW, 'call');
+  assert.equal(call.asked.length, 0);
+  const full = await dictated('', 12);
+  await full.speak(RAW);
+  assert.equal(full.asked.length, 0);
+  const p = phone(), off: VoiceTarget = { field: () => 1, tidy: () => null };
+  p.box();
+  await p.voice.toggle(off);
+  await p.say('final', RAW);
+  await p.say('end', 'stopped');
+  assert.deepEqual([p.voice.get(off).tidy, p.voice.get(off).canUndo], [null, true]);
+});
+
+test('leaving the screen, the app or the box cancels the request', async () => {
+  for (const go of ['stopFor', 'away', 'leave', 'toggle'] as const) {
+    const d = await dictated();
+    await d.speak(RAW);
+    if (go === 'away') d.p.voice.away();
+    else await d.p.voice[go](d.t);
+    assert.equal(d.asked[0].signal.aborted, true, go);
+    await d.asked[0].answer(TIDY);
+    await d.p.pass(700);
+    assert.equal(d.box.text, RAW, go);
+  }
+  const d = await dictated();
+  await d.p.voice.toggle(d.t);
+  d.p.voice.stopFor(d.t);
+  await d.p.say('final', RAW);
+  await d.p.say('end', 'stopped');
+  assert.deepEqual([d.box.text, d.asked.length], [RAW, 0]);
 });

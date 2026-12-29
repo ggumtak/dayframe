@@ -1,5 +1,6 @@
 import type { VoiceEvent, VoiceInput } from '../../../modules/voice-input';
 import { type Added, changeBetween, followEdit, joinSpoken, placeSpoken, withoutSpoken } from './text.ts';
+import { oneStretch, swapSpoken, tidyFits, worthTidying } from './tidy.ts';
 
 export type VoicePhase = 'idle' | 'asking' | 'starting' | 'listening' | 'finishing';
 export type VoiceNote = 'nothing' | 'quiet' | 'call' | 'network' | 'busy' | 'microphone' | 'other' | 'none' | 'noKorean' | 'noKoreanYet'
@@ -10,7 +11,12 @@ export interface VoiceTarget {
   /** Its React tag, null while it is not on screen. */
   field: () => number | null;
   max?: () => number | undefined;
+  /** Takes the filler out of what was said. Null while it is not wanted. */
+  tidy?: (spoken: string, signal: AbortSignal) => Promise<string> | null;
 }
+
+/** Being tidied, which words are in the box now, or left as they were because it did not work. */
+export type VoiceTidy = 'asking' | 'tidy' | 'raw' | 'failed';
 
 export interface VoiceState {
   phase: VoicePhase;
@@ -22,6 +28,7 @@ export interface VoiceState {
   canUndo: boolean;
   /** While `asking`: Korean can be downloaded, and then the voice stays in the phone. */
   canDownload: boolean;
+  tidy: VoiceTidy | null;
 }
 
 export interface VoiceWorld {
@@ -43,7 +50,8 @@ const LANGUAGE = 'ko-KR';
 const TYPING_MS = 700;
 const NOTE_MS = 20_000;
 const REST_MS = 60_000;
-export const VOICE_IDLE: VoiceState = { phase: 'idle', shown: '', note: null, rest: '', canUndo: false, canDownload: false };
+const TIDY_MS = 90_000;
+export const VOICE_IDLE: VoiceState = { phase: 'idle', shown: '', note: null, rest: '', canUndo: false, canDownload: false, tidy: null };
 
 interface Run {
   id: number;
@@ -61,6 +69,8 @@ interface Run {
   /** The box as it was last seen. */
   known: string;
   atCursor: boolean;
+  /** Its screen was left behind. */
+  left: boolean;
   end: string | null;
   placing: boolean;
   /** Ends a wait for a typing pause. */
@@ -68,6 +78,15 @@ interface Run {
   release: () => void;
   settled: Promise<void>;
   settle: () => void;
+}
+
+/** The words of the last dictation, as long as they can be taken back. */
+interface Put {
+  tag: number;
+  target: VoiceTarget;
+  added: Added[];
+  known: string;
+  words?: { raw: string; tidy: string };
 }
 
 /**
@@ -79,7 +98,9 @@ export function createVoice(world: VoiceWorld) {
   let run: Run | null = null;
   let owner: VoiceTarget | null = null;
   let state = VOICE_IDLE;
-  let last: { tag: number; added: Added[]; known: string } | null = null;
+  let last: Put | null = null;
+  let request: AbortController | null = null;
+  let swapping = false;
   let deviceFailed = false;
   let ids = 0;
   let clearNote = () => {};
@@ -98,6 +119,17 @@ export function createVoice(world: VoiceWorld) {
   function forget() {
     clearNote();
     last = null;
+    request?.abort();
+    request = null;
+  }
+  /** The words are in the box. For a while they can be taken out again. */
+  function placed(target: VoiceTarget, next: Partial<VoiceState>) {
+    show(target, { ...next, canUndo: !!last });
+    clearNote();
+    clearNote = world.after(next.rest ? REST_MS : NOTE_MS, () => {
+      last = null;
+      show(null, {});
+    });
   }
 
   async function begin(target: VoiceTarget) {
@@ -108,7 +140,7 @@ export function createVoice(world: VoiceWorld) {
     const settled = new Promise<void>((done) => { settle = done; });
     const r: Run = {
       id: ++ids, target, tag, phase: 'starting', onDevice: false, sent: false, canDownload: false, partial: '', waiting: '', heard: false, rest: '',
-      added: [], known: '', atCursor: false, end: null, placing: false, wake: () => {}, release: () => {}, settled, settle,
+      added: [], known: '', atCursor: false, left: false, end: null, placing: false, wake: () => {}, release: () => {}, settled, settle,
     };
     run = r;
     draw(r);
@@ -148,14 +180,80 @@ export function createVoice(world: VoiceWorld) {
     if (run !== r) return;
     run = null;
     r.release();
-    last = r.added.length ? r : null;
-    show(r.target, { note: r.rest ? 'full' : note, rest: r.rest, canUndo: !!last });
-    clearNote();
-    clearNote = world.after(r.rest ? REST_MS : NOTE_MS, () => {
-      last = null;
-      show(null, {});
-    });
+    last = r.added.length ? { tag: r.tag, target: r.target, added: r.added, known: r.known } : null;
+    placed(r.target, { note: r.rest ? 'full' : note, rest: r.rest });
     r.settle();
+    if (last && !r.rest && !r.left && !hurried(r) && (!note || note === 'quiet')) void tidyUp(last);
+  }
+
+  async function tidyUp(put: Put) {
+    const raw = oneStretch(put.added)?.text.trim() ?? '';
+    if (!worthTidying(raw)) return;
+    const asking = new AbortController();
+    const answer = put.target.tidy?.(raw, asking.signal);
+    if (!answer) return;
+    request = asking;
+    show(put.target, { canUndo: true, tidy: 'asking' });
+    clearNote();
+    const late = new Promise<string>((done) => { clearNote = world.after(TIDY_MS, () => done('')); });
+    const tidy = (await Promise.race([answer.catch(() => ''), late])).trim();
+    if (request !== asking) return;
+    if (!tidyFits(raw, tidy)) {
+      request = null;
+      asking.abort();
+      return placed(put.target, { tidy: 'failed' });
+    }
+    put.words = { raw, tidy };
+    const done = tidy === raw || await swap(put, raw, tidy, true, () => request === asking);
+    if (request !== asking) return;
+    request = null;
+    if (tidy === raw) placed(put.target, {});
+    else swapped(put, done ? 'tidy' : null);
+  }
+
+  /** Without a time limit: the other words stay one tap away until these are changed. */
+  function swapped(put: Put, tidy: 'tidy' | 'raw' | null) {
+    if (!tidy) forget();
+    clearNote();
+    show(tidy && put.target, tidy ? { canUndo: true, tidy } : {});
+  }
+
+  /** The other words in the place of these. False if the owner has changed them, or the box is gone or full. */
+  async function swap(put: Put, from: string, to: string, wait: boolean, wanted: () => boolean): Promise<boolean> {
+    swapping = true;
+    try {
+      for (let tries = 0; tries < 60; tries++) {
+        const field = await read(put);
+        if (!field || !wanted()) return false;
+        if (wait) {
+          await new Promise<void>((done) => { world.after(TYPING_MS, done); });
+          const later = await read(put);
+          if (!later || !wanted()) return false;
+          if (later.text !== field.text) continue;
+        }
+        const next = swapSpoken(followEdit(put.known, field.text, put.added), from, to);
+        if (!next || field.text.length - from.length + to.length > (put.target.max?.() ?? Infinity)) return false;
+        if (await native.replaceInField(put.tag, field.text, next.start, next.end, to, false).catch(() => false)) {
+          put.added = next.added;
+          put.known = field.text.slice(0, next.start) + to + field.text.slice(next.end);
+          return true;
+        }
+      }
+      return false;
+    } finally {
+      swapping = false;
+    }
+  }
+
+  /** Leaves the words as they are now. */
+  function dropTidy(target: VoiceTarget) {
+    if (run || owner !== target || !state.tidy) return;
+    const asked = !!request;
+    request?.abort();
+    request = null;
+    if (asked) return placed(target, {});
+    forget();
+    show(null, {});
   }
 
   function onEvent(event: VoiceEvent) {
@@ -278,7 +376,36 @@ export function createVoice(world: VoiceWorld) {
       await begin(target);
     },
     /** The screen went away or lost the front. */
-    stopFor(target: VoiceTarget) { if (run?.target === target) stop(); },
+    stopFor(target: VoiceTarget) {
+      if (run?.target !== target) return dropTidy(target);
+      run.left = true;
+      stop();
+    },
+    /** The app left the screen: nothing is sent or waited for behind the owner's back. */
+    away() { if (request && owner) dropTidy(owner); },
+    /** Called by a box with `tidy` for every change of its text: once the spoken words are changed, both versions are done with. */
+    async typed() {
+      const put = last;
+      if (!put || run || swapping || !state.tidy || state.tidy === 'failed') return;
+      const field = await read(put);
+      if (!field || last !== put || swapping || !state.tidy) return;
+      put.added = followEdit(put.known, field.text, put.added);
+      put.known = field.text;
+      const words = put.words && state.tidy !== 'asking' ? put.words[state.tidy === 'tidy' ? 'tidy' : 'raw'] : null;
+      const now = oneStretch(put.added);
+      if (now && (!words || now.text.trim() === words)) return;
+      forget();
+      show(null, {});
+    },
+    /** From the tidy words to those really said, and back. */
+    async other() {
+      const put = last;
+      if (!put?.words || swapping || (state.tidy !== 'tidy' && state.tidy !== 'raw')) return;
+      const { raw, tidy } = put.words;
+      const back = state.tidy === 'tidy';
+      const done = await swap(put, back ? tidy : raw, back ? raw : tidy, false, () => last === put);
+      if (last === put) swapped(put, done ? back ? 'raw' : 'tidy' : null);
+    },
     /** The box is gone for good. */
     leave(target: VoiceTarget) {
       const r = run;

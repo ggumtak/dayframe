@@ -75,6 +75,15 @@ const quick = tap('할 일 빠른 추가');
 const box = { ...base, path: '/' };
 const note = (name, why, text, heard) => ({ ...box, name, steps: [quick, start, say('ready'), ...(heard ? [say('final', heard)] : []), say('end', why), { expectText: text }] });
 
+const RAW = '음 지금 세 시고 어 카페에 앉아 있어', TIDY = '지금 세 시고 카페에 앉아 있어.', DIARY = '관찰일기 본문';
+const ask = 'AI에 보내서 다듬기';
+const said = text => [start, say('ready'), { expectText: ask }, { wait: 200 }, snap('switch'), say('final', text), stop, say('end', 'stopped')];
+/** The diary with a saved key: the spoken part is tidied. */
+const toDiary = [...ailey, { click: { label: '뒤로' } }, { wait: 400 }];
+const both = [...toDiary, fill(DIARY, '점심.'), ...said(RAW), { expectText: '다듬은 내용을 넣었어요.' }, holds(DIARY, '점심. ' + TIDY), snap('tidy'),
+  words('말한 그대로'), { expectText: '말한 그대로 넣었어요.' }, holds(DIARY, '점심. ' + RAW), snap('raw'),
+  words('다듬은 내용'), { expectText: '다듬은 내용을 넣었어요.' }, holds(DIARY, '점심. ' + TIDY), words('넣기 취소'), { wait: 200 }, holds(DIARY, '점심.')];
+
 export default [
   ...Object.entries(boxes).map(([name, shot]) => ({ ...base, ...shot, name: 'voice-' + name })),
   ...Object.entries(boxes).map(([name, shot]) => ({ ...base, ...shot, name: `voice-${name}-320-large`, viewport: { width: 320, height: 720 }, initScript: base.initScript + text13 })),
@@ -92,6 +101,12 @@ export default [
   note('voice-network', 'network', '인터넷이 잘 안 돼서 못 적었어요. 연결이 나아지면 다시 해 보세요.', '내일'),
   note('voice-quiet', 'quiet', '잠시 조용해서 멈췄어요. 말한 내용은 넣었어요.', '내일'),
   note('voice-busy', 'busy', '마이크가 사용 중이에요. 잠시 뒤 다시 해 보세요.'),
+  { ...base, path: '/diary?section=thought', name: 'voice-tidy', steps: both },
+  { ...base, path: '/diary?section=thought', name: 'voice-tidy-320-large', viewport: { width: 320, height: 720 }, initScript: base.initScript + text13, steps: both },
+  { ...base, path: '/diary?section=thought', name: 'voice-tidy-failed', steps: [...toDiary, fill(DIARY, ''), ...said('음 딴소리 말고 그러니까 오늘은 그냥 피곤했어'), { expectText: 'AI가 다듬지 못해서 말한 그대로 두었어요.' },
+    holds(DIARY, '음 딴소리 말고 그러니까 오늘은 그냥 피곤했어')] },
+  { ...base, path: '/diary?section=thought', name: 'voice-tidy-off', steps: [...toDiary, fill(DIARY, ''), start, say('ready'), tap(ask), { wait: 200 }, snap('off'), say('final', RAW), stop, say('end', 'stopped'),
+    { expectText: '말한 내용을 넣었어요.' }, { wait: 1200 }, holds(DIARY, RAW)] },
   // Left in the middle of a word: nothing said is lost.
   { ...base, name: 'voice-left', path: '/', steps: [quick, start, say('ready'), say('partial', '아직 말하는 중'),
     { press: 'Escape' }, { expectText: '말한 내용을 넣기 전에 화면이 닫혔어요.' }] },

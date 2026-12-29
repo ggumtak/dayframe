@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Clipboard from 'expo-clipboard';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { type RefObject, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
-import { findNodeHandle, PermissionsAndroid, Platform, type TextInputInstance } from 'react-native';
+import { AppState, findNodeHandle, PermissionsAndroid, Platform, type TextInputInstance } from 'react-native';
 
 import { showCopied } from '@/lib/copiedToast';
 import { noteOpen, whileBusy } from '@/lib/inUse';
@@ -52,6 +52,8 @@ export const voice = native && createVoice({
   },
 });
 
+if (voice) AppState.addEventListener('change', (now) => { if (now === 'background') voice.away(); });
+
 /** The tag of a mounted box. On the web (previews) the element itself stands for it. */
 function tagOf(input: TextInputInstance | null): number | null {
   if (!input) return null;
@@ -62,17 +64,19 @@ function tagOf(input: TextInputInstance | null): number | null {
  * Lets a text box be spoken into: give the result to a `VoiceButton` beside the box and a `VoiceStrip` above or below it.
  * The words arrive in the box like typed ones, through its own `onChangeText`; `max` is its `maxLength`. `field` may
  * also be a function, for a screen with several boxes. Listening ends when the component goes away; `active: false` ends it
- * when the screen is left behind.
+ * when the screen is left behind. With `tidy` the words of a dictation are tidied once it is over; such a box calls
+ * `voice.typed()` in its `onChangeText`.
  */
-export function useVoice(field: RefObject<TextInputInstance | null> | (() => TextInputInstance | null), { max, active = true }: { max?: number; active?: boolean } = {}): VoiceTarget {
-  const box = useRef({ field, max });
-  useEffect(() => { box.current = { field, max }; });
+export function useVoice(field: RefObject<TextInputInstance | null> | (() => TextInputInstance | null), { max, active = true, tidy }: { max?: number; active?: boolean; tidy?: VoiceTarget['tidy'] } = {}): VoiceTarget {
+  const box = useRef({ field, max, tidy });
+  useEffect(() => { box.current = { field, max, tidy }; });
   const target = useMemo<VoiceTarget>(() => ({
     field: () => {
       const { field: input } = box.current;
       return tagOf(typeof input === 'function' ? input() : input.current);
     },
     max: () => box.current.max,
+    tidy: (spoken, signal) => box.current.tidy?.(spoken, signal) ?? null,
   }), []);
   useEffect(() => { if (!active) voice?.stopFor(target); }, [active, target]);
   useEffect(() => () => voice?.leave(target), [target]);

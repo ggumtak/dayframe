@@ -31,6 +31,7 @@ export type AiFeature =
   | 'breakdown'
   | 'review'
   | 'diaryPrompt'
+  | 'diaryDictation'
   | 'mistakeOrganize'
   | 'mistakeMemoOrganize';
 
@@ -51,6 +52,7 @@ const MAX_TOKENS: Record<AiFeature, number> = {
   breakdown: 8_000,
   review: 16_000,
   diaryPrompt: 4_000,
+  diaryDictation: 16_000,
   mistakeOrganize: 12_000,
   mistakeMemoOrganize: 12_000,
 };

@@ -37,7 +37,7 @@ import { showCopied } from '@/lib/copiedToast';
 import { Temporal } from '@/lib/dates';
 import { useScreenFocused } from '@/features/keyboard';
 import { VoiceButton, VoiceStrip } from '@/features/voice/VoiceInput';
-import { useVoice } from '@/features/voice/useVoice';
+import { useVoice, voice } from '@/features/voice/useVoice';
 import { haptic } from '@/lib/haptics';
 import { showToast } from '@/lib/toast';
 import { fontFamily, radius, space, type, useTheme } from '@/theme';
@@ -45,6 +45,7 @@ import { fontFamily, radius, space, type, useTheme } from '@/theme';
 import { appendDayReview } from './dayReview';
 import { DayReview } from './DayReviewSheet';
 import { DiaryCalendarSheet, DiarySearchSheet } from './DiarySheets';
+import { DictationTidySwitch, useDictationTidy } from './DictationTidy';
 import {
   applyDiaryQuickInsert,
   buildChronologicalDiaryDates,
@@ -440,6 +441,7 @@ function DiaryEditor({
     setBlank(!text);
     dirtyRef.current = true;
     typedText(text);
+    void voice?.typed();
     onDraftLengthChange(dateIso, text.length);
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(flush, AUTOSAVE_DELAY_MS);
@@ -1125,7 +1127,9 @@ export function ThoughtDiaryView({
     return displayDateRef.current;
   }, []);
 
-  const speech = useVoice(() => handlesRef.current.get(resolveTargetDateIso())?.input() ?? null, { max: MAX_DIARY_CHARS, active: useScreenFocused() });
+  const speech = useVoice(() => handlesRef.current.get(resolveTargetDateIso())?.input() ?? null, {
+    max: MAX_DIARY_CHARS, active: useScreenFocused(), tidy: useDictationTidy(),
+  });
 
   const handleQuickInsert = useCallback((kind: DiaryQuickInsertKind) => {
     haptic.tap();
@@ -1542,7 +1546,7 @@ export function ThoughtDiaryView({
       </View>
 
       {/* Slim one-tap writing toolbar anchored cleanly above the keyboard */}
-      <VoiceStrip target={speech} style={styles.voiceStrip} />
+      <VoiceStrip target={speech} style={styles.voiceStrip}><DictationTidySwitch /></VoiceStrip>
       <View style={[styles.quickBar, { borderTopColor: colors.border, backgroundColor: colors.background }]}>
         <View style={styles.quickBarLeft}>
           <DiaryQuickBarTimestamp timeZone={timeZone} onPress={handleTimestampInsert} />
