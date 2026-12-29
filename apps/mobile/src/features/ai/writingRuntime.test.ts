@@ -16,7 +16,7 @@ const storage = `
     return books[name];
   };
   export const accessBucket = access('bucket'), accessGrowth = access('growth'), accessSkin = access('skin');
-  export const recordStorage = { getItem: async key => disk.get(key) ?? null, getWhole: async key => disk.get(key) ?? null, setItem: async (key, value) => { disk.set(key, value); } };
+  export const recordStorage = { getItem: async key => disk.get(key) ?? null, getWhole: async key => disk.get(key) ?? null, setItem: async (key, value) => { if (disk.full) throw new Error('full'); disk.set(key, value); } };
   export const onRecordChange = () => {};
 `;
 const mocks = new Map([
@@ -37,14 +37,14 @@ test('one approved change lands on the item it was shown for, and 실행 취소 
   } });
   t.after(() => hooks.deregister());
   const { applyWriting } = await import('./writingRuntime.ts');
-  const { books } = await import('@/features/sync/storage' as string);
+  const { books, disk } = await import('@/features/sync/storage' as string);
   const { account } = await import('@/data/client' as string);
   const { currentList } = await import('../bucket/state.ts');
   const { current } = await import('../growth/state.ts');
   const { checksOf } = await import('../skin/state.ts');
   const { undoBatch } = await import('../habitSteps/assistant.ts');
   const { createMistake, getMistakeStore } = await import('../diary/store.ts');
-  const { addInsight, insights, removeInsight, resolutionLines, resolutionSelection, restoreInsight, saveLine, setResolution, updateInsight } = await import('../insights/store.ts');
+  const { addInsight, insights, removeInsight, resolutionLines, resolutionSelection, restoreInsight, saveLine, setResolution, updateInsights } = await import('../insights/store.ts');
   const today = '2026-12-23';
   type Op = Parameters<typeof applyWriting>[1];
   const apply = async (op: Op) => {
@@ -143,43 +143,59 @@ test('one approved change lands on the item it was shown for, and 실행 취소 
   await undo();
   assert.equal(insights.get().some(row => row.id === 'captured'), false);
   undo = await apply({ kind: 'capture_insight', item });
-  updateInsight('captured', { meaning: '덧붙인 글' });
+  updateInsights([{ id: 'captured', meaning: '덧붙인 글' }]);
   assert.throws(() => undo());
   assert.equal(insights.get().at(-1)?.meaning, '덧붙인 글');
 
-  const writing = { resolutionId: resolve.id, situation: '늦게 누웠을', action: '불부터 껐다', kept: true };
+  const writing = { resolutionId: resolve.id, situation: '늦게 누웠을', action: '불부터 껐다', kept: true }, about = { id: resolve.id, kind: 'resolve' as const, text: '일찍 자기' };
   const now = () => dayLines(resolutionLines.get()[today]), actions = () => now().map(line => line.action).sort();
   // No 다짐 is chosen by now: nothing may be written under one that no screen would show.
-  assert.equal(await applyWriting('A', { kind: 'set_resolution_line', date: today, writing }, today), null);
+  assert.equal(await applyWriting('A', { kind: 'set_resolution_line', date: today, about, writing }, today), null);
   setResolution(resolve.id, resolutionSelection.get());
-  undo = await apply({ kind: 'set_resolution_line', date: today, writing });
+  undo = await apply({ kind: 'set_resolution_line', date: today, about, writing });
   assert.deepEqual(actions(), ['불부터 껐다']);
   // Shown for a day that was empty then.
-  assert.equal(await applyWriting('A', { kind: 'set_resolution_line', date: today, writing }, today), null);
+  assert.equal(await applyWriting('A', { kind: 'set_resolution_line', date: today, about, writing }, today), null);
   await undo();
   assert.deepEqual(actions(), []);
   // Another one was chosen while the card waited, or this one was deleted.
   const other = addInsight('resolve', '물 마시기')!;
   setResolution(other.id, resolutionSelection.get());
-  assert.equal(await applyWriting('A', { kind: 'set_resolution_line', date: today, writing }, today), null);
+  assert.equal(await applyWriting('A', { kind: 'set_resolution_line', date: today, about, writing }, today), null);
   setResolution(resolve.id, resolutionSelection.get());
   removeInsight(resolve.id);
-  assert.equal(await applyWriting('A', { kind: 'set_resolution_line', date: today, writing }, today), null);
+  assert.equal(await applyWriting('A', { kind: 'set_resolution_line', date: today, about, writing }, today), null);
   assert.deepEqual(actions(), []);
   restoreInsight(resolve);
 
   await saveLine(today, null, writing);
-  const shown = now()[0];
-  await saveLine(today, shown, { ...writing, action: '고친 글' });
-  assert.equal(await applyWriting('A', { kind: 'set_resolution_line', date: today, before: shown, writing: { ...writing, action: '' } }, today), null);
-  undo = await apply({ kind: 'delete_resolution_line', date: today, before: now()[0], writing: { ...writing, situation: '', action: '' } });
+  const shown = now()[0], edit: Op = { kind: 'set_resolution_line', date: today, before: shown, about, writing: { ...writing, action: '카드의 글' } };
+  // The same ID says something else by now, became a 깨달음 or is gone: no new line under it, and no change either.
+  for (const change of [() => updateInsights([{ id: resolve.id, text: '늦게 자기' }]), () => updateInsights([{ id: resolve.id, kind: 'insight' }]), () => removeInsight(resolve.id)]) {
+    change();
+    assert.equal(await applyWriting('A', edit, today), null);
+    assert.equal(await applyWriting('A', { ...edit, date: '2026-12-22', before: undefined }, today), null);
+    removeInsight(resolve.id);
+    restoreInsight(resolve);
+  }
+  // A full disk is no stale card: it rejects, nothing shows as written, and the same card works afterwards.
+  disk.full = true;
+  await assert.rejects(() => applyWriting('A', edit, today), /full/);
+  await assert.rejects(() => applyWriting('A', { kind: 'capture_insight', item: { ...item, id: 'unkept' } }, today), /full/);
+  disk.full = false;
+  assert.deepEqual([actions(), insights.get().some(row => row.id === 'unkept')], [['불부터 껐다'], false]);
+  await (await apply(edit))();
+  assert.deepEqual(actions(), ['불부터 껐다']);
+  await saveLine(today, now()[0], { ...writing, action: '고친 글' });
+  assert.equal(await applyWriting('A', { kind: 'set_resolution_line', date: today, before: shown, about, writing: { ...writing, action: '' } }, today), null);
+  undo = await apply({ kind: 'delete_resolution_line', date: today, before: now()[0], about, writing: { ...writing, situation: '', action: '' } });
   assert.deepEqual(actions(), []);
   // 실행 취소 puts it back beside what was written since, and works once.
   await saveLine(today, null, { ...writing, action: '새로 적은 글' });
   await undo();
   assert.deepEqual(actions(), ['고친 글', '새로 적은 글']);
   await assert.rejects(async () => undo());
-  assert.equal(await applyWriting('A', { kind: 'set_resolution_line', date: '2026-12-24', writing }, today), null);
+  assert.equal(await applyWriting('A', { kind: 'set_resolution_line', date: '2026-12-24', about, writing }, today), null);
 
   // A failed disk is reported, and another account gets nothing, neither the change nor its 실행 취소.
   books.fail = true;

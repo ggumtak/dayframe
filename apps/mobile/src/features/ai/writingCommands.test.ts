@@ -59,7 +59,13 @@ test('오늘의 한 줄: one blank is enough, an earlier line keeps its 다짐, 
   assert.ok(missed?.kind === 'set_resolution_line');
   assert.deepEqual(missed.writing, { resolutionId: 's', situation: '급하게 먹을', action: '물부터 마시기', kept: false });
   // The 다짐 it goes under, how it will read, and all it replaces.
-  assert.match(missed.detail, /천천히 먹기[^]*급하게 먹을 때, 다음엔 물부터 마시기[^]*한 번 쉬었다/);
+  assert.equal(missed.detail, "'천천히 먹기' 다짐의 한 줄이에요 · 필요했던 순간: \"급하게 먹을\", 다음에 할 일: \"물부터 마시기\" · 현재 필요했던 순간: \"급하게 먹을\", 내가 한 일: \"한 번 쉬었다\"");
+  assert.deepEqual([missed.about, add.about?.text], [{ id: 's', kind: 'resolve', text: '천천히 먹기' }, '일찍 자기']);
+  // To the letter: a 나는 that is only taken off shows, and so does the other mode alone.
+  const said = { '2026-12-22': { edits: [{ ...lines['2026-12-22'].edits[0], situation: '', action: '나는 쉬겠다' }] } };
+  const cardOf = (fields: Record<string, unknown>) => run('set_resolution_line', '', { date: '2026-12-22', ...fields }, undefined, { lines: said })!.detail.split(' · ').slice(1);
+  assert.deepEqual(cardOf({ line_action: '쉬겠다' }), ['필요했던 순간: 비어 있어요, 내가 한 일: "쉬겠다"', '현재 필요했던 순간: 비어 있어요, 내가 한 일: "나는 쉬겠다"']);
+  assert.deepEqual(cardOf({ line_kept: 'false' }), ['필요했던 순간: 비어 있어요, 다음에 할 일: "나는 쉬겠다"', '현재 필요했던 순간: 비어 있어요, 내가 한 일: "나는 쉬겠다"']);
   assert.match(add.detail, /일찍 자기/);
   assert.notEqual(add.detail.split(' · ')[1], missed.detail.split(' · ')[1], '나는 or 다음엔');
   const action = (operation: typeof add) => ({ kind: 'set_resolution_line', operation }) as unknown as Parameters<typeof isDeleteAction>[0];
@@ -82,7 +88,7 @@ test('오늘의 한 줄: one blank is enough, an earlier line keeps its 다짐, 
     ['delete_resolution_line', {}, { lines }],
   ];
   for (const [kind, fields, more] of refused) assert.equal(run(kind, '', fields, undefined, more), null, JSON.stringify(fields));
-  assert.equal(run('delete_resolution_line', '', { date: '2026-12-22' }, undefined, { lines })?.detail, '\'천천히 먹기\' 다짐의 한 줄이에요 · 급하게 먹을 때, 나는 한 번 쉬었다');
+  assert.equal(run('delete_resolution_line', '', { date: '2026-12-22' }, undefined, { lines })?.detail, '\'천천히 먹기\' 다짐의 한 줄이에요 · 필요했던 순간: "급하게 먹을", 내가 한 일: "한 번 쉬었다"');
 });
 
 test('실수노트: the week text is whole, shows what it replaces, and a task link must be real', () => {

@@ -13,6 +13,7 @@ import {
   createInitialAskChatState,
   DEFAULT_ROOM_ID,
   DEFAULT_ROOM_TITLE,
+  followsLocal,
   getActiveRoomFromState,
   getRoomByIdFromState,
   MAX_MESSAGES_PER_ROOM,
@@ -53,13 +54,13 @@ export function getRoomById(roomId: string, state: AskChatState = askChat.get())
 
 function stampMessages(room: ChatRoom | undefined, messages: readonly NewChatMessage[]): ChatMessage[] {
   const lastAt = room?.messages.at(-1)?.at ?? 0;
-  const baseAt = Math.max(Date.now(), lastAt + 1);
+  const baseAt = Math.max(Date.now(), lastAt + 1), local = followsLocal(room, messages);
   return messages.map((message, index) => ({
     id: uuid(),
     at: baseAt + index,
     role: message.role,
     text: message.text,
-    ...(message.localOnly ? { localOnly: true as const } : {}),
+    ...(message.localOnly || local ? { localOnly: true as const } : {}),
     ...(message.status ? { status: message.status } : {}),
   }));
 }

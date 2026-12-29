@@ -30,7 +30,7 @@ import { type FocusRecord, focusRecordView } from './recordCommands.ts';
 import { isRecordKind, recordCopy, recordLabels } from './recordCopy.ts';
 import { parseRoutineEdit, type RoutineEdit, type RoutineTargets } from './routineEditing.ts';
 import { parseSkinEdit, type SkinEdit, type SkinTargets } from './skinEditing.ts';
-import { type unseenCopy, writingLabels } from './writingCopy.ts';
+import { type unseenCopy, writingCopy, writingLabels } from './writingCopy.ts';
 import { dayLines, type ResolutionLines } from '../../../../../packages/shared/resolutionLines.ts';
 import { cutText, extrasPatch, isWritingKind, parseWritingOperation, type WritingContext, type WritingOperation, type WritingTargets } from './writingCommands.ts';
 
@@ -378,7 +378,9 @@ export function parseWorkspaceOperation(
     const entry = w.insights.find(row => row.id === id);
     if (!entry) return null;
     const title = snippet(entry.text);
-    if (kind === 'delete_insight') return only() ? { kind, entry, title, detail: entry.kind === 'resolve' ? '다짐 삭제' : '깨달음 삭제' } : null;
+    const whole = entry.text.length > title.length && writingCopy.replaces(entry.text);
+    if (kind === 'delete_insight') return only() ? { kind, entry, title, detail: [entry.kind === 'resolve' ? '다짐 삭제' : '깨달음 삭제', whole,
+      ...(['moment', 'meaning'] as const).map(name => entry[name] && `${writingCopy[name]}: "${entry[name]}"`), entry.link].filter(Boolean).join(' · ') } : null;
     if (!fields.size || !only('insight_kind', 'insight_text', 'pinned', 'insight_moment', 'insight_meaning')) return null;
     if ((get('insight_moment') ?? '').length > MAX_INSIGHT_CHARS || (get('insight_meaning') ?? '').length > MAX_INSIGHT_CHARS) return null;
     const extras = extrasPatch(key => get(key), entry);
@@ -388,7 +390,7 @@ export function parseWorkspaceOperation(
     if ((fields.has('insight_text') && !text) || (type && !['insight', 'commitment'].includes(type)) || (pinned && !['true', 'false'].includes(pinned))) return null;
     return { kind, entry, title, ...(extras.removes && { removes: true }), patch: { ...(text ? { text } : {}),
       ...(type ? { kind: type === 'commitment' ? 'resolve' : 'insight' } : {}), ...(pinned ? { pinned: pinned === 'true' } : {}), ...extras.patch },
-      detail: [text, ...extras.detail, type && (type === 'insight' ? '깨달음으로 바꾸기' : '다짐으로 바꾸기'), pinned && (pinned === 'true' ? '맨 위에 고정' : '고정 해제')].filter(Boolean).join(' · ') };
+      detail: [text, text && whole, ...extras.detail, type && (type === 'insight' ? '깨달음으로 바꾸기' : '다짐으로 바꾸기'), pinned && (pinned === 'true' ? '맨 위에 고정' : '고정 해제')].filter(Boolean).join(' · ') };
   }
   if (kind === 'add_mistake') {
     const date = get('date') ?? today;

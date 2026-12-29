@@ -115,6 +115,12 @@ export function askChatStateEquals(a: AskChatState, b: AskChatState): boolean {
   return true;
 }
 
+/** What came of a proposal stays as local as the proposal itself. */
+export function followsLocal(room: ChatRoom | undefined, messages: readonly Pick<ChatMessage, 'role' | 'status'>[]): boolean {
+  return messages.every(({ role, status }) => role === 'assistant' && (status === 'applied' || status === 'undone'))
+    && !!room?.messages.filter(({ role }) => role === 'assistant').at(-1)?.localOnly;
+}
+
 function orderedMessages(messages: readonly ChatMessage[]): ChatMessage[] {
   const byId = new Map<string, ChatMessage>();
   for (const message of messages) {

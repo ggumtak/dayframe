@@ -21,15 +21,18 @@ export const unseenCopy = {
 };
 export const undoFailed = '그사이 내용이 바뀌어서 일부는 실행 취소하지 못했어요.';
 
+const EMPTY = '비어 있어요';
 export const writingCopy = {
   resolutionOff: '하루의 다짐만 해제해요. 다짐은 그대로 남아요.',
   replaces: (text: string) => `현재 "${text}"`,
+  current: (text: string) => `현재 ${text}`,
   moved: (name: string) => `${name} 연습에서 다짐을 옮겨요`,
   cleared: (name: string) => name + ' 비움',
   removed: (name: string, text: string) => `'${name}'을 비워요: "${text}"`,
   about: (text: string) => `'${text}' 다짐의 한 줄이에요`,
-  blanks: { situation: situationLabel, action: actionLabel.kept },
-  line: actionLabel,
+  /** Both blanks to the letter, and which of 나는 and 다음엔 it is. */
+  blanksOf: ({ situation, action, kept }: { situation: string; action: string; kept: boolean }) =>
+    [[situationLabel, situation], [actionLabel[kept ? 'kept' : 'missed'], action]].map(([name, text]) => `${name}: ${text.trim() ? `"${text}"` : EMPTY}`).join(', '),
   unlinked: '습관·할 일 연결 해제',
   ...extraLabel, commitment: '다짐', goal: '목표', target: '목표 날짜', unit: '단위', wish: '버킷리스트', result: '돌아보기',
   did: '한 일', time: '시간', measured: '기록 값', next: '다음에 이어서',

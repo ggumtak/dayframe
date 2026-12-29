@@ -92,7 +92,7 @@ import {
   COMMAND_KIND_LABEL,
   type DeleteConfirmLookup,
   isDeleteAction,
-  writesPrivately,
+  keptLocal,
   blocksBatchUndo,
   isIrreversibleDeleteAction,
   requiresDeleteConfirmation,
@@ -208,7 +208,8 @@ import { habitTimeGroup } from '@/features/habits/layout';
 import { weekdayOrder, weekdayShortName, weekdaysLabel } from '@/features/habits/schedule';
 import { activeResolution, assistantInsights } from '@/features/insights/model';
 import { addNote } from '@/features/notes/useNotes';
-import { addInsight, insights, removeInsight, resolutionSelection } from '@/features/insights/store';
+import { Changed } from '@/features/growth/state';
+import { insights, keepInsight, removeInsight, resolutionSelection } from '@/features/insights/store';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenFocused } from '@/features/keyboard';
 import { hourLabel, leadLabel } from '@/features/reminders/lead';
 import { requestReminderPermission } from '@/features/reminders/notify';
@@ -325,7 +326,7 @@ import {
   type TaskTag,
   type User,
 } from '@/lib/shared';
-import { showToast } from '@/lib/toast';
+import { saveFailed, showToast } from '@/lib/toast';
 import { fontFamily, radius, space, type, useTheme } from '@/theme';
 
 import guard from '../../../modules/focus-app-guard';
@@ -2245,6 +2246,13 @@ export default function AskAssistant() {
       const mitRefused = new Set<CommandAction>();
       let goalFailure: string | undefined;
       const unwritten: CommandAction[] = [];
+      let diskFailed = false;
+      /** Not on the disk: the proposal keeps its words. */
+      const notKept = (action: CommandAction) => {
+        unwritten.push(action);
+        diskFailed = true;
+        staleCount += 1;
+      };
 
       let currentThemeMode: ThemeMode = themeModeRef.current;
       let currentThemeAccent: AccentId = themeAccentRef.current;
@@ -2378,8 +2386,15 @@ export default function AskAssistant() {
           }
           appliedCount += 1;
         } else if (action.operation && isWritingOperation(action.operation)) {
-          const undo = account && !autoChat
-            ? await applyWriting(account.id, action.operation, logicalToday(zone, getPersonalPrefs().dayStartHour).toString()).catch(() => null) : null;
+          let undo: Awaited<ReturnType<typeof applyWriting>> = null;
+          try {
+            if (account && !autoChat) undo = await applyWriting(account.id, action.operation, logicalToday(zone, getPersonalPrefs().dayStartHour).toString());
+          } catch (error) {
+            if (!(error instanceof Changed)) {
+              notKept(action);
+              continue;
+            }
+          }
           if (!undo) {
             staleCount += 1;
             continue;
@@ -2414,7 +2429,11 @@ export default function AskAssistant() {
               deleteFocus.mutate(record.id);
               return true;
             },
-          });
+          }).catch(() => undefined);
+          if (outcome === undefined) {
+            notKept(action);
+            continue;
+          }
           if (!outcome) {
             staleCount += 1;
             continue;
@@ -3873,7 +3892,11 @@ export default function AskAssistant() {
           const trimmedText = action.insightText.trim();
           if (!trimmedText) continue;
           const storeKind = action.insightKind === 'commitment' ? 'resolve' : 'insight';
-          const created = addInsight(storeKind, trimmedText);
+          const created = await keepInsight(storeKind, trimmedText).catch(() => undefined);
+          if (created === undefined) {
+            notKept(action);
+            continue;
+          }
           if (created) {
             undoSteps.push(() => {
               removeInsight(created.id);
@@ -3916,6 +3939,7 @@ export default function AskAssistant() {
           return { appliedCount: 0, showedToast: false };
         }
         if (goalFailure) showToast(goalFailure, { tone: 'error' });
+        else if (diskFailed) saveFailed();
         else if (mitRefused.size) showToast(MIT_FULL, { why: 'blocked' });
         else showToast(staleCount ? '항목이나 상태가 바뀌었어요. 다시 요청해 주세요.' : '적용할 수 있는 항목이 없어요.', { why: 'blocked' });
         return { appliedCount: 0, showedToast: true };
@@ -4466,18 +4490,16 @@ export default function AskAssistant() {
         if ((included || shareWriting || hasFeedback) && claimedAccountId() !== account?.id) return false;
         const reads = result.data.actions.filter(a => a.kind === 'list_habit_steps');
         const actions = result.data.actions.filter(a => a.kind !== 'list_habit_steps');
+        const local = keptLocal({ sharing: shareWriting, attached: extra }, actions);
         if (reads.length) {
-          appendChatToRoom(finishedRoomId, { role: 'assistant', text: [...reads.map(a =>
+          appendChatToRoom(finishedRoomId, { role: 'assistant', ...(local.reply ? { localOnly: true } : {}), text: [...reads.map(a =>
             a.stepProposal?.title + '\n' + a.stepProposal?.detail), !actions.length && result.data.notice].filter(Boolean).join('\n') });
           if (!actions.length) return false;
         }
-        const privateWrite = writesPrivately(actions);
-        const privateRequest = extra?.reading || extra?.area === '운동' || extra?.area === '피부' || privateWrite;
-        const privateReply = shareWriting || extra || hasFeedback || privateWrite;
         const freshHabits = queryClient.getQueryData<Habit[]>(keys.habits) ?? habitList;
         // CRITICAL SAFETY INVARIANT: NEVER auto-apply any deletion, previewOnly request, or duplicate habit.
         const canAutoApply = result.data.autoAdd === true
-          && !previewOnly && !privateReply
+          && !previewOnly && !local.reply
           && actions.length > 0
           && !actions.some(isDeleteAction)
           && !requiresDeleteConfirmation(actions)
@@ -4501,10 +4523,10 @@ export default function AskAssistant() {
           });
           appendChatToRoom(
             finishedRoomId,
-            { role: 'user', text, ...(privateRequest ? { localOnly: true } : {}) },
+            { role: 'user', text, ...(local.request ? { localOnly: true } : {}) },
             {
               role: 'assistant',
-              ...(privateReply ? { localOnly: true } : {}),
+              ...(local.reply ? { localOnly: true } : {}),
               text: result.data.reply + '\n적용 전 제안\n' + summaries.join('\n'),
               status: 'pending',
             },
@@ -4516,8 +4538,8 @@ export default function AskAssistant() {
 
         appendChatToRoom(
           finishedRoomId,
-          { role: 'user', text, ...(privateRequest ? { localOnly: true } : {}) },
-          { role: 'assistant', text: result.data.reply, ...(privateReply ? { localOnly: true } : {}) },
+          { role: 'user', text, ...(local.request ? { localOnly: true } : {}) },
+          { role: 'assistant', text: result.data.reply, ...(local.reply ? { localOnly: true } : {}) },
         );
         return undefined;
       },

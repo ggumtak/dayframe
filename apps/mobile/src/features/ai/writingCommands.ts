@@ -8,7 +8,7 @@ import {
 import { mark, plan, type Checks, type Routine } from '../../../../../packages/shared/skincare.ts';
 import { parseRecordDate, reviewSaturdayKey } from '../../../../../packages/shared/recordDate.ts';
 import {
-  dayLines, hasWriting, lineText, type LineWriting, MAX_LINE_CHARS, type ResolutionLine, type ResolutionLines, sameWriting,
+  dayLines, hasWriting, type LineWriting, MAX_LINE_CHARS, type ResolutionLine, type ResolutionLines, sameWriting,
 } from '../../../../../packages/shared/resolutionLines.ts';
 import { placeFirst } from '../../../../../packages/shared/taskOrdering.ts';
 import {
@@ -56,7 +56,8 @@ export interface WritingContext {
 export type WritingOperation =
   | { kind: 'choose_resolution' | 'clear_resolution'; id: string | null; expected: ResolutionSelection | null }
   | { kind: 'capture_insight'; item: Insight }
-  | { kind: 'set_resolution_line' | 'delete_resolution_line'; date: string; before?: ResolutionLine; writing: LineWriting; removes?: boolean }
+  | { kind: 'set_resolution_line' | 'delete_resolution_line'; date: string; before?: ResolutionLine; writing: LineWriting; about: LineAbout | null;
+    removes?: boolean }
   | { kind: 'set_week_commitment'; week: string; before: string; text: string }
   | { kind: 'link_mistake_task'; id: string; before?: string; task?: string }
   | { kind: 'add_wish'; wish: { id: string; title: string } }
@@ -70,6 +71,12 @@ export type WritingOperation =
   | { kind: 'delete_practice_pledge'; before: Commitment; other: readonly Item[] }
   | { kind: 'check_skin'; date: string; step?: string; checked: boolean };
 type Kind = WritingOperation['kind'];
+/** The 다짐 of a line as the card named it. Under the same ID it can say something else by the time it is approved. */
+export type LineAbout = Pick<Insight, 'id' | 'kind' | 'text'>;
+export function lineAbout(insights: readonly Insight[], id: string): LineAbout | null {
+  const item = insights.find(row => row.id === id);
+  return item ? { id, kind: item.kind, text: item.text } : null;
+}
 export const isWritingKind = (kind: string): kind is Kind => Object.hasOwn(writingLabels, kind);
 export const isWritingOperation = (op: { kind: string }): op is WritingOperation & { title: string; detail: string } => isWritingKind(op.kind);
 
@@ -96,8 +103,8 @@ const sentences = (...parts: (string | false)[]) => parts.filter(Boolean).join('
 const weekName = (week: string) => dayLabel(week) + ' – ' + dayLabel(addDays(week, 6));
 
 /**
- * 그때의 나 and 내 말로 푼 뜻 as a request gives them: "clear" empties one, a missing one stays. What it empties in `held` is
- * named whole, and such a change asks like a deletion (`removes`).
+ * 그때의 나 and 내 말로 푼 뜻 as a request gives them: "clear" empties one, a missing one stays. What it empties or replaces in
+ * `held` is named whole, and emptying asks like a deletion (`removes`).
  */
 export function extrasPatch(get: (key: string) => string | undefined, held?: Insight):
   { patch: Pick<InsightPatch, 'moment' | 'meaning'>; detail: string[]; removes: boolean } {
@@ -107,9 +114,9 @@ export function extrasPatch(get: (key: string) => string | undefined, held?: Ins
     const value = get('insight_' + name);
     if (value === undefined) continue;
     patch[name] = value === 'clear' ? '' : wholeText(value, name, MAX_INSIGHT_CHARS);
-    const old = value === 'clear' ? held?.[name] : undefined;
-    removes ||= !!old;
-    detail.push(old ? copy.removed(copy[name], old) : value === 'clear' ? copy.cleared(copy[name]) : copy[name] + ': ' + value);
+    const old = held?.[name], clears = value === 'clear';
+    removes ||= clears && !!old;
+    detail.push(clears ? old ? copy.removed(copy[name], old) : copy.cleared(copy[name]) : copy[name] + ': ' + value + (old ? ' · ' + copy.replaces(old) : ''));
   }
   return { patch, detail, removes };
 }
@@ -168,16 +175,16 @@ function parse(kind: Kind, id: string, fields: ReadonlyMap<string, string>, w: W
       // An earlier line keeps the 다짐 it was written for.
       const before = rows.find(row => row.resolutionId === active?.id) ?? rows[0], resolutionId = before?.resolutionId ?? active?.id;
       if (!resolutionId) return null;
-      const resolution = w.insights.find(row => row.id === resolutionId), about = resolution && copy.about(resolution.text);
+      const about = lineAbout(w.insights, resolutionId), of = about && copy.about(about.text);
       if (kind === 'delete_resolution_line') {
-        return before ? { kind, date, before, writing: { resolutionId, situation: '', action: '', kept: before.kept }, title: date, detail: lines(about, lineText(before)) } : null;
+        return before ? { kind, date, before, about, writing: { resolutionId, situation: '', action: '', kept: before.kept }, title: date, detail: lines(of, copy.blanksOf(before)) } : null;
       }
       const blank = (key: string, old = '') => fields.get(key) === 'clear' ? '' : fields.has(key) ? wholeText(fields.get(key), key, MAX_LINE_CHARS) : old;
       const writing = { resolutionId, situation: blank('line_situation', before?.situation), action: blank('line_action', before?.action), kept: flag('line_kept') ?? before?.kept ?? true };
       if (!hasWriting(writing) || (before && sameWriting(before, writing))) return null;
-      const removed = (['situation', 'action'] as const).flatMap(name => before?.[name].trim() && !writing[name] ? [copy.removed(copy.blanks[name], before[name].trim())] : []);
-      return { kind, date, before, writing, ...(removed.length && { removes: true }), title: date,
-        detail: lines(about, writing.kept ? copy.line.kept : copy.line.missed, lineText(writing), ...removed, before && copy.replaces(lineText(before))) };
+      const removes = !!before && (['situation', 'action'] as const).some(name => before[name].trim() && !writing[name]);
+      return { kind, date, before, about, writing, ...(removes && { removes }), title: date,
+        detail: lines(of, copy.blanksOf(writing), before && copy.current(copy.blanksOf(before))) };
     }
     case 'set_week_commitment': {
       const day = parseRecordDate(fields.get('date') ?? today), value = fields.get('commitment');

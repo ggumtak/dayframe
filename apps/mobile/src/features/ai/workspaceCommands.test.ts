@@ -15,7 +15,7 @@ import { isCollection, SECTION_OPTIONS } from '../diary/sections.ts';
 import { DEFAULT_TAB_BAR, setTabHidden } from '../settings/tabBar.ts';
 import { history, saveEntry, saveLive, saveTip, tipsOf } from '../workout/state.ts';
 import { appGuide, guideMatches, guideRoute, screenTitle } from './appGuide.ts';
-import { buildDeleteConfirmCopy, isDeleteAction, isIrreversibleDeleteAction, requiresDeleteConfirmation, writesPrivately } from './commandMeta.ts';
+import { buildDeleteConfirmCopy, isDeleteAction, isIrreversibleDeleteAction, keptLocal, requiresDeleteConfirmation } from './commandMeta.ts';
 import { parseCommandReply } from './schemas.ts';
 import { applyWorkoutEdit, workoutAttachment } from './workoutWriting.ts';
 import { programAttachment } from './programWriting.ts';
@@ -180,9 +180,21 @@ test('writing beside an insight and the evening lines reach the prompt, and are 
     assert.deepEqual([parse(ask, quiet).actions.length, parse(ask, open).actions.length], [0, 1], JSON.stringify(id));
   }
   // The words of such a request and its answer stay on this phone.
-  const kinds = (kind: string, operation?: object) => writesPrivately([{ kind, operation } as unknown as Parameters<typeof writesPrivately>[0][number]]);
-  assert.ok(writesPrivately([action(kept)]) && ['set_schedule_feedback', 'capture_insight', 'set_resolution_line', 'delete_resolution_line'].every(kind => kinds(kind)));
+  type Actions = Parameters<typeof keptLocal>[1];
+  const both = { request: true, reply: true }, off = { sharing: false };
+  const kinds = (kind: string, operation?: object) => keptLocal(off, [{ kind, operation }] as unknown as Actions).request;
+  assert.ok(keptLocal(off, [action(kept)]).reply && ['set_schedule_feedback', 'capture_insight', 'set_resolution_line', 'delete_resolution_line'].every(kind => kinds(kind)));
   assert.ok(!kinds('add_task') && !kinds('update_insight', { kind: 'update_insight', patch: { text: '글' } }));
+  // With sharing on whatever came out of it: a question back, a line that was refused, or a plain task.
+  for (const actions of [[], [{ kind: 'add_task' }]] as unknown as Actions[]) {
+    assert.deepEqual([keptLocal({ sharing: true }, actions), keptLocal(off, actions)], [both, { request: false, reply: false }]);
+  }
+  assert.deepEqual([keptLocal({ ...off, attached: { area: '운동' } }, []), keptLocal({ ...off, attached: { area: '일기' } }, [])], [both, { request: false, reply: true }]);
+  // A deletion names every field that goes, the whole text too.
+  const long = { id: 'l', kind: 'insight' as const, text: '가'.repeat(100), createdAt: date, moment: '버스에서', meaning: '천천히', link: 'https://youtu.be/x' };
+  const gone = parseWorkspaceOperation('delete_insight', 'l', new Map(), { ...quiet, insights: [long] }, date)!.detail;
+  for (const part of [long.text, long.moment, long.meaning, long.link]) assert.ok(gone.includes(part), part);
+  assert.ok(parseWorkspaceOperation('update_insight', 'l', new Map([['insight_text', '새 글']]), { ...quiet, insights: [long] }, date)!.detail.includes(long.text));
 });
 
 test('screen snapshot represents the selected IDs and guides, excludes free text unless attached, and bounds attachments', () => {

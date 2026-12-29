@@ -44,10 +44,18 @@ function clearsWriting(input: CommandAction | CommandActionKind) {
 }
 
 const PRIVATE_KINDS = new Set<CommandActionKind>(['set_schedule_feedback', 'capture_insight', 'set_resolution_line', 'delete_resolution_line']);
-/** The request holds writing she shares only with 일기·돌아보기 on: neither side of it goes along with a later request. */
-export function writesPrivately(actions: readonly CommandAction[]): boolean {
-  return actions.some(({ kind, operation: op }) => PRIVATE_KINDS.has(kind)
+const writesPrivately = (actions: readonly CommandAction[]) =>
+  actions.some(({ kind, operation: op }) => PRIVATE_KINDS.has(kind)
     || (op?.kind === 'update_insight' && (op.patch.moment !== undefined || op.patch.meaning !== undefined)));
+
+/**
+ * The sides of a turn that never go along with a later request. With 일기·돌아보기 on that is both, whatever came out of
+ * it: a proposal, a question back or nothing.
+ */
+export function keptLocal(turn: { sharing: boolean; attached?: { area?: string; reading?: unknown } }, actions: readonly CommandAction[]) {
+  const { sharing, attached } = turn;
+  const request = sharing || !!attached?.reading || attached?.area === '운동' || attached?.area === '피부' || writesPrivately(actions);
+  return { request, reply: request || !!attached };
 }
 
 export function isDeleteAction(input: CommandAction | CommandActionKind): boolean {

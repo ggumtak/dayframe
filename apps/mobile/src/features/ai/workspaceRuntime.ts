@@ -10,7 +10,8 @@ import { routineDurations } from '@/features/routineRun/store';
 import { habitModalOpen } from '@/features/taskRun/store';
 import type { useTaskRun } from '@/features/taskRun/controller';
 import type { FocusStatusValue } from '@/features/focus/runtime';
-import { insights, removeInsight, restoreInsight, updateInsight } from '@/features/insights/store';
+import { patchInsight } from '@/features/insights/model';
+import { insights, restoreInsight } from '@/features/insights/store';
 import { savePositions, type useTaskActions } from '@/data/tasks';
 import { deleteCustomTemplate, getCustomTemplates, restoreCustomTemplate, saveCustomTemplate } from '@/features/tasks/templates';
 import { deleteSavedFilter, getSavedFilters, saveFilter, undoFilterChange } from '@/features/tasks/savedFilters';
@@ -39,7 +40,7 @@ type Targets = { run: ReturnType<typeof useTaskRun>; tasks: ReadonlyMap<string, 
   order: () => ItemOrder; deleteFocus: (record: FocusRecord) => boolean; duplicate: (id: string) => Promise<(() => void) | null>; reorderTasks: ReturnType<typeof useTaskActions>['reorder'] };
 
 /** Called only after preview (and, for deletions, the separate confirmation). A null result is a stale draft. */
-export function applyWorkspaceOperation(op: WorkspaceOperation, focus: FocusStatusValue, current: Targets): Applied | null | Promise<Applied | null> {
+export async function applyWorkspaceOperation(op: WorkspaceOperation, focus: FocusStatusValue, current: Targets): Promise<Applied | null> {
   if ('meditation' in op) return null; // Asynchronous approval is handled by ask.tsx.
   switch (op.kind) {
     case 'complete_planning':
@@ -217,16 +218,13 @@ export function applyWorkspaceOperation(op: WorkspaceOperation, focus: FocusStat
     case 'delete_insight':
     case 'update_insight': {
       if (!insights.get().includes(op.entry)) return null;
-      if (op.kind === 'delete_insight') {
-        removeInsight(op.entry.id);
-        return { undo: () => restoreInsight(op.entry) };
-      }
-      updateInsight(op.entry.id, op.patch);
-      const edited = insights.get().find(item => item.id === op.entry.id);
-      return { undo: () => {
-        if (!edited || !insights.get().includes(edited)) return false;
+      const edited = op.kind === 'update_insight' ? patchInsight(op.entry, op.patch) : null;
+      // Done only once it is on the disk. When that fails this rejects, and the proposal stays.
+      return insights.commit(list => list.flatMap(item => item !== op.entry ? [item] : edited ?? [])).then(() => ({ undo: () => {
+        if (!edited) return restoreInsight(op.entry);
+        if (!insights.get().includes(edited)) return false;
         insights.set(list => list.map(item => item === edited ? op.entry : item));
-      } };
+      } }));
     }
     case 'add_mistake':
     case 'update_mistake':
