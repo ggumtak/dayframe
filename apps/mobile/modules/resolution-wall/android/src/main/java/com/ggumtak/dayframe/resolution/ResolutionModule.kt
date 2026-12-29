@@ -38,6 +38,8 @@ class ResolutionModule : Module() {
         "hasPhoto" to LockScreen.hasPhoto(context),
         "ours" to LockScreen.ours(context),
         "replaced" to LockScreen.replaced(context),
+        "refused" to LockScreen.refused(context),
+        "shown" to LockScreen.shown(context),
       )
     }
     AsyncFunction("show") { text: String?, day: Int, evening: Int, promise: Promise ->

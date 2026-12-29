@@ -108,6 +108,50 @@ class WallRulesTest {
     assertEquals(0L, WallRules.heldUntil("wall 1 가", "wall 1 가", later, at(seoul, 20, 9)))
   }
 
+  private fun due(wall: Wall, wanted: String, now: Long) = WallRules.nextDrawing(wall, wanted, now, seoul)?.minus(now)?.div(60_000)
+
+  @Test fun aSentenceTakenBackLeavesThePicture() {
+    val day = WallRules.pictureDay(at(seoul, 29, 9), seoul)
+    for (photo in listOf(null, 1234L)) for (on in listOf(true, false)) {
+      val drawn = WallRules.name("하나\n둘 셋", photo, day)
+      assertEquals("하나\n둘 셋", WallRules.sentence(drawn))
+      val none = WallRules.name(null, photo, day)
+      assertNull(WallRules.sentence(none))
+      val left = Wall(on = on, photo = photo != null, drawn = drawn, id = 7)
+      assertTrue(WallRules.outdated(left, none))
+      // Nothing is written there any more: neither the light nor the photo is drawn again for its own sake.
+      val bare = left.copy(drawn = none)
+      assertFalse(WallRules.outdated(bare, WallRules.name(null, photo, day + 1)))
+      assertNull(WallRules.nextDrawing(bare, none, at(seoul, 29, 9), seoul))
+    }
+    // No picture, or one of which nothing is known.
+    assertFalse(WallRules.outdated(Wall(on = true), WallRules.name(null, null, day)))
+  }
+
+  @Test fun switchedOffOnlyASentenceTakenBackIsStillDrawn() {
+    val stopped = Wall(text = "둘", drawn = "wall 1 하나", id = 7)
+    assertFalse(WallRules.outdated(stopped, "wall 1 둘"))
+    assertNull(WallRules.nextDrawing(stopped, "wall 1 둘", at(seoul, 29, 9), seoul))
+    assertTrue(WallRules.outdated(stopped.copy(on = true), "wall 1 둘"))
+  }
+
+  @Test fun aRefusedPhotoIsTriedAgainAndOtherwiseStaysAsItIs() {
+    val now = at(seoul, 29, 9)
+    val up = Wall(on = true, text = "가", photo = true, drawn = "photo 5 가", id = 7)
+    assertNull(WallRules.nextDrawing(up, "photo 5 가", now, seoul))
+    var refused = up.copy(text = "나")
+    assertEquals(1L, due(refused, "photo 5 나", now))
+    val waits = (1..6).map { failed ->
+      refused = refused.copy(tried = "photo 5 나", failed = failed, retryAt = WallRules.retryAt(failed, now, seoul))
+      assertTrue(WallRules.refused(refused, "photo 5 나"))
+      due(refused, "photo 5 나", now)
+    }
+    assertEquals(listOf<Long?>(5, 30, 120, 20 * 60, 20 * 60, 20 * 60), waits)
+    assertFalse(WallRules.refused(up, "photo 5 가"))
+    // The wall is due the next morning, for its light.
+    assertEquals(20L * 60, due(Wall(on = true, text = "가", drawn = "wall 1 가", id = 7), "wall 1 가", now))
+  }
+
   @Test fun aTurnWhoseAlarmIsLateCountsAsCome() {
     val turn = at(seoul, 29, 21)
     assertTrue(WallRules.passed(turn, at(seoul, 29, 21, 1)))

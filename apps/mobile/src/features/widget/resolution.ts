@@ -43,6 +43,17 @@ export function widgetResolution(
   return { text: current.text, yesterday, done: days.filter(done) };
 }
 
+/**
+ * What the lock screen is to say. Null once the owner took it back: 표시 해제, or the 다짐 seen here last (`seen`) was
+ * deleted. Undefined while that is not certain, such as a choice from another device whose words are still on their way.
+ */
+export function lockText(
+  current: { text: string } | null, choice: { id: string | null } | null, seen: string | undefined,
+): string | null | undefined {
+  if (current) return current.text;
+  return choice && (choice.id === null || choice.id === seen) ? null : undefined;
+}
+
 /** What the widget shows on `day`, the app's own day, with the clock at `hour`. */
 export function resolutionFace(
   { signedIn, resolution }: { signedIn: boolean; resolution?: WidgetResolution | null },

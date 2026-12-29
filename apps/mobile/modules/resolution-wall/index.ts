@@ -11,13 +11,17 @@ export interface LockScreenState {
   ours: boolean;
   /** On, but the owner's own picture is there, or it is unknown whose: it is left alone until 켜기 is asked for again. */
   replaced: boolean;
+  /** Android did not take the last change, so the picture before it is still there. It is tried again by itself. */
+  refused: boolean;
+  /** The sentence on our picture, when that is the one there. */
+  shown: string | null;
 }
 
 interface Resolution {
   lockScreen(): LockScreenState;
   /**
-   * The 다짐 to draw, kept natively so the picture changes with the app closed. Null leaves the picture as it is. The
-   * hours are those of `setTurns`.
+   * The 다짐 to draw, kept natively so the picture changes with the app closed. Null takes the sentence off the picture,
+   * also when switched off: only for one the owner certainly has no more. The hours are those of `setTurns`.
    */
   show(text: string | null, dayStartHour: number, eveningHour: number): Promise<void>;
   /** Puts the picture up at once, over whatever is there. False when Android refused. */
