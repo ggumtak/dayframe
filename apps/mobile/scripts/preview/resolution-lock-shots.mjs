@@ -63,6 +63,6 @@ export default [
   { ...base(360), name: 'resolution-shared', path: '/', storage: { ...storage, ...chosen }, initScript: rpc + releases + native({}, ['첫 문장', '둘째 & 문장']),
     steps: [{ wait: 1200 }, { measure: async (page) => {
       await page.waitForURL(/\/resolution\/capture\?text=/, { timeout: 4000 });
-      assert.equal(new URL(page.url()).searchParams.get('text'), '둘째 & 문장');
+      assert.equal(new URL(page.url()).searchParams.get('text'), '첫 문장\n\n둘째 & 문장');
     } }] },
 ];

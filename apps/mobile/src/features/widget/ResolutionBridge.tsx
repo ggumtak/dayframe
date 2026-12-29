@@ -24,11 +24,11 @@ function publish(dayStartHour: number): void {
   resolutionWall?.setTurns(dayStartHour, EVENING_HOUR);
 }
 
-/** Opens what other apps shared, each on its own screen so none replaces a draft. One shared while signed out waits here. */
+/** Opens what other apps shared. What came while signed out waited here, and opens together: the screen takes one text at a time. */
 function openShared(): void {
-  for (let text = resolutionWall?.takeShared(); text; text = resolutionWall?.takeShared()) {
-    router.push({ pathname: '/resolution/capture', params: { text } } as unknown as Href);
-  }
+  const texts: string[] = [];
+  for (let text = resolutionWall?.takeShared(); text; text = resolutionWall?.takeShared()) texts.push(text);
+  if (texts.length) router.push({ pathname: '/resolution/capture', params: { text: texts.join('\n\n') } } as unknown as Href);
 }
 
 /** Keeps the 다짐 outside the app (its widget and the lock screen) as it is inside. Renders nothing. */
