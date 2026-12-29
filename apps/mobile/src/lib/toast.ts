@@ -310,6 +310,9 @@ export function registerToastHost(id: number): () => void {
 
 /** The query cache's own warning when the device could not save (data/client.ts). */
 const DISK_WRITE_FAILED = '기기에 저장하지 못했어요. 저장 공간을 확인해 주세요.';
+/** A save that waited for the disk and failed. What was written is still in its box. */
+export const saveFailed = (): void => showToast(DISK_WRITE_FAILED, { tone: 'error', why: 'blocked' });
+
 let lastDiskWarning = Number.NEGATIVE_INFINITY;
 
 /**

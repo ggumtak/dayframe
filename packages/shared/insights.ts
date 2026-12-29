@@ -21,6 +21,7 @@ export interface Insight {
 export const INSIGHT_EXTRAS = ['moment', 'meaning', 'link'] as const;
 export type InsightExtras = Partial<Pick<Insight, typeof INSIGHT_EXTRAS[number]>>;
 
+/** Of the text itself: older versions cut a longer one. What stands beside it has no limit. */
 export const MAX_INSIGHT_CHARS = 2000;
 const MAX_LINK_CHARS = 500;
 
@@ -39,7 +40,7 @@ export function sharedWriting(shared: string): { text: string; link?: string } {
 }
 
 const extraValue = (name: typeof INSIGHT_EXTRAS[number], value: string) =>
-  name === 'link' ? insightLink(value) : value.trim().slice(0, MAX_INSIGHT_CHARS) || undefined;
+  name === 'link' ? insightLink(value) : value.trim() || undefined;
 
 /** Only what is really written. */
 export function insightExtras(extras: InsightExtras): InsightExtras {

@@ -1,4 +1,4 @@
-import { hasWriting, lineText } from '../../../../../packages/shared/resolutionLines';
+import { dayLines, lineText } from '../../../../../packages/shared/resolutionLines';
 import { parseRecordDate } from '../../../../../packages/shared/recordDate';
 
 import { activeResolution } from './model';
@@ -18,8 +18,8 @@ export function dayBefore(day: string): string {
 export function dailyResolution(day: string): DailyResolution | null {
   const item = activeResolution(insights.get(), resolutionSelection.get());
   if (!item) return null;
-  const line = resolutionLines.get()[dayBefore(day)];
-  return { id: item.id, text: item.text, yesterday: line?.resolutionId === item.id && hasWriting(line) ? lineText(line) : null };
+  const line = dayLines(resolutionLines.get()[dayBefore(day)]).find(row => row.resolutionId === item.id);
+  return { id: item.id, text: item.text, yesterday: line ? lineText(line) : null };
 }
 
 const stores = [insights, resolutionSelection, resolutionLines];
@@ -34,4 +34,4 @@ export async function dailyReady(): Promise<void> {
   await Promise.all(stores.map(store => store.getWhenReady()));
 }
 
-export const eveningDone = (day: string): boolean => hasWriting(resolutionLines.get()[day]);
+export const eveningDone = (day: string): boolean => dayLines(resolutionLines.get()[day]).length > 0;

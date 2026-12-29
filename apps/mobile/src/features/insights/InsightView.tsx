@@ -23,9 +23,11 @@ import { elevation, fontFamily, radius, space, type, useTheme } from '@/theme';
 import * as copy from './copy';
 import { ExtraFields, type ExtraFieldsHandle, useExtrasOpen } from './ExtraFields';
 import {
-  activeResolution, type Insight, INSIGHT_KIND_LABEL, type InsightKind, isVideoLink, MAX_INSIGHT_CHARS, searchInsights, shouldShowInsightSearch, sortInsights,
+  activeResolution, type Insight, INSIGHT_KIND_LABEL, type InsightKind, isVideoLink, searchInsights, shouldShowInsightSearch, sortInsights,
 } from './model';
-import { addInsight, insights, removeInsight, removeInsights, resolutionSelection, restoreInsight, restoreInsights, saveInsightText, setResolution, updateInsights } from './store';
+import { insights, keepInsight, removeInsight, removeInsights, resolutionSelection, restoreInsight, restoreInsights, saveInsightText, setResolution, updateInsights } from './store';
+import { overLength, TooLong } from './TooLong';
+import { useSaving } from './useSaving';
 import { WrittenLines } from './WrittenLines';
 
 const KINDS: InsightKind[] = ['insight', 'resolve'];
@@ -132,7 +134,10 @@ export function InsightView({
   const [kind, setKind] = useState<InsightKind>('insight');
   const draftRef = useRef('');
   const composerInput = useRef<TextInputInstance>(null);
-  const [canSave, setCanSave] = useState(false);
+  const [written, setWritten] = useState(false);
+  const [long, setLong] = useState(0);
+  const { saving, run } = useSaving();
+  const canSave = written && !long && !saving;
   const composer = useWritingInput('');
   const extras = useRef<ExtraFieldsHandle>(null);
   const [extrasOpen, setExtrasOpen] = useExtrasOpen('box');
@@ -142,7 +147,8 @@ export function InsightView({
     draftRef.current = text;
     composer.replaceText(text);
     setKind(drafts.insight ? 'insight' : 'resolve');
-    setCanSave(true);
+    setWritten(true);
+    setLong(overLength(text));
   });
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<InsightKind | null>(null);
@@ -299,24 +305,29 @@ export function InsightView({
     }
   };
 
-  const save = () => {
-    const item = addInsight(kind, draftRef.current, extras.current?.read().now);
-    if (!item) return;
+  const save = async () => {
+    if (!canSave) return;
+    const notes = extras.current, text = draftRef.current;
+    let item: Insight | null = null;
+    if (!await run(async () => { item = await keepInsight(kind, text, notes?.read().now); }) || !item) return;
     haptic.success();
-    draftRef.current = '';
-    keepDraft();
-    composer.replaceText('');
-    extras.current?.clear();
-    setExtrasOpen(false);
-    setCanSave(false);
+    // Something typed while it was being saved stays.
+    if (draftRef.current === text) {
+      draftRef.current = '';
+      keepDraft();
+      composer.replaceText('');
+      notes?.clear();
+      setExtrasOpen(false);
+      setWritten(false);
+    }
     const message = `${INSIGHT_KIND_LABEL[kind]}을 남겼어요.`;
     // A search or the other kind's filter leaves the new note out of the list below.
     if ((filter && filter !== kind) || !searchInsights([item], query).length) showToast(message, { why: 'unseen' });
     else sayDone(message);
   };
   // Nothing to save yet: the key puts the cursor where the text goes.
-  useAddShortcut(canSave ? save : () => composerInput.current?.focus(), { typing: composerInput });
-  useSubmitShortcut(save, { canSubmit: canSave, field: composerInput });
+  useAddShortcut(canSave ? () => void save() : () => composerInput.current?.focus(), { typing: composerInput });
+  useSubmitShortcut(() => void save(), { canSubmit: canSave, field: composerInput });
 
   return (
     // Same keyboard handling as 관찰일기 and 실수노트: the page shrinks above the keyboard so a long draft stays in view.
@@ -338,16 +349,18 @@ export function InsightView({
               draftRef.current = next;
               typedDraft();
               composer.typedText(next);
-              setCanSave(Boolean(next.trim()));
+              setWritten(Boolean(next.trim()));
+              setLong(overLength(next));
             }}
-            multiline scrollEnabled={false} textAlignVertical="top" maxLength={MAX_INSIGHT_CHARS}
+            multiline scrollEnabled={false} textAlignVertical="top"
             placeholder={kind === 'insight' ? '오래 남겨 두고 싶은 깨달음' : '앞으로 지킬 다짐'} placeholderTextColor={colors.textFaint}
             accessibilityLabel={kind === 'insight' ? '깨달음 입력' : '다짐 입력'}
             style={[styles.input, { backgroundColor: colors.surfaceMuted, color: colors.text }]} />
+          <TooLong length={long} />
           {extrasOpen ? <ExtraFields ref={extras} id="box" /> : null}
           <View style={styles.actions}>
             {canSave && !extrasOpen ? <Button label={copy.addExtras} kind="ghost" onPress={() => setExtrasOpen(true)} style={styles.compact} /> : null}
-            <Button label="남기기" kind="primary" disabled={!canSave} onPress={save} style={styles.compact} />
+            <Button label="남기기" kind="primary" disabled={!canSave} onPress={() => void save()} style={styles.compact} />
           </View>
         </View>
 
@@ -488,12 +501,12 @@ export function InsightView({
 }
 
 /** Its two optional fields and the address it came with. Folded while empty. */
-function SheetExtras({ ref, item, onResumed }: { ref: Ref<ExtraFieldsHandle>; item: Insight; onResumed: (resumed: boolean) => void }) {
+function SheetExtras({ ref, item, editable, onResumed }: { ref: Ref<ExtraFieldsHandle>; item: Insight; editable: boolean; onResumed: (resumed: boolean) => void }) {
   const [open, setOpen] = useExtrasOpen(item.id, !!(item.moment || item.meaning));
   const link = item.link;
   return (
     <>
-      {open ? <ExtraFields ref={ref} id={item.id} saved={item} onResumed={onResumed} />
+      {open ? <ExtraFields ref={ref} id={item.id} saved={item} editable={editable} onResumed={onResumed} />
         : <Button label={copy.addExtras} kind="ghost" onPress={() => setOpen(true)} style={[styles.compact, { alignSelf: 'flex-start' }]} />}
       {link ? (
         <Chip icon={isVideoLink(link) ? 'youtube' : 'link'} label={isVideoLink(link) ? copy.videoLinked : copy.linked} style={{ alignSelf: 'flex-start' }}
@@ -512,7 +525,10 @@ function InsightSheet({ item, onClose }: { item: Insight | null; onClose: () => 
   const currentKey = `${item?.id ?? ''}:${item?.text ?? ''}`;
   const [trackedKey, setTrackedKey] = useState(currentKey);
   const [markerFailed, setMarkerFailed] = useState(false);
-  const [canSave, setCanSave] = useState(() => Boolean(item?.text.trim()));
+  const [written, setWritten] = useState(() => Boolean(item?.text.trim()));
+  const [long, setLong] = useState(0);
+  const { saving, run } = useSaving();
+  const canSave = written && !long && !saving;
   const extras = useRef<ExtraFieldsHandle>(null);
   const [extrasResumed, setExtrasResumed] = useState(false);
   const noteResumed = useCallback((yes: boolean) => { if (yes) setExtrasResumed(true); }, []);
@@ -520,13 +536,15 @@ function InsightSheet({ item, onClose }: { item: Insight | null; onClose: () => 
     setTrackedKey(currentKey);
     setExtrasResumed(false);
     setMarkerFailed(false);
-    setCanSave(Boolean(item?.text.trim()));
+    setWritten(Boolean(item?.text.trim()));
   }
   const editor = useWritingInput(item?.text ?? '');
   const replaceText = editor.replaceText;
   const { open: openEdit, typed: typedEdit, close: closeEdit, finish: finishEdit, from: editFrom, waiting: draftWaiting, resumed } = useEditDraft((text) => {
     draftRef.current = text;
     replaceText(text);
+    setWritten(Boolean(text.trim()));
+    setLong(overLength(text));
   });
 
   // However the sheet closes, what was typed and not saved is still there the next time.
@@ -537,20 +555,23 @@ function InsightSheet({ item, onClose }: { item: Insight | null; onClose: () => 
     return closeEdit;
   }, [itemId, itemText, openEdit, closeEdit]);
 
-  const handleSave = (patch?: Partial<Pick<Insight, 'pinned' | 'kind'>>) => {
+  const handleSave = async (patch?: Partial<Pick<Insight, 'pinned' | 'kind'>>) => {
     const from = editFrom();
-    if (!item || from === null) return;
+    if (!item || from === null || saving) return;
     // Pinned or moved without touching the text: the draft goes on waiting, the saved text stays.
-    const waits = !!patch && draftWaiting(), more = extras.current?.read(!!patch);
-    if (saveInsightText({ ...item, text: waits ? item.text : from, ...more?.from }, { text: waits ? item.text : draftRef.current, ...more?.now }, patch)) {
-      showToast('작성한 글을 깨달음에 따로 저장했어요.', { why: 'unseen' });
-    }
+    // Too long to be saved as it is, it waits too.
+    const waits = !!patch && (draftWaiting() || !!long), notes = extras.current, more = notes?.read(!!patch);
+    let separate = false;
+    if (!await run(async () => {
+      separate = await saveInsightText({ ...item, text: waits ? item.text : from, ...more?.from }, { text: waits ? item.text : draftRef.current, ...more?.now }, patch);
+    })) return;
+    if (separate) showToast('작성한 글을 깨달음에 따로 저장했어요.', { why: 'unseen' });
     if (waits) closeEdit();
     else finishEdit();
-    extras.current?.finish(!!patch);
+    notes?.finish(!!patch);
     onClose();
   };
-  useSubmitShortcut(() => handleSave(), { canSubmit: canSave, enabled: !!item, layer: 'sheet' });
+  useSubmitShortcut(() => void handleSave(), { canSubmit: canSave, enabled: !!item, layer: 'sheet' });
 
   return (
     <Sheet visible={!!item} onClose={onClose} title={item ? INSIGHT_KIND_LABEL[item.kind] : ''}>
@@ -566,12 +587,14 @@ function InsightSheet({ item, onClose }: { item: Insight | null; onClose: () => 
                 draftRef.current = next;
                 typedEdit(next);
                 editor.typedText(next);
-                setCanSave(Boolean(next.trim()));
+                setWritten(Boolean(next.trim()));
+                setLong(overLength(next));
               }}
-              multiline scrollEnabled={false} textAlignVertical="top" maxLength={MAX_INSIGHT_CHARS}
+              multiline scrollEnabled={false} textAlignVertical="top" editable={!saving}
               accessibilityLabel="내용 수정"
               style={[styles.input, { backgroundColor: colors.surfaceMuted, color: colors.text }]} />
-            <SheetExtras key={item.id} ref={extras} item={item} onResumed={noteResumed} />
+            <TooLong length={long} />
+            <SheetExtras key={item.id} ref={extras} item={item} editable={!saving} onResumed={noteResumed} />
             <View style={styles.row}>
               {item.kind === 'resolve' ? (
                 <Chip icon="sun" label={TODAY_LABEL[marked ? 'on' : 'off']}
@@ -580,10 +603,10 @@ function InsightSheet({ item, onClose }: { item: Insight | null; onClose: () => 
               ) : null}
               <Chip
                 icon="bookmark" label={item.pinned ? '고정 해제' : '맨 위에 고정'} selected={!!item.pinned}
-                onPress={() => handleSave({ pinned: !item.pinned })} />
+                onPress={() => void handleSave({ pinned: !item.pinned })} />
               <Chip
                 label={item.kind === 'insight' ? '다짐으로 바꾸기' : '깨달음으로 바꾸기'}
-                onPress={() => handleSave({ kind: item.kind === 'insight' ? 'resolve' : 'insight' })} />
+                onPress={() => void handleSave({ kind: item.kind === 'insight' ? 'resolve' : 'insight' })} />
               <Chip
                 icon="copy" label="복사"
                 onPress={() => {
@@ -607,7 +630,7 @@ function InsightSheet({ item, onClose }: { item: Insight | null; onClose: () => 
           {resumed || extrasResumed ? <Txt variant="small" tone="muted" style={{ marginTop: space.sm }}>{EDIT_RESUMED}</Txt> : null}
           <View style={styles.sheetActions}>
             <Button label="취소" kind="secondary" onPress={() => { finishEdit(); extras.current?.finish(); onClose(); }} style={{ flex: 1 }} />
-            <Button label="저장" kind="primary" disabled={!canSave} onPress={() => handleSave()} style={{ flex: 2 }} />
+            <Button label="저장" kind="primary" disabled={!canSave} onPress={() => void handleSave()} style={{ flex: 2 }} />
           </View>
         </>
       ) : null}

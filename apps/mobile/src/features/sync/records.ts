@@ -1,5 +1,5 @@
 import { parseHiddenBuiltins, withFreeLabels } from '../../../../../packages/shared/dayTypes.ts';
-import { mergeLines, parseLine, parseLines, resolutionLinesKey } from '../../../../../packages/shared/resolutionLines.ts';
+import { mergeLineDays, parseLineDay, parseLines, resolutionLinesKey } from '../../../../../packages/shared/resolutionLines.ts';
 import { feedbackDomain, mergeFeedback, parseFeedback, parseFeedbacks } from '../../../../../packages/shared/scheduleFeedback.ts';
 import { activeResolutionKey, parseSelection } from '../insights/model.ts';
 import { mergeRewriteDays, parseRewriteDay } from '../diary/rewrite.ts';
@@ -248,8 +248,8 @@ export function mergeRecord(key: string, base: Json, local: Json, remote: Json):
   }
   if (domainOf(key) === resolutionLinesKey) {
     const day = key.slice(resolutionLinesKey.length + 1);
-    const here = parseLine(day, local), there = parseLine(day, remote), prior = parseLine(day, base);
-    return (here && there ? mergeLines(here, there, prior) : here ?? there ?? prior) as Json;
+    const here = parseLineDay(day, local), there = parseLineDay(day, remote);
+    return (here && there ? mergeLineDays(here, there) : here ?? there ?? parseLineDay(day, base)) as unknown as Json;
   }
   if (key === legacyMemoCopiesKey) {
     const copies = memoCopies(remote, local, base);

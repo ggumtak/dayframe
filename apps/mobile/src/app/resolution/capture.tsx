@@ -5,14 +5,16 @@ import { StyleSheet, View } from 'react-native';
 import { Button, Icon, IconButton, safeBack, Txt } from '@/components/ui';
 import { useSession } from '@/data/session';
 import { DraftField, type DraftFieldHandle } from '@/features/diary/DraftField';
-import { useEditDraft, useEditDraftsReady } from '@/features/diary/editDrafts';
-import { takeShared } from '@/features/insights/capture';
+import { addToDrafts, useEditDraft, useEditDraftsReady } from '@/features/diary/editDrafts';
+import { type Capture as Captured, takeShared, undoStartOver } from '@/features/insights/capture';
 import * as copy from '@/features/insights/copy';
 import { ExtraFields, type ExtraFieldsHandle } from '@/features/insights/ExtraFields';
-import { isVideoLink, MAX_INSIGHT_CHARS } from '@/features/insights/model';
+import { isVideoLink } from '@/features/insights/model';
 import { saying } from '@/features/insights/saying';
 import { SayingScreen } from '@/features/insights/SayingScreen';
-import { addInsight } from '@/features/insights/store';
+import { keepInsight } from '@/features/insights/store';
+import { overLength, TooLong } from '@/features/insights/TooLong';
+import { useSaving } from '@/features/insights/useSaving';
 import { useSubmitShortcut } from '@/features/keyboard';
 import { haptic } from '@/lib/haptics';
 import { showToast } from '@/lib/toast';
@@ -36,11 +38,14 @@ function Capture() {
   const { open: openLink, typed: typedLink, finish: finishLink } = useEditDraft(showLink);
   useLayoutEffect(() => { openLink('capture:link', ''); }, [openLink]);
   const putLink = useCallback((next: string) => { showLink(next); typedLink(next); }, [showLink, typedLink]);
-  const [canSave, setCanSave] = useState(false);
+  const [written, setWritten] = useState(false);
+  const [long, setLong] = useState(0);
+  const { saving, run } = useSaving();
+  const canSave = written && !long && !saving;
   const [cut, setCut] = useState(false);
   const [resumed, setResumed] = useState(false);
   const noteResumed = useCallback((yes: boolean) => { if (yes) setResumed(true); }, []);
-  const noteText = useCallback((text: string) => setCanSave(!!text.trim()), []);
+  const noteText = useCallback((text: string) => { setWritten(!!text.trim()); setLong(overLength(text)); }, []);
 
   // The drafts are back in the boxes by now: their effects run before this one.
   useEffect(() => {
@@ -58,34 +63,39 @@ function Capture() {
   const startOver = () => {
     const field = words.current, more = extras.current;
     if (!field || !more) return;
-    const before = { text: field.text(), link, more: more.read().now };
+    const before: Captured = { text: field.text(), link, more: more.read().now };
     const fresh = takeShared({ text: '', link: '' }, lastShared.current);
     field.fill(fresh.text);
     putLink(fresh.link);
     more.fill({});
+    const after: Captured = { text: field.text(), link: fresh.link, more: more.read().now };
     setResumed(false);
     setCut(fresh.cut);
     showToast(copy.startedOver, { actionLabel: '실행 취소', onAction: () => {
-      if (!words.current) return;
-      words.current.fill(before.text);
-      extras.current?.fill(before.more);
-      putLink(before.link);
+      const box = words.current, notes = extras.current;
+      // The screen was closed meanwhile: it opens with them the next time.
+      if (!box || !notes) return addToDrafts({ 'capture:words': before.text, 'capture:link': before.link, 'moment:capture': before.more.moment, 'meaning:capture': before.more.meaning });
+      const back = undoStartOver(before, after, { text: box.text(), link: linkNow.current, more: notes.read().now });
+      box.fill(back.text);
+      notes.fill(back.more);
+      putLink(back.link);
     } });
   };
-  const save = () => {
-    const field = words.current;
-    if (!field || field.from() === null || !addInsight('insight', field.text(), { ...extras.current?.read().now, link })) return;
+  const save = async () => {
+    const field = words.current, more = extras.current;
+    if (!field || field.from() === null || !canSave) return;
+    if (!await run(() => keepInsight('insight', field.text(), { ...more?.read().now, link }))) return;
     haptic.success();
     field.finish();
-    extras.current?.finish();
+    more?.finish();
     finishLink();
     showToast(copy.captured, { why: 'unseen' });
-    safeBack();
+    if (words.current) safeBack();
   };
-  useSubmitShortcut(save, { canSubmit: canSave });
+  useSubmitShortcut(() => void save(), { canSubmit: canSave });
 
   return (
-    <SayingScreen title={copy.captureTitle} footer={<Button label="저장" disabled={!canSave} onPress={save} />}>
+    <SayingScreen title={copy.captureTitle} footer={<Button label="저장" disabled={!canSave} onPress={() => void save()} />}>
       {resumed ? (
         <View style={styles.resumed}>
           <Txt variant="small" tone="muted" style={styles.fill}>{copy.resumed}</Txt>
@@ -95,12 +105,13 @@ function Capture() {
       <View style={styles.block}>
         <Txt variant="smallStrong" tone="muted">{copy.words}</Txt>
         <DraftField ref={words} draftKey="capture:words" onText={noteText} onResumed={noteResumed}
-          multiline scrollEnabled={false} textAlignVertical="top" maxLength={MAX_INSIGHT_CHARS} accessibilityLabel={copy.words}
+          multiline scrollEnabled={false} textAlignVertical="top" editable={!saving} accessibilityLabel={copy.words}
           placeholder={copy.wordsHint} placeholderTextColor={colors.textFaint}
           style={[saying, styles.words, { backgroundColor: colors.surfaceMuted, color: colors.text }]} />
+        <TooLong length={long} />
         {cut ? <Txt variant="small" tone="muted">{copy.sharedCut}</Txt> : null}
       </View>
-      <ExtraFields ref={extras} id="capture" onResumed={noteResumed} />
+      <ExtraFields ref={extras} id="capture" editable={!saving} onResumed={noteResumed} />
       {link ? (
         <View style={[styles.link, { backgroundColor: colors.surfaceMuted }]}>
           <Icon name={isVideoLink(link) ? 'youtube' : 'link'} size={14} color={colors.textMuted} />

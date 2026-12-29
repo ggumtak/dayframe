@@ -14,6 +14,7 @@ export const sharedCut = '공유한 글이 길어서 앞부분만 넣어 두었�
 export const resumed = '적던 글을 다시 불러왔어요.';
 export const startOver = '새로 적기';
 export const startedOver = '적던 내용을 지웠어요.';
+export const tooLong = (length: number, max: number) => `${length}/${max}자 · 줄이면 저장할 수 있어요`;
 export const captured = '깨달음을 남겼어요.';
 
 export const suggest = '이런 말은 어때요?';
@@ -36,6 +37,7 @@ export const writeDown = '적어 두기';
 export const mayClose = '없으면 그냥 닫아도 돼요.';
 /** After its date. */
 export const leftUnsaved = '적던 한 줄이 남아 있어요.';
+export const sameDay = '이날 쓴 다른 한 줄';
 export const written = '오늘의 한 줄을 남겼어요.';
 export const cleared = '한 줄을 지웠어요.';
 

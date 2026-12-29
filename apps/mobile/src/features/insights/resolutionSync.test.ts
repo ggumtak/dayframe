@@ -4,7 +4,7 @@ import { registerHooks } from 'node:module';
 import { after, test } from 'node:test';
 
 import {
-  lineText, type LineWriting, parseLines, type ResolutionLine, resolutionLinesKey, writeLine,
+  dayLines, type LineDay, lineText, type LineWriting, parseLines, resolutionLinesKey, writeLine,
 } from '../../../../../packages/shared/resolutionLines.ts';
 
 type Storage = typeof import('../sync/storage.ts');
@@ -42,14 +42,14 @@ after(() => hooks.deregister());
 const day = '2026-12-28', key = resolutionLinesKey + '/' + day, insightsKey = 'dayframe-insights-v1';
 let runs = 0;
 function server() {
-  type Row = { record_key: string; revision: number; payload: ResolutionLine };
+  type Row = { record_key: string; revision: number; payload: LineDay };
   const rows = new Map<string, Row>();
   const exchange = (lost = false) => async (known: Record<string, number>, changes: { key: string; revision: number; value: unknown }[]) => {
     for (const change of changes) {
       // The account_records check of the live server.
       assert.match(change.key, /^dayframe-[a-z0-9-]+(\/[0-9]{4}-[0-9]{2}-[0-9]{2})?$/);
       const revision = rows.get(change.key)?.revision ?? 0;
-      if (revision === change.revision) rows.set(change.key, { record_key: change.key, revision: revision + 1, payload: structuredClone(change.value) as ResolutionLine });
+      if (revision === change.revision) rows.set(change.key, { record_key: change.key, revision: revision + 1, payload: structuredClone(change.value) as LineDay });
     }
     if (lost) throw Error('lost reply');
     return [...rows.values()].filter(row => (known[row.record_key] ?? 0) !== row.revision).slice(0, 48).map(row => structuredClone(row));
@@ -69,7 +69,8 @@ async function phone(name: string, query = '', owner = 'a') {
       await storage.bindRecords(next, from);
     },
     async write(writing: Partial<LineWriting>, now?: number) {
-      const map = writeLine(await read(), day, { resolutionId: 'r', situation: '', action: '', kept: true, ...writing }, now);
+      const old = await read();
+      const map = writeLine(old, day, dayLines(old[day])[0] ?? null, { resolutionId: 'r', situation: '', action: '', kept: true, ...writing }, 'e' + ++runs, now);
       await storage.recordStorage.setItem(resolutionLinesKey, JSON.stringify(map));
     },
     async sync(host: ReturnType<typeof server>, lost = false) {
@@ -80,7 +81,8 @@ async function phone(name: string, query = '', owner = 'a') {
   };
 }
 const name = (label: string) => label + '-' + ++runs;
-const text = async (p: Awaited<ReturnType<typeof phone>>) => lineText((await p.read())[day] ?? { situation: '', action: '', kept: true });
+const say = (row: LineDay | undefined) => dayLines(row).map(lineText).join(' | ');
+const text = async (p: Awaited<ReturnType<typeof phone>>) => say((await p.read())[day]);
 
 test('one phone with a poor connection never doubles its own line', async () => {
   const host = server(), one = await phone(name('one'));
@@ -91,7 +93,7 @@ test('one phone with a poor connection never doubles its own line', async () => 
   await one.write({ action: '셋' });
   await one.sync(host);
   assert.equal(await text(one), '나는 셋');
-  assert.equal(lineText(host.rows.get(key)!.payload), '나는 셋');
+  assert.equal(say(host.rows.get(key)!.payload), '나는 셋');
 });
 
 test('two phones offline keep both lines and settle on the same one; a clear reaches the other', async () => {
@@ -99,7 +101,7 @@ test('two phones offline keep both lines and settle on the same one; a clear rea
   await one.write({ situation: '회의', action: '들었다' }, 1000);
   await two.write({ action: '쉬었다' }, 2000);
   for (let i = 0; i < 3; i++) { await one.sync(host); await two.sync(host); }
-  assert.equal(await text(one), '나는 쉬었다 / 회의 때, 나는 들었다');
+  assert.equal(await text(one), '나는 쉬었다 | 회의 때, 나는 들었다');
   assert.deepEqual(await one.read(), await two.read());
   const revision = host.rows.get(key)!.revision;
   for (let i = 0; i < 3; i++) { await one.sync(host); await two.sync(host); }
@@ -107,7 +109,26 @@ test('two phones offline keep both lines and settle on the same one; a clear rea
   await two.write({});
   await two.sync(host);
   await one.sync(host);
-  assert.equal(await text(one), '');
+  assert.equal(await text(one), '회의 때, 나는 들었다', 'only the line that was cleared');
+  await one.write({});
+  await one.sync(host);
+  await two.sync(host);
+  assert.equal(await text(two), '');
+});
+
+test('a clock put back, a second correction and a lost reply never take the other phone’s writing', async () => {
+  const host = server(), one = await phone(name('one')), two = await phone(name('two'));
+  await one.write({ action: '처음' }, 100_000);
+  await one.sync(host);
+  await two.sync(host);
+  await one.write({ action: '하나' }, 50_000);
+  await one.write({ action: '하나 고침' }, 50_000);
+  await two.write({ action: '둘' }, 50_000);
+  await two.sync(host, true);
+  await one.sync(host, true);
+  for (let i = 0; i < 3; i++) { await two.sync(host); await one.sync(host); }
+  assert.deepEqual((await text(one)).split(' | ').sort(), ['나는 둘', '나는 하나 고침']);
+  assert.deepEqual(await one.read(), await two.read());
 });
 
 test('another account and an older app never take or delete the lines', async () => {
@@ -117,7 +138,7 @@ test('another account and an older app never take or delete the lines', async ()
   await old.sync(host);
   await old.storage.recordStorage.setItem(insightsKey, JSON.stringify([{ id: 'i', kind: 'insight', text: '말', createdAt: '2026-12-28T00:00:00.000Z' }]));
   await old.sync(host);
-  assert.equal(lineText(host.rows.get(key)!.payload), '나는 내 것');
+  assert.equal(say(host.rows.get(key)!.payload), '나는 내 것');
   // The older phone is updated: the line it already received shows, and nothing is sent back.
   await old.restart('a', 'a');
   await old.sync(host);

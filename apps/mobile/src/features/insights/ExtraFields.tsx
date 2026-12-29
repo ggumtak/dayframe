@@ -8,7 +8,7 @@ import { extraDraftKeys } from '@/features/diary/editDraftsModel';
 import { fontFamily, radius, space, type, useTheme } from '@/theme';
 
 import * as copy from './copy';
-import { type InsightExtras, MAX_INSIGHT_CHARS } from './model';
+import type { InsightExtras } from './model';
 
 const NAMES = ['moment', 'meaning'] as const;
 type Texts = Pick<InsightExtras, (typeof NAMES)[number]>;
@@ -30,8 +30,8 @@ export function useExtrasOpen(id: string, written = false): [boolean, (open: boo
 }
 
 /** 그때의 나 and 내 말로 푼 뜻: both optional. `id` names their drafts. */
-export function ExtraFields({ ref, id, saved, onResumed }: {
-  ref?: Ref<ExtraFieldsHandle>; id: string; saved?: Texts; onResumed?: (resumed: boolean) => void;
+export function ExtraFields({ ref, id, saved, editable, onResumed }: {
+  ref?: Ref<ExtraFieldsHandle>; id: string; saved?: Texts; editable?: boolean; onResumed?: (resumed: boolean) => void;
 }) {
   const { colors } = useTheme();
   const moment = useRef<DraftFieldHandle>(null), meaning = useRef<DraftFieldHandle>(null);
@@ -62,7 +62,7 @@ export function ExtraFields({ ref, id, saved, onResumed }: {
         <Txt variant="small" tone="faint">{copy.optional}</Txt>
       </View>
       <DraftField ref={name === 'moment' ? moment : meaning} draftKey={`${name}:${id}`} saved={saved?.[name] ?? ''} onResumed={onResumed}
-        multiline scrollEnabled={false} textAlignVertical="top" maxLength={MAX_INSIGHT_CHARS} accessibilityLabel={copy.extraLabel[name]}
+        multiline scrollEnabled={false} textAlignVertical="top" editable={editable} accessibilityLabel={copy.extraLabel[name]}
         placeholder={copy.extraHint[name]} placeholderTextColor={colors.textFaint}
         style={[styles.input, { backgroundColor: colors.surfaceMuted, color: colors.text }]} />
     </View>

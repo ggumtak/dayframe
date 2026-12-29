@@ -50,7 +50,7 @@ test('every transferable store round-trips, including sparse legacy rows with no
     'diary-rewrites-v1': { [day]: { original: '원문', rewrite: '한 줄' } },
     'mistake-weekly-memos-v1': { [day]: { content: '이번 주' } }, 'mistake-memo-copies-v1': ['다른 메모'],
     'schedule-feedback-v1': { [day]: { content: '오늘 일정', otherTexts: ['다른 기록'] } },
-    'resolution-lines-v1': { [day]: { resolutionId: 'r', situation: '회의가 길어질', action: '물을 마셨다', kept: true, at: day + 'T12:00:00.000Z' } },
+    'resolution-lines-v1': { [day]: { edits: [{ id: 'e', resolutionId: 'r', situation: '회의가 길어질', action: '물을 마셨다', kept: true, at: day + 'T12:00:00.000Z' }] } },
     'mistake-memo-v1': json('계획'), 'ask-chat-v1': [{ id: 'm', text: '안녕', at: 1, role: 'user' }],
     'habit-meta-v1': { h: { timeOfDay: 'morning' } }, 'project-meta-v1': { p: { color: 'red', icon: 'hash' } },
     'task-links-v1': { a: { kind: 'task', id: 'b' } }, 'task-pomodoro-v1': { a: { focus: 50, rest: 10, rounds: 2 } }, 'reminder-overrides': { tasks: { t: 10 }, habits: { h: '18:30' } },

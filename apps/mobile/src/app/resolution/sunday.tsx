@@ -37,7 +37,7 @@ function Sunday({ item, selection }: { item: Insight; selection: ResolutionSelec
   const [replacing, setReplacing] = useState<ResolutionTarget | null>(null);
   const today = useLogicalTodayKey(usePersonalPrefs().dayStartHour);
   const first = Temporal.PlainDate.from(today).subtract({ days: 6 }).toString();
-  const lines = linesOf(resolutionLines.useValue(), item.id, first, today);
+  const lines = linesOf(resolutionLines.useValue(), item.id, first);
 
   if (!recalled) return (
     <SayingScreen title={copy.sundayTitle} footer={<Button label={copy.recalled} onPress={() => setRecalled(true)} />}>
@@ -71,7 +71,7 @@ function Sunday({ item, selection }: { item: Insight; selection: ResolutionSelec
       {lines.length ? (
         <SectionCard flush title={copy.weekLines}>
           {lines.map(({ day, line }) => (
-            <LineRow key={day} when={weekdayName(Temporal.PlainDate.from(day))} day={day} line={line} />
+            <LineRow key={line.id} when={weekdayName(Temporal.PlainDate.from(day))} day={day} line={line} />
           ))}
         </SectionCard>
       ) : <Txt tone="muted">{copy.noLines}</Txt>}

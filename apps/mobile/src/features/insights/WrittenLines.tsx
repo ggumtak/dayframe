@@ -25,7 +25,7 @@ export function WrittenLines({ id, onOpen }: { id: string; onOpen: () => void })
       <Txt variant="smallStrong" tone="muted">{allLines}</Txt>
       <View style={styles.rows}>
         {(all ? lines : lines.slice(0, FIRST)).map(({ day, line }) => (
-          <LineRow key={day} when={formatDiaryDay(Temporal.PlainDate.from(day), today)} day={day} line={line} onOpen={onOpen} />
+          <LineRow key={line.id} when={formatDiaryDay(Temporal.PlainDate.from(day), today)} day={day} line={line} onOpen={onOpen} />
         ))}
       </View>
       {!all && lines.length > FIRST ? <Button label="더 보기" kind="ghost" onPress={() => setAll(true)} /> : null}

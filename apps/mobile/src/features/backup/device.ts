@@ -4,7 +4,7 @@ import { parseRecordDate } from '../../../../../packages/shared/recordDate.ts';
 import {
   addFeedbackCopies, cleanFeedbacks, feedbackDomain, parseFeedback,
 } from '../../../../../packages/shared/scheduleFeedback.ts';
-import { cleanLines, importLine, parseLine, resolutionLinesKey } from '../../../../../packages/shared/resolutionLines.ts';
+import { cleanLines, importLineDay, parseLineDay, resolutionLinesKey } from '../../../../../packages/shared/resolutionLines.ts';
 import { emptySteps, isStepKey, readSteps, unionSteps } from '../../../../../packages/shared/habitSteps.ts';
 import { MAX_MESSAGES_PER_ROOM, MAX_ROOMS, parseAskChatState } from '../ai/askChatModel.ts';
 import { currentModel } from '../ai/models.ts';
@@ -17,7 +17,7 @@ import { normalizeFocusPrefs } from '../focus/model.ts';
 import { isGrowthKey, readPage } from '../growth/model.ts';
 import { exportPages, importPage, type Book } from '../growth/state.ts';
 import { importSteps, type StepBook } from '../habitSteps/state.ts';
-import { activeResolutionKey, insightExtras, parseInsights, parseSelection } from '../insights/model.ts';
+import { activeResolutionKey, INSIGHT_EXTRAS, insightExtras, parseInsights, parseSelection } from '../insights/model.ts';
 import { exportNotes, importNotes, isNoteKey, type NoteBook, readNote } from '../notes/state.ts';
 import { isPlanningDraftKey, isPlanningExtraKey, readPlanningDraft, readPlanningExtra } from '../planning/extras.ts';
 import { isPlanningKey, readPlanning } from '../planning/state.ts';
@@ -319,7 +319,31 @@ function append(local: Json[], incoming: Json[], limit = Infinity): Json[] {
   return result;
 }
 
+/**
+ * A 깨달음 that is here and in the file: what was not written here is filled in. Words that differ stay as they are, and
+ * the file's stand beside them as an entry of their own, the same one each time.
+ */
+function importInsights(local: Json[], incoming: Json[]): Json[] {
+  const result = [...local];
+  const has = (row: Json, item: Row) => object(row) && row.text === item.text && INSIGHT_EXTRAS.every(name => !item[name] || row[name] === item[name]);
+  for (const item of incoming.filter(object)) {
+    const at = result.findIndex(row => object(row) && row.id === item.id), here = result[at];
+    if (!object(here)) result.push(item);
+    else if (here.text === item.text && INSIGHT_EXTRAS.every(name => !here[name] || !item[name] || here[name] === item[name])) {
+      const fill = INSIGHT_EXTRAS.filter(name => !here[name] && item[name]);
+      if (fill.length) result[at] = { ...here, ...Object.fromEntries(fill.map(name => [name, item[name]])) };
+    } else if (!result.some(row => has(row, item))) {
+      const { pinned: _pinned, ...copy } = item;
+      let id = 'file-' + String(item.id);
+      while (result.some(row => object(row) && row.id === id)) id += '-2';
+      result.push({ ...copy, id });
+    }
+  }
+  return result;
+}
+
 function mergeRows(key: string, local: Json, incoming: Json): Json {
+  if (key === 'dayframe-insights-v1' && Array.isArray(local) && Array.isArray(incoming)) return importInsights(local, incoming);
   if (Array.isArray(local) && Array.isArray(incoming)) {
     const limit = key === 'dayframe-recent-searches-v1' ? 10 : key === 'dayframe-dismissed-completions-v1' ? 500 : Infinity;
     return append(local, incoming, limit);
@@ -357,8 +381,8 @@ function mergeRows(key: string, local: Json, incoming: Json): Json {
       const here = parseFeedback(id, prior), there = parseFeedback(id, next);
       if (here && there) merged[id] = addFeedbackCopies(here, [...there.otherTexts ?? [], there.content]);
     } else if (key === resolutionLinesKey) {
-      const here = parseLine(id, prior), there = parseLine(id, next);
-      if (here && there) merged[id] = importLine(here, there) as unknown as Json;
+      const here = parseLineDay(id, prior), there = parseLineDay(id, next);
+      if (here && there) merged[id] = importLineDay(here, there) as unknown as Json;
     } else if (key === rewriteKey) {
       const here = parseRewriteDay(id, prior);
       const there = parseRewriteDay(id, next);

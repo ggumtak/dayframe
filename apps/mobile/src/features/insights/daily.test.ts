@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 
+import { dayLines } from '../../../../../packages/shared/resolutionLines.ts';
 import type { Insight } from './model.ts';
 
 test('the day shows its 다짐 and yesterday’s line about it, and tells of every change', async t => {
@@ -11,7 +12,7 @@ test('the day shows its 다짐 and yesterday’s line about it, and tells of eve
     ['@/data/client', 'export const claimedAccountId = () => globalThis.dailyOwner;'],
     ['@/features/sync/storage', `
       export const disk = new Map();
-      export const recordStorage = { getItem: async key => disk.get(key) ?? null, setItem: async (key, value) => { disk.set(key, value); } };
+      export const recordStorage = { getItem: async key => disk.get(key) ?? null, setItem: async (key, value) => { if (disk.full) throw Error('disk'); disk.set(key, value); } };
       export const onRecordChange = () => {};
     `],
   ]);
@@ -42,19 +43,27 @@ test('the day shows its 다짐 and yesterday’s line about it, and tells of eve
   assert.deepEqual(dailyResolution(today), { id: item.id, text: '천천히 말하기', yesterday: null });
   assert.equal(told, 3);
 
-  const undoFirst = saveLine(yesterday, { resolutionId: item.id, situation: '답장이 짧게 왔을 때,', action: '', kept: true });
+  const line = (day: string) => dayLines(resolutionLines.get()[day])[0] ?? null;
+  const typed = '  답장이 짧게  왔을 때,', undoFirst = await saveLine(yesterday, null, { resolutionId: item.id, situation: typed, action: '', kept: true });
   assert.equal(dailyResolution(today)?.yesterday, '답장이 짧게 왔을 때');
   assert.deepEqual([eveningDone(yesterday), eveningDone(today)], [true, false]);
-  const undo = saveLine(yesterday, { resolutionId: item.id, situation: '', action: '', kept: true });
+  const undo = await saveLine(yesterday, line(yesterday), { resolutionId: item.id, situation: '', action: '', kept: true });
   assert.deepEqual([dailyResolution(today)?.yesterday, eveningDone(yesterday)], [null, false]);
-  undoFirst();
+  assert.equal(await undoFirst(), false);
   assert.equal(eveningDone(yesterday), false, 'an older undo leaves a newer change alone');
   account.dailyOwner = 'B';
-  undo();
+  assert.equal(await undo(), false);
   assert.equal(eveningDone(yesterday), false, 'another account');
   account.dailyOwner = 'A';
-  undo();
+  assert.equal(await undo(), true);
+  assert.equal(line(yesterday)?.situation, typed, 'exactly as it was typed');
+  assert.equal(await undo(), false, 'once');
   assert.equal(dailyResolution(today)?.yesterday, '답장이 짧게 왔을 때');
+
+  // Two lines about the 다짐: the later one is told.
+  await new Promise(resolve => setTimeout(resolve, 5));
+  await saveLine(yesterday, null, { resolutionId: item.id, situation: '', action: '물부터 마셨다', kept: true });
+  assert.equal(dailyResolution(today)?.yesterday, '나는 물부터 마셨다');
 
   updateInsight(item.id, { moment: '', meaning: '서두르지 않기' });
   // Another 다짐 does not carry this one's line.
@@ -64,4 +73,18 @@ test('the day shows its 다짐 and yesterday’s line about it, and tells of eve
   const before = told;
   resolutionLines.set({});
   assert.equal(told, before);
+
+  // A full disk: nothing is added and the save says so, so the box keeps its draft.
+  const { disk } = await import('@/features/sync/storage' as string) as { disk: Map<string, string> & { full?: boolean } };
+  const { insights, keepInsight, replaceTodayResolution, saveInsightText } = await import('./store.ts');
+  const list = insights.get(), lines = resolutionLines.get();
+  disk.full = true;
+  await assert.rejects(saveLine(today, null, { resolutionId: item.id, situation: '', action: '글', kept: true }));
+  await assert.rejects(keepInsight('resolve', '글'));
+  await assert.rejects(saveInsightText(item, '고친 글'));
+  await assert.rejects(replaceTodayResolution({ item, selection: resolutionSelection.get()! }, '새 다짐'));
+  assert.deepEqual([insights.get(), resolutionLines.get()], [list, lines]);
+  disk.full = false;
+  await saveLine(today, null, { resolutionId: item.id, situation: '', action: '글', kept: true });
+  assert.equal(line(today)?.action, '글');
 });
