@@ -136,3 +136,86 @@ test('a record handed over before anyone asked for it is read on first use, and 
   await left.reset();
   assert.deepEqual(left.get(), []);
 });
+
+test('writing that is only on this phone survives a first read that fails, and an early write never replaces it', async t => {
+  const mock = `
+    export const onRecordChange = () => {};
+    export const disk = new Map(), writes = [], reads = { fail: 0, write: 0 };
+    export const recordStorage = {
+      getItem: async key => { if (reads.fail) { reads.fail -= 1; throw new Error('busy'); } return disk.get(key) ?? null; },
+      setItem: async (key, value) => { if (reads.write) { reads.write -= 1; throw new Error('full'); } writes.push(value); disk.set(key, value); },
+      removeItem: async key => { disk.delete(key); },
+    };
+  `;
+  const hooks = registerHooks({ resolve(specifier, context, next) {
+    if (specifier === '@/features/sync/storage') return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(mock) };
+    return next(specifier, context);
+  } });
+  t.after(() => hooks.deregister());
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const settle = async () => { for (let i = 0; i < 20; i++) await null; };
+  const { createLocalStore } = await import('./localStore.ts?retry' as './localStore.ts');
+  const { parseEditDrafts, putEditDraft } = await import('../features/diary/editDraftsModel.ts');
+  const storage = await import('@/features/sync/storage') as unknown as { disk: Map<string, string>; writes: string[]; reads: { fail: number; write: number } };
+  const kept = { 'insight:a': { from: '원래', text: '고치던 글' }, 'mistake:m': { from: '우산', text: '우산을 두고' }, 'resolution:new': { from: '', text: '새 다짐' } };
+  storage.disk.set('drafts', JSON.stringify(kept));
+  storage.reads.fail = 4;
+  type Drafts = ReturnType<typeof parseEditDrafts>;
+  const mergeOnHydrate = (stored: Drafts, early: Drafts) => ({ ...stored, ...early });
+  const store = createLocalStore<Drafts>({ key: 'drafts', initial: {}, parse: parseEditDrafts, mergeOnHydrate, retryRead: true });
+  store.get();
+  await settle();
+  const early = { from: '', text: '읽기 전에 친 글' };
+  store.set(drafts => putEditDraft(drafts, 'insight:b', early));
+  await settle();
+  // A restored backup asks for a new read: that is no reason to write either, and nothing waits for it.
+  await store.reload();
+  const unread: boolean[] = [];
+  store.subscribe(() => unread.push(store.unread()));
+  for (const wait of [0, 1000, 2000]) {
+    assert.deepEqual(storage.writes, [], 'nothing is written before the drafts are read');
+    t.mock.timers.tick(wait);
+    await settle();
+  }
+  const all = { ...kept, 'insight:b': early };
+  assert.deepEqual(storage.writes, []);
+  // Said after a few failures. 다시 시도 reads at once, and says so again when that fails too.
+  assert.ok(store.unread());
+  storage.reads.fail = 1;
+  void store.reload();
+  assert.ok(!store.unread());
+  await settle();
+  assert.ok(store.unread());
+  await store.reload();
+  await settle();
+  assert.ok(!store.unread() && unread.includes(true));
+  assert.deepEqual(store.get(), all);
+  assert.deepEqual(storage.writes.map(raw => JSON.parse(raw)), [all]);
+
+  // A write the disk refused is tried again by the next `set`, even one that changes nothing. Then it is done.
+  storage.reads.write = 2;
+  const next = store.get();
+  store.set(drafts => putEditDraft(drafts, 'insight:b', { from: '', text: '못 쓴 글' }));
+  await settle();
+  store.set(value => value);
+  await settle();
+  assert.ok(!storage.disk.get('drafts')!.includes('못 쓴 글') && store.get() !== next);
+  store.set(value => value);
+  await settle();
+  assert.ok(storage.disk.get('drafts')!.includes('못 쓴 글'));
+  const count = storage.writes.length;
+  store.set(value => value);
+  await settle();
+  assert.equal(storage.writes.length, count);
+
+  // Signed out before a read worked: the old account's try does not come back.
+  storage.reads.fail = 1;
+  const left = createLocalStore<Drafts>({ key: 'left', initial: {}, parse: parseEditDrafts, mergeOnHydrate, retryRead: true });
+  left.get();
+  await settle();
+  await left.reset();
+  storage.disk.set('left', JSON.stringify(kept));
+  t.mock.timers.tick(60_000);
+  await settle();
+  assert.deepEqual(left.get(), {});
+});

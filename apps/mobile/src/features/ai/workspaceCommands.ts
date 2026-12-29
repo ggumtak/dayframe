@@ -13,7 +13,7 @@ import { planningAiFinish } from '../planning/copy.ts';
 import type { NewSavedFilterInput, SavedFilter } from '../tasks/savedFiltersLogic.ts';
 import { type DiaryEntry, MAX_FIX_PLAN_CHARS, MAX_MISTAKE_RAW_CHARS, type MistakeEntry } from '../diary/model.ts';
 import { FOCUS_LIMITS, type FocusMode } from '../focus/model.ts';
-import type { Insight } from '../insights/model.ts';
+import { type Insight, type InsightPatch, MAX_INSIGHT_CHARS } from '../insights/model.ts';
 import { isReadingKind, parseReadingEdit, type ReadingEdit, type ReadingTargets } from '../reading/assistant.ts';
 import { reading, readingLabels } from '../reading/copy.ts';
 import { isMovableTab, MOVABLE_TABS, type MovableTab, TAB_LABELS, type TabBarConfig } from '../settings/tabBar.ts';
@@ -30,8 +30,9 @@ import { type FocusRecord, focusRecordView } from './recordCommands.ts';
 import { isRecordKind, recordCopy, recordLabels } from './recordCopy.ts';
 import { parseRoutineEdit, type RoutineEdit, type RoutineTargets } from './routineEditing.ts';
 import { parseSkinEdit, type SkinEdit, type SkinTargets } from './skinEditing.ts';
-import { type unseenCopy, writingLabels } from './writingCopy.ts';
-import { cutText, isWritingKind, parseWritingOperation, type WritingContext, type WritingOperation, type WritingTargets } from './writingCommands.ts';
+import { type unseenCopy, writingCopy, writingLabels } from './writingCopy.ts';
+import { dayLines, type ResolutionLines } from '../../../../../packages/shared/resolutionLines.ts';
+import { cutText, extrasPatch, isWritingKind, parseWritingOperation, type WritingContext, type WritingOperation, type WritingTargets } from './writingCommands.ts';
 
 import { memoChange } from '../../../../../packages/shared/personalRecords.ts';
 import { parseRecordDate, reviewSaturdayKey } from '../../../../../packages/shared/recordDate.ts';
@@ -95,6 +96,7 @@ export interface Workspace {
   diaries: DiaryEntry[];
   mistakes: MistakeEntry[];
   insights: Insight[];
+  allInsights?: WritingContext['allInsights'];
   /** 하루의 다짐 and 다음 주 한 가지 다짐 as they are now. Absent: neither can be changed. */
   resolution?: WritingContext['resolution'];
   commitments?: WritingContext['commitments'];
@@ -133,7 +135,7 @@ type Operation =
   | { kind: 'pause_focus' | 'resume_focus' | 'finish_focus'; session: string }
   | { kind: 'delete_diary'; entry: DiaryEntry }
   | { kind: 'delete_insight'; entry: Insight }
-  | { kind: 'update_insight'; entry: Insight; patch: Partial<Pick<Insight, 'text' | 'kind' | 'pinned'>> }
+  | { kind: 'update_insight'; entry: Insight; patch: InsightPatch; removes?: boolean }
   | { kind: 'add_mistake'; date: string; text: string }
   | { kind: 'update_mistake'; entry: MistakeEntry; text?: string; plan?: string; reviewed?: boolean }
   | { kind: 'delete_mistake'; entry: MistakeEntry };
@@ -149,6 +151,19 @@ const snippet = (s: string) => s.replace(/\s+/g, ' ').slice(0, 60);
 // What a request holds of the owner's own words. The prompt and the check below have to agree.
 const SHARED_MISTAKES = 7;
 export const INSIGHTS_IN_PROMPT = { count: 10, chars: 160 };
+const EXTRA_CHARS = 400, SHARED_LINES = 7;
+const writtenLines = (lines: ResolutionLines) => Object.keys(lines).filter(day => dayLines(lines[day]).length).sort().slice(-SHARED_LINES);
+/** 그때의 나 and 내 말로 푼 뜻 of the insights shown, and the last lines of the evening. */
+function sharedInsightWriting(w: Workspace) {
+  const lines = w.planningAssist?.resolutionLines;
+  const details = w.shareWriting ? w.insights.slice(0, INSIGHTS_IN_PROMPT.count).flatMap(({ id, moment, meaning }) => moment || meaning
+    ? [{ id, ...(moment && { moment: cutText(moment, EXTRA_CHARS) }), ...(meaning && { meaning: cutText(meaning, EXTRA_CHARS) }) }] : []) : [];
+  return {
+    ...(details.length && { insightDetails: details }),
+    ...(lines && { resolutionLines: writtenLines(lines).flatMap((date): object[] => w.shareWriting
+      ? dayLines(lines[date]).map(({ resolutionId, situation, action, kept }) => ({ date, insight: resolutionId, situation, action, kept })) : [{ date }]) }),
+  };
+}
 const sharedCommitments = (w: Workspace) => w.shareWriting && w.commitments ? Object.fromEntries(Object.entries(w.commitments).sort().slice(-3)) : undefined;
 
 /** The kind of text a change would replace although the assistant was not shown all of it. Null when there is none. */
@@ -162,9 +177,16 @@ export function unseenText(kind: string, id: unknown, fields: ReadonlyMap<string
     const replaced = row && ((fields.has('mistake_text') && row.rawText) || (fields.has('fix_plan') && row.fixPlan));
     return replaced && !(w.shareWriting && index < SHARED_MISTAKES) ? 'mistake' : null;
   }
-  if (kind === 'update_insight' && fields.has('insight_text')) {
-    const index = w.insights.findIndex(row => row.id === id);
-    return index >= 0 && (index >= INSIGHTS_IN_PROMPT.count || w.insights[index].text.length > INSIGHTS_IN_PROMPT.chars) ? 'insight' : null;
+  if (kind === 'set_resolution_line') {
+    const day = String(fields.get('date') ?? today).trim(), lines = w.planningAssist?.resolutionLines;
+    return lines && dayLines(lines[day]).length && !(w.shareWriting && writtenLines(lines).includes(day)) ? 'line' : null;
+  }
+  if (kind === 'update_insight') {
+    const index = w.insights.findIndex(row => row.id === id), row = w.insights[index];
+    if (!row) return null;
+    const replaced = [fields.has('insight_text') && row.text.length > INSIGHTS_IN_PROMPT.chars,
+      ...(['moment', 'meaning'] as const).map(name => fields.has('insight_' + name) && row[name] && (!w.shareWriting || row[name].length > EXTRA_CHARS))];
+    return replaced.some(Boolean) || (index >= INSIGHTS_IN_PROMPT.count && [...fields.keys()].some(key => /^insight_(text|moment|meaning)$/.test(key))) ? 'insight' : null;
   }
   return null;
 }
@@ -205,7 +227,7 @@ export function parseWorkspaceOperation(
     const newId = w.newId, link = w.attachment;
     if (!newId) return null;
     const excerpt = link?.writing ? attachmentExcerpt(link).excerpt : '';
-    return parseWritingOperation(kind, id, fields, { ...w, newId, shown: item => excerpt.includes(JSON.stringify(item)) }, today);
+    return parseWritingOperation(kind, id, fields, { ...w, lines: w.planningAssist?.resolutionLines, newId, shown: item => excerpt.includes(JSON.stringify(item)) }, today);
   }
   const get = (key: string, max = 4000) => {
     const value = fields.get(key);
@@ -357,15 +379,19 @@ export function parseWorkspaceOperation(
     const entry = w.insights.find(row => row.id === id);
     if (!entry) return null;
     const title = snippet(entry.text);
-    if (kind === 'delete_insight') return only() ? { kind, entry, title, detail: entry.kind === 'resolve' ? '다짐 삭제' : '깨달음 삭제' } : null;
-    if (!fields.size || !only('insight_kind', 'insight_text', 'pinned')) return null;
+    const whole = entry.text !== title && writingCopy.replaces(entry.text);
+    if (kind === 'delete_insight') return only() ? { kind, entry, title, detail: [entry.kind === 'resolve' ? '다짐 삭제' : '깨달음 삭제', whole,
+      ...(['moment', 'meaning'] as const).map(name => entry[name] && `${writingCopy[name]}: "${entry[name]}"`), entry.link].filter(Boolean).join(' · ') } : null;
+    if (!fields.size || !only('insight_kind', 'insight_text', 'pinned', 'insight_moment', 'insight_meaning')) return null;
+    if ((get('insight_moment') ?? '').length > MAX_INSIGHT_CHARS || (get('insight_meaning') ?? '').length > MAX_INSIGHT_CHARS) return null;
+    const extras = extrasPatch(key => get(key), entry);
     const text = get('insight_text', 2000);
     const type = get('insight_kind');
     const pinned = get('pinned');
     if ((fields.has('insight_text') && !text) || (type && !['insight', 'commitment'].includes(type)) || (pinned && !['true', 'false'].includes(pinned))) return null;
-    return { kind, entry, title, patch: { ...(text ? { text } : {}),
-      ...(type ? { kind: type === 'commitment' ? 'resolve' : 'insight' } : {}), ...(pinned ? { pinned: pinned === 'true' } : {}) },
-      detail: [text, type && (type === 'insight' ? '깨달음으로 바꾸기' : '다짐으로 바꾸기'), pinned && (pinned === 'true' ? '맨 위에 고정' : '고정 해제')].filter(Boolean).join(' · ') };
+    return { kind, entry, title, ...(extras.removes && { removes: true }), patch: { ...(text ? { text } : {}),
+      ...(type ? { kind: type === 'commitment' ? 'resolve' : 'insight' } : {}), ...(pinned ? { pinned: pinned === 'true' } : {}), ...extras.patch },
+      detail: [text, text && whole, ...extras.detail, type && (type === 'insight' ? '깨달음으로 바꾸기' : '다짐으로 바꾸기'), pinned && (pinned === 'true' ? '맨 위에 고정' : '고정 해제')].filter(Boolean).join(' · ') };
   }
   if (kind === 'add_mistake') {
     const date = get('date') ?? today;
@@ -482,6 +508,7 @@ export function workspacePrompt(w: Workspace): string {
     attachment: w.attachment && attachmentExcerpt(w.attachment),
     dayTypes: w.directory ?? (w.dayData && dayDirectory(w.dayData, w.habits)),
     weekCommitments: sharedCommitments(w),
+    ...sharedInsightWriting(w),
     // An attached 관찰일기 already holds these days.
     diaries: w.diaries.map(({ date, content }, index) => ({ date, ...(w.shareWriting && w.attachment?.area !== '관찰일기' && index < 7 ? { text: cutText(content, 1600) } : {}) })),
     mistakes: w.mistakes.map(({ date, id, rawText, reviewed, fixPlan }, index) => ({ date, id, reviewed,

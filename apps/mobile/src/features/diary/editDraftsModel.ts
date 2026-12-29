@@ -1,6 +1,3 @@
-import { MAX_INSIGHT_CHARS } from '../insights/model.ts';
-import { MAX_MISTAKE_RAW_CHARS } from './model.ts';
-
 /**
  * A change to a saved entry that was left without saving, or a new 하루의 다짐 begun from nothing.
  * `from` is the entry's text when the change began: with it a
@@ -16,7 +13,6 @@ export type EditDrafts = Record<string, EditDraft>;
 export const EDIT_RESUMED = '지난번에 수정하다 저장 안 한 글이에요.\n취소하면 지워지고 저장된 글은 그대로예요.';
 export const NEW_RESUMED = '지난번에 쓰다가 저장 안 한 글이에요.\n취소하면 이 글은 지워져요.';
 
-const MAX_CHARS = Math.max(MAX_INSIGHT_CHARS, MAX_MISTAKE_RAW_CHARS);
 const isText = (value: unknown): value is string => typeof value === 'string';
 
 export function parseEditDrafts(raw: string): EditDrafts {
@@ -24,7 +20,7 @@ export function parseEditDrafts(raw: string): EditDrafts {
   if (!value || typeof value !== 'object') return {};
   return Object.fromEntries(Object.entries(value).flatMap(([key, draft]) =>
     (key === NEW_RESOLUTION || /^(insight|mistake):./.test(key)) && isText(draft?.from) && isText(draft.text) && draft.text.trim()
-      ? [[key, { from: draft.from, text: draft.text.slice(0, MAX_CHARS) }]] : []));
+      ? [[key, { from: draft.from, text: draft.text }]] : []));
 }
 
 /** `before` itself when nothing changes, so it is not written again. A blank or unchanged text is no draft. */

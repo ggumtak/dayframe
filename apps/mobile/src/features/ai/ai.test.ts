@@ -559,7 +559,7 @@ test('commandSchema uses key-value array with ZERO optional params and ZERO anyO
     };
   }).properties;
   assert.deepEqual(rootProps.intent.enum, ['answer', 'clarify', 'suggest', 'apply']);
-  assert.equal(COMMAND_KINDS.length, 122);
+  assert.equal(COMMAND_KINDS.length, 125);
   assert.ok(COMMAND_KINDS.includes('set_schedule_feedback'));
   assert.deepEqual(COMMAND_KINDS.filter(kind => kind.endsWith('_run_focus')).sort(),
     ['advance_run_focus', 'start_run_focus', 'stop_run_focus']);
@@ -1291,7 +1291,7 @@ test('autoAdd is NEVER true for any delete action, non-add action, or add action
 
 test('commandMeta classifies delete actions, covers every label, and formats detailed Korean delete confirmation copy', () => {
   assert.deepEqual(DELETE_ACTION_KINDS, ['delete_task', 'delete_list', 'delete_section', 'delete_tag', 'delete_habit', 'delete_habit_step', 'delete_rotation', 'delete_diary', 'delete_insight', 'delete_mistake', 'delete_filter', 'delete_template', 'delete_break_idea', 'merge_day_type', 'delete_day_type', 'delete_focus_record', 'delete_workout_record', 'delete_workout_routine', 'remove_reading_book',
-    'delete_wish', 'delete_practice_log', 'delete_practice_pledge']);
+    'delete_wish', 'delete_practice_log', 'delete_practice_pledge', 'delete_resolution_line']);
   assert.deepEqual(IRREVERSIBLE_DELETE_KINDS, ['delete_list', 'delete_section', 'delete_tag', 'delete_habit', 'delete_focus_record',
     'delete_wish', 'delete_practice_log', 'delete_practice_pledge']);
 

@@ -4,10 +4,16 @@ import { createLocalStore } from '@/lib/localStore';
 import { warnLocalWrite } from '@/lib/toast';
 
 import {
-  activeResolution, activeResolutionKey, type Insight, type InsightKind, MAX_INSIGHT_CHARS,
+  hasWriting, hydrateLines, type LineWriting, parseLines, type ResolutionLine, type ResolutionLines, resolutionLinesKey, writeLine,
+} from '../../../../../packages/shared/resolutionLines';
+
+import {
+  activeResolution, activeResolutionKey, type Insight, type InsightExtras, insightExtras, type InsightKind, MAX_INSIGHT_CHARS,
   nextSelection, parseInsights, parseSelection, type ResolutionSelection,
 } from './model';
-import { canUndoClear, type InsightPatch, patchInsight, type ResolutionTarget, sameSelection, saveInsightDraft } from './resolutionDraft';
+import {
+  canUndoClear, type InsightPatch, type InsightWriting, patchInsight, type ResolutionTarget, sameSelection, saveInsightDraft,
+} from './resolutionDraft';
 
 export const INSIGHTS_KEY = 'dayframe-insights-v1';
 
@@ -18,12 +24,25 @@ export const insights = createLocalStore<Insight[]>({
   mergeOnHydrate: (stored, current) => [...stored, ...current.filter((item) => !stored.some((old) => old.id === item.id))],
 });
 
-/** Saves a new entry and returns it, or null for empty text. */
-export function addInsight(kind: InsightKind, text: string): Insight | null {
+function newInsight(kind: InsightKind, text: string, extras: InsightExtras = {}, id = uuid()): Insight | null {
   const body = text.trim().slice(0, MAX_INSIGHT_CHARS);
-  if (!body) return null;
-  const item: Insight = { id: uuid(), kind, text: body, createdAt: new Date().toISOString() };
-  insights.set((list) => [...list, item]);
+  return body ? { id, kind, text: body, createdAt: new Date().toISOString(), ...insightExtras(extras) } : null;
+}
+
+/** Saves a new entry and returns it, or null for empty text. */
+export function addInsight(kind: InsightKind, text: string, extras?: InsightExtras): Insight | null {
+  const item = newInsight(kind, text, extras);
+  if (item) insights.set((list) => [...list, item]);
+  return item;
+}
+
+/**
+ * `addInsight` for a box that keeps a draft: resolves once the entry is on the disk. When it rejects nothing was added, and
+ * the draft must stay. The same goes for `saveLine`, `saveInsightText` and `replaceTodayResolution`.
+ */
+export async function keepInsight(kind: InsightKind, text: string, extras?: InsightExtras, id?: string): Promise<Insight | null> {
+  const item = newInsight(kind, text, extras, id);
+  if (item) await insights.commit((list) => [...list, item]);
   return item;
 }
 
@@ -35,7 +54,6 @@ export function updateInsights(changes: readonly ({ id: string } & InsightPatch)
     return patch ? patchInsight(item, patch) : item;
   }));
 }
-export const updateInsight = (id: string, patch: InsightPatch): void => updateInsights([{ id, ...patch }]);
 
 export function removeInsights(ids: readonly string[]): Insight[] {
   const gone = new Set(ids);
@@ -68,6 +86,16 @@ export function setResolution(id: string | null, expected: ResolutionSelection |
   return true;
 }
 
+/** One of the 다짐 with these words, a new one only when there is none. */
+export function chooseResolution(text: string, target: ResolutionTarget): void {
+  const same = insights.get().find(item => item.kind === 'resolve' && item.text.trim() === text);
+  if (same) setResolution(same.id, target.selection);
+  else {
+    const item = addInsight('resolve', text);
+    if (item) setResolution(item.id, target.selection);
+  }
+}
+
 /** 표시 해제. Returns its 실행 취소, or null when the selection had already changed. */
 export function clearResolution(expected: ResolutionSelection): (() => boolean) | null {
   const owner = claimedAccountId();
@@ -81,10 +109,37 @@ export function clearResolution(expected: ResolutionSelection): (() => boolean) 
   };
 }
 
-export function saveInsightText(opened: Insight, draft: string, patch?: Pick<InsightPatch, 'pinned' | 'kind'>): boolean {
+/** 오늘의 한 줄. Synced by day like the schedule feedback. */
+export const resolutionLines = createLocalStore<ResolutionLines>({
+  key: resolutionLinesKey, initial: {}, accountScoped: true, parse: raw => parseLines(JSON.parse(raw)), mergeOnHydrate: hydrateLines,
+  onError: warnLocalWrite,
+});
+
+/**
+ * `before`: the line this writing began from, null for a new one. Empty texts clear it. Whatever arrived meanwhile stays
+ * beside it. Gives its 실행 취소, which puts back the texts exactly and does nothing once that line was written over.
+ */
+export async function saveLine(day: string, before: ResolutionLine | null, writing: LineWriting, id = uuid()): Promise<() => Promise<boolean>> {
+  const owner = claimedAccountId();
+  await resolutionLines.commit(map => writeLine(map, day, before, writing, id));
+  let done = false;
+  return async () => {
+    if (done || claimedAccountId() !== owner) return false;
+    await resolutionLines.commit(map => {
+      const saved = map[day]?.edits.find(edit => edit.id === id);
+      const next = saved ? writeLine(map, day, { ...saved, ids: [id] }, before ?? { ...writing, situation: '', action: '' }, uuid())
+        : before && !hasWriting(writing) ? writeLine(map, day, null, before, uuid()) : map;
+      done = next !== map;
+      return next;
+    });
+    return done;
+  };
+}
+
+export async function saveInsightText(opened: Insight, draft: string | InsightWriting, patch?: Pick<InsightPatch, 'pinned' | 'kind'>, id = uuid()): Promise<boolean> {
   let separate = false;
-  insights.set(list => {
-    const saved = saveInsightDraft(list, opened, draft, uuid, new Date().toISOString(), patch);
+  await insights.commit(list => {
+    const saved = saveInsightDraft(list, opened, draft, () => id, new Date().toISOString(), patch);
     separate = saved.separate;
     return saved.list;
   });
@@ -92,8 +147,8 @@ export function saveInsightText(opened: Insight, draft: string, patch?: Pick<Ins
 }
 
 /** Keep the new writing even when the selection changed while replacing it. */
-export function replaceTodayResolution(target: ResolutionTarget, draft: string): boolean {
+export async function replaceTodayResolution(target: ResolutionTarget, draft: string): Promise<boolean> {
   const current = sameSelection(insights.get(), resolutionSelection.get(), target);
-  const item = addInsight('resolve', draft);
+  const item = await keepInsight('resolve', draft);
   return !!item && (!current || !setResolution(item.id, target.selection));
 }

@@ -2,6 +2,7 @@ import { meditationPages } from '../meditation/state.ts';
 import {
   feedbackDomain, importedFeedback, parseFeedback, receiveFeedback, type SentFeedback,
 } from '../../../../../packages/shared/scheduleFeedback.ts';
+import { resolutionLinesKey } from '../../../../../packages/shared/resolutionLines.ts';
 import { bucketDiskKey, bucketRecord, type BucketState, loadBucket, receiveBucket } from '../bucket/state.ts';
 import { memoCopies } from '../diary/weeklyMemo.ts';
 
@@ -28,7 +29,7 @@ import type { Book, Change as PageChange, pageStore } from './pages.ts';
 import { recordDisk } from './disk.ts';
 import { lastServerTime } from './serverTime.ts';
 import {
-  brokenDay, DamagedRecord, diaryKey, domainOf, isDailyRecord, type Json, legacyMemoCopiesKey, mergeRecord, mistakeMemoKey,
+  brokenDay, damagedLines, DamagedRecord, diaryKey, domainOf, isDailyRecord, type Json, legacyMemoCopiesKey, mergeRecord, mistakeMemoKey,
   pack, readRecords, recordKeys, rewriteKey, same, taskAppsKey, taskPomosKey, unpack, weeklyMemoKey,
 } from './records.ts';
 
@@ -76,8 +77,8 @@ interface Replica {
 }
 
 const allowed = new Set(recordKeys);
-const preserveIfMissing = new Set([weeklyMemoKey, legacyMemoCopiesKey, mistakeMemoKey, activeResolutionKey, feedbackDomain]);
-const appliedDomains = new Set([rewriteKey, weeklyMemoKey, legacyMemoCopiesKey, activeResolutionKey, feedbackDomain, taskAppsKey, taskPomosKey].filter(key => allowed.has(key)));
+const preserveIfMissing = new Set([weeklyMemoKey, legacyMemoCopiesKey, mistakeMemoKey, activeResolutionKey, feedbackDomain, resolutionLinesKey]);
+const appliedDomains = new Set([rewriteKey, weeklyMemoKey, legacyMemoCopiesKey, activeResolutionKey, feedbackDomain, resolutionLinesKey, taskAppsKey, taskPomosKey].filter(key => allowed.has(key)));
 const needsAppliedMarker = (key: string) => appliedDomains.has(domainOf(key));
 const ownerKey = 'account-sync/mirror-owner';
 const basePrefix = (id: string) => 'account-sync/base/' + id + '/';
@@ -85,9 +86,9 @@ const shadow = (id: string, key: string) => 'account-sync/local/' + id + '/' + k
 const unreadableKey = (id: string) => 'account-sync/unreadable/' + id;
 const quarantinePrefix = (id: string, key: string) => 'account-sync/quarantine/' + id + '/' + key + '/';
 const sentKey = (id: string) => 'account-sync/sent/' + id;
-// Older builds change mirror-owner without moving records they don't know. Keep the resolution and schedule
+// Older builds change mirror-owner without moving records they don't know. Keep the resolution, its lines and schedule
 // feedback, and what a task opens and its 뽀모도로, in their owner's shadow even while signed in, using the normal wire key in memory.
-const scopedKeys = [feedbackDomain, taskAppsKey, taskPomosKey];
+const scopedKeys = [feedbackDomain, taskAppsKey, taskPomosKey, resolutionLinesKey];
 export const ownerKeys: ReadonlySet<string> = new Set([activeResolutionKey, ...scopedKeys]);
 const mirrorKeys = recordKeys.filter(key => !ownerKeys.has(key));
 const diskKey = (id: string, key: string) => ownerKeys.has(key) ? shadow(id, key) : key;
@@ -206,6 +207,15 @@ function keepBroken(r: Replica, raw: string) {
   return pack(diaryKey, { ...Object.fromEntries(r.broken), ...days });
 }
 
+/** The lines to store: a day that can't be read whole stays as it is on disk. Null when `raw` holds writing for such a day. */
+function besideDamaged(before: string | null, raw: string): string | null {
+  const damaged = Object.entries(unpack(resolutionLinesKey, before)).filter(([key, value]) => damagedLines(key, value));
+  if (!damaged.length) return raw;
+  const days = unpack(resolutionLinesKey, raw);
+  if (damaged.some(([key, value]) => days[key] !== undefined && !same(days[key], value))) return null;
+  return pack(resolutionLinesKey, { ...days, ...Object.fromEntries(damaged) });
+}
+
 /** What the disk refused and nothing tries again: rows of this phone alone, such as a draft. Stored later, it is off this list. */
 const refused = new Set<string>();
 
@@ -215,6 +225,10 @@ function write(key: string, raw: string | null) {
   if (ownerKeys.has(key) && !r) return Promise.resolve();
   if (r && allowed.has(key)) {
     const before = r.raw.get(key) ?? null;
+    if (key === resolutionLinesKey && raw !== null) {
+      raw = besideDamaged(before, raw);
+      if (raw === null) return Promise.reject(new DamagedRecord('Damaged day'));
+    }
     if (raw === before && !r.pendingDisk.has(key)) return Promise.resolve();
     // A store that could not parse its row saves its empty state over it. Check the row first.
     if (r.fromDisk.delete(key) && before !== null) {
@@ -1162,9 +1176,11 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
         if (row && !brokenDay(key, row.payload)) delete r.known[key];
         continue;
       }
+      if (damagedLines(key, value) || damagedLines(key, row?.payload)) continue;
       // A downgrade may have applied the first entry but stripped its siblings
       // on disk. Pull the acknowledged day before submitting that legacy edit.
-      if (domainOf(key) === rewriteKey && row?.payload && !same(value, row.payload)
+      // Nor may a day that only misses an evening line here take it off the server: a removal is always named (`gone`).
+      if ((domainOf(key) === rewriteKey || domainOf(key) === resolutionLinesKey) && row?.payload && !same(value, row.payload)
         && !same(value, mergeRecord(key, row.payload, value, row.payload))) {
         delete r.known[key];
         continue;
@@ -1257,6 +1273,8 @@ async function exchangeRecordsOnce(id: string, exchange: Exchange): Promise<bool
     returnedKeys.add(key);
     const domain = domainOf(key);
     if (!allowed.has(domain) || isDailyRecord(key)) continue;
+    // Its revision is kept, so that it is not asked for again and again.
+    if (damagedLines(key, nextRecords[key]) || damagedLines(key, row.payload)) continue;
     const broken = brokenDay(key, nextRecords[key]);
     const current = broken ? null : nextRecords[key] ?? null;
     // Written over while this exchange was on its way: the row merges now, without the old base.

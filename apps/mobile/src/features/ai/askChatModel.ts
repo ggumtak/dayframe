@@ -115,6 +115,11 @@ export function askChatStateEquals(a: AskChatState, b: AskChatState): boolean {
   return true;
 }
 
+/** What came of proposals, also what an undo left. As local as the proposals themselves. */
+export function outcomeMessage(actions: readonly { localOnly?: true }[], text: string, status?: ChatMessageStatus) {
+  return { role: 'assistant' as const, text, ...(status && { status }), ...(actions.some(action => action.localOnly) && { localOnly: true as const }) };
+}
+
 function orderedMessages(messages: readonly ChatMessage[]): ChatMessage[] {
   const byId = new Map<string, ChatMessage>();
   for (const message of messages) {

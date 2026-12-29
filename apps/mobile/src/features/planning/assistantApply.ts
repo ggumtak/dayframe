@@ -10,11 +10,12 @@ import { planningAssist } from '@/features/ai/planningCommands';
 import { dayKindOn, withDayKind } from '@/features/dayType/model';
 import { dayTypes } from '@/features/dayType/store';
 import type { HabitSchedule } from '@/features/habits/schedule';
+import { resolutionLines as lineStore } from '@/features/insights/store';
 import { getPersonalPrefs } from '@/features/settings/prefsStore';
 import { saveDays } from '@/features/sync/assistantSave';
 import {
   accessPlanning, accessPlanningDrafts, accessPlanningExtras, planningDraftsProtection, planningDraftsSnapshot,
-  planningExtrasProtection, planningExtrasSnapshot, syncedRows,
+  planningExtrasProtection, planningExtrasSnapshot, recordOwner, syncedRows,
 } from '@/features/sync/storage';
 import { applyDailyPriorities, DailyFocusChanged, getDailyFocus } from '@/features/tasks/mitStore';
 import { dueDate } from '@/lib/dayMath';
@@ -57,9 +58,10 @@ export async function buildPlanningAssist(owner: string, { habits, tasks, kinds,
   const date = today();
   const tomorrow = tomorrowOf(date);
   const hour = getPersonalPrefs().dayStartHour;
-  const [feedback, extras, drafts, plan] = await Promise.all([
+  const [feedback, extras, drafts, plan, resolutionLines] = await Promise.all([
     feedbackDate ? feedbackContext(owner, date, feedbackDate).catch(() => []) : undefined,
     accessPlanningExtras(owner).catch(() => null), accessPlanningDrafts(owner).catch(() => null), accessPlanning(owner).catch(() => null),
+    lineStore.getWhenReady().catch(() => undefined),
   ]);
   const bindings = extras === null ? null : bindingsOf(owner);
   const history = (id: string) => habitHistory(id, date);
@@ -75,7 +77,7 @@ export async function buildPlanningAssist(owner: string, { habits, tasks, kinds,
     accept = { writeId: mine.writeId, review, settled: settlement.ready ? settlement.settled : undefined,
       kindLabel: kinds.find(k => k.id === review.kind.draft)?.label };
   }
-  return planningAssist({
+  const assist = planningAssist({
     date, tomorrow, bindings, habits, schedules, history, feedback,
     draft: {
       ready: !blocked(tomorrow),
@@ -85,6 +87,7 @@ export async function buildPlanningAssist(owner: string, { habits, tasks, kinds,
     },
     accept,
   });
+  return recordOwner() === owner ? { ...assist, resolutionLines } : assist;
 }
 
 /** Whether the latest day-type change can be undone, judged by the exact replay check the save runs. */

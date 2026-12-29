@@ -18,6 +18,7 @@ import {
   MAX_MESSAGES_PER_ROOM,
   MAX_ROOMS,
   mergeAskChatState,
+  outcomeMessage,
   parseAskChatState,
   shouldAutoResetRoom,
   withAppendedMessages,
@@ -45,6 +46,14 @@ test('a reply with one-time record context stays marked after persistence and me
   assert.equal(stored.rooms[0].messages[0].localOnly, true);
   const merged = mergeAskChatState(createInitialAskChatState(0), stored);
   assert.equal(merged.rooms[0].messages[0].localOnly, true);
+});
+
+test('what became of a private proposal stays private as well', () => {
+  // By the action, so that an answer in between changes nothing. A skipped undo has no status.
+  for (const status of ['applied', 'undone', undefined] as const) {
+    assert.equal(outcomeMessage([{}, { localOnly: true }], '글', status).localOnly, true);
+    assert.deepEqual(outcomeMessage([{}], '글', status), { role: 'assistant', text: '글', ...(status && { status }) });
+  }
 });
 
 function room(id: string, updatedAt: number, messages: ChatMessage[], title = DEFAULT_ROOM_TITLE, createdAt = updatedAt): ChatRoom {

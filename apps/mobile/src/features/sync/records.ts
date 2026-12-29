@@ -1,4 +1,5 @@
 import { parseHiddenBuiltins, withFreeLabels } from '../../../../../packages/shared/dayTypes.ts';
+import { mergeLineDays, parseLineDay, resolutionLinesKey } from '../../../../../packages/shared/resolutionLines.ts';
 import { feedbackDomain, mergeFeedback, parseFeedback, parseFeedbacks } from '../../../../../packages/shared/scheduleFeedback.ts';
 import { activeResolutionKey, parseSelection } from '../insights/model.ts';
 import { mergeRewriteDays, parseRewriteDay } from '../diary/rewrite.ts';
@@ -24,7 +25,7 @@ export const recordKeys = [
   'dayframe-onboarding-dismissed-v1', 'dayframe-last-tab-v1', 'dayframe-habit-order-v1', 'dayframe-task-links-v1',
   'dayframe-day-type-v1', 'dayframe-routine-apps-v1', 'dayframe-insights-v1', activeResolutionKey, 'dayframe-break-ideas-v1',
   'dayframe-routine-durations-v1', 'dayframe-pomodoro-rotations-v1', 'dayframe-pomodoro-progress-v1',
-  taskAppsKey, taskPomosKey, feedbackDomain,
+  taskAppsKey, taskPomosKey, feedbackDomain, resolutionLinesKey,
 ];
 /**
  * Rows of the retired quest (RPG) feature. Never synced or backed up again; their local copies (and the parts and
@@ -42,7 +43,7 @@ type Obj = { [key: string]: Json };
 const obj = (x: Json | undefined): x is Obj => typeof x === 'object' && x !== null && !Array.isArray(x);
 const plain = new Set(['dayframe-last-tab-v1', 'dayframe-onboarding-dismissed-v1']);
 export const isDailyRecord = (key: string) => key === diaryKey || key === rewriteKey || key === weeklyMemoKey
-  || key === feedbackDomain;
+  || key === feedbackDomain || key === resolutionLinesKey;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const BUILTIN_DAY_KINDS = new Set(['work', 'rest']);
 export function domainOf(key: string): string {
@@ -90,6 +91,9 @@ export function readRecords(key: string, raw: string | null): Record<string, Jso
 /** A stored diary day that is not a diary entry. Kept as it is, never sent, never taken for a deletion. */
 export const brokenDay = (key: string, value: Json | undefined) => key.startsWith(diaryKey + '/') && value != null
   && !(obj(value) && typeof value.content === 'string');
+/** A day of 오늘의 한 줄, here or from the server, that can't be read whole. It stays where it is: never sent, merged or written over. */
+export const damagedLines = (key: string, value: Json | undefined) => value != null && key.startsWith(resolutionLinesKey + '/')
+  && !parseLineDay(key.slice(resolutionLinesKey.length + 1), value);
 
 export function pack(key: string, records: Record<string, Json>): string | null {
   if (isDailyRecord(key)) {
@@ -244,6 +248,11 @@ export function mergeRecord(key: string, base: Json, local: Json, remote: Json):
     if (!here || !there) return here ?? there ?? prior;
     // As with the weekly memo, adopt the server's copy order when nothing changed here.
     return same(here, prior) ? mergeFeedback(there, here, prior) : mergeFeedback(here, there, prior);
+  }
+  if (domainOf(key) === resolutionLinesKey) {
+    const day = key.slice(resolutionLinesKey.length + 1);
+    const here = parseLineDay(day, local), there = parseLineDay(day, remote);
+    return (here && there ? mergeLineDays(here, there) : here ?? there ?? parseLineDay(day, base)) as unknown as Json;
   }
   if (key === legacyMemoCopiesKey) {
     const copies = memoCopies(remote, local, base);

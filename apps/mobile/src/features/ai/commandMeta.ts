@@ -16,7 +16,7 @@ export const DELETE_ACTION_KINDS: readonly CommandActionKind[] = [
   'delete_rotation',
   'delete_diary', 'delete_insight', 'delete_mistake', 'delete_filter', 'delete_template', 'delete_break_idea', 'merge_day_type', 'delete_day_type',
   'delete_focus_record', 'delete_workout_record', 'delete_workout_routine', 'remove_reading_book',
-  'delete_wish', 'delete_practice_log', 'delete_practice_pledge',
+  'delete_wish', 'delete_practice_log', 'delete_practice_pledge', 'delete_resolution_line',
 ];
 
 /** Delete kinds that destroy data for good and cannot be undone via toast undo. */
@@ -36,12 +36,30 @@ function kindOf(input: CommandAction | CommandActionKind): CommandActionKind {
   return typeof input === 'string' ? input : input.kind;
 }
 
-function clearsFeedback(input: CommandAction | CommandActionKind) {
-  return typeof input !== 'string' && input.operation?.kind === 'set_schedule_feedback' && input.operation.text === '';
+/** An edit that empties something she wrote asks like a deletion. */
+function clearsWriting(input: CommandAction | CommandActionKind) {
+  const op = typeof input === 'string' ? undefined : input.operation;
+  return (op?.kind === 'set_schedule_feedback' && op.text === '')
+    || ((op?.kind === 'set_resolution_line' || op?.kind === 'update_insight') && op.removes === true);
+}
+
+const PRIVATE_KINDS = new Set<CommandActionKind>(['set_schedule_feedback', 'capture_insight', 'set_resolution_line', 'delete_resolution_line']);
+const writesPrivately = (actions: readonly CommandAction[]) =>
+  actions.some(({ kind, operation: op }) => PRIVATE_KINDS.has(kind)
+    || (op?.kind === 'update_insight' && (op.patch.moment !== undefined || op.patch.meaning !== undefined)));
+
+/**
+ * The sides of a turn that never go along with a later request. With 일기·돌아보기 on that is both, whatever came out of
+ * it: a proposal, a question back or nothing.
+ */
+export function keptLocal(turn: { sharing: boolean; attached?: { area?: string; reading?: unknown } }, actions: readonly CommandAction[]) {
+  const { sharing, attached } = turn;
+  const request = sharing || !!attached?.reading || attached?.area === '운동' || attached?.area === '피부' || writesPrivately(actions);
+  return { request, reply: request || !!attached };
 }
 
 export function isDeleteAction(input: CommandAction | CommandActionKind): boolean {
-  return clearsFeedback(input) || DELETE_KIND_SET.has(kindOf(input));
+  return clearsWriting(input) || DELETE_KIND_SET.has(kindOf(input));
 }
 
 /** Applied with others, this leaves the whole batch without an undo. */

@@ -72,6 +72,7 @@ import {
   setAutoResetDays,
   switchChatRoom,
 } from '@/features/ai/askChat';
+import { outcomeMessage } from '@/features/ai/askChatModel';
 import {
   type AskDraftAction,
   cancelAskRoom,
@@ -92,6 +93,7 @@ import {
   COMMAND_KIND_LABEL,
   type DeleteConfirmLookup,
   isDeleteAction,
+  keptLocal,
   blocksBatchUndo,
   isIrreversibleDeleteAction,
   requiresDeleteConfirmation,
@@ -114,8 +116,7 @@ import {
   type CommandTagInput,
   type CommandTaskInput,
   commandUserParts,
-  needsInstalledApps,
-  needsScheduleFeedback,
+  fromChat,
   pickAskEffort,
 } from '@/features/ai/prompts';
 import {
@@ -207,7 +208,8 @@ import { habitTimeGroup } from '@/features/habits/layout';
 import { weekdayOrder, weekdayShortName, weekdaysLabel } from '@/features/habits/schedule';
 import { activeResolution, assistantInsights } from '@/features/insights/model';
 import { addNote } from '@/features/notes/useNotes';
-import { addInsight, insights, removeInsight, resolutionSelection } from '@/features/insights/store';
+import { Changed } from '@/features/growth/state';
+import { insights, keepInsight, removeInsight, resolutionSelection } from '@/features/insights/store';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenFocused } from '@/features/keyboard';
 import { hourLabel, leadLabel } from '@/features/reminders/lead';
 import { requestReminderPermission } from '@/features/reminders/notify';
@@ -324,7 +326,7 @@ import {
   type TaskTag,
   type User,
 } from '@/lib/shared';
-import { showToast } from '@/lib/toast';
+import { saveFailed, showToast } from '@/lib/toast';
 import { fontFamily, radius, space, type, useTheme } from '@/theme';
 
 import guard from '../../../modules/focus-app-guard';
@@ -2050,6 +2052,7 @@ export default function AskAssistant() {
     }
     if (applyingRef.current) return { appliedCount: 0, showedToast: false };
     applyingRef.current = true;
+    const tell = (text: string, status: 'applied' | 'undone' = 'applied') => appendChatToRoom(targetRoomId, outcomeMessage(actions, text, status));
 
     try {
       const owner = claimedAccountId();
@@ -2158,7 +2161,7 @@ export default function AskAssistant() {
         try {
           const pulled = await saveMemo(account.id, memo);
           setAskRoomDrafts(targetRoomId, null);
-          appendChatToRoom(targetRoomId, { role: 'assistant', status: 'applied', text: memo.title + '를 저장했어요.' });
+          tell(memo.title + '를 저장했어요.');
           if (pulled) sayDone('주간 메모를 저장했어요.');
           else showToast('저장했어요. 동기화를 기다리고 있어요.', { why: 'background' });
           return { appliedCount: 1, showedToast: true };
@@ -2179,8 +2182,7 @@ export default function AskAssistant() {
           });
           ordered.forEach(action => appliedActions.current.add(action));
           setAskRoomDrafts(targetRoomId, null);
-          appendChatToRoom(targetRoomId, { role: 'assistant', status: 'applied',
-            text: '적용했어요.\n' + dayOps.map(op => op.title + ' · ' + op.detail).join('\n') + '\n습관 → 하루 유형 관리에서 되돌릴 수 있어요.' });
+          tell('적용했어요.\n' + dayOps.map(op => op.title + ' · ' + op.detail).join('\n') + '\n습관 → 하루 유형 관리에서 되돌릴 수 있어요.');
           if (pulled) sayDone('하루 유형을 바꿨어요.');
           else showToast('저장했어요. 동기화를 기다리고 있어요.', { why: 'background' });
           return { appliedCount: ordered.length, showedToast: true };
@@ -2244,6 +2246,13 @@ export default function AskAssistant() {
       const mitRefused = new Set<CommandAction>();
       let goalFailure: string | undefined;
       const unwritten: CommandAction[] = [];
+      let diskFailed = false;
+      /** Not on the disk: the proposal keeps its words. */
+      const notKept = (action: CommandAction) => {
+        unwritten.push(action);
+        diskFailed = true;
+        staleCount += 1;
+      };
 
       let currentThemeMode: ThemeMode = themeModeRef.current;
       let currentThemeAccent: AccentId = themeAccentRef.current;
@@ -2377,8 +2386,15 @@ export default function AskAssistant() {
           }
           appliedCount += 1;
         } else if (action.operation && isWritingOperation(action.operation)) {
-          const undo = account && !autoChat
-            ? await applyWriting(account.id, action.operation, logicalToday(zone, getPersonalPrefs().dayStartHour).toString()).catch(() => null) : null;
+          let undo: Awaited<ReturnType<typeof applyWriting>> = null;
+          try {
+            if (account && !autoChat) undo = await applyWriting(account.id, action.operation, logicalToday(zone, getPersonalPrefs().dayStartHour).toString());
+          } catch (error) {
+            if (!(error instanceof Changed)) {
+              notKept(action);
+              continue;
+            }
+          }
           if (!undo) {
             staleCount += 1;
             continue;
@@ -2413,7 +2429,11 @@ export default function AskAssistant() {
               deleteFocus.mutate(record.id);
               return true;
             },
-          });
+          }).catch(() => undefined);
+          if (outcome === undefined) {
+            notKept(action);
+            continue;
+          }
           if (!outcome) {
             staleCount += 1;
             continue;
@@ -2915,7 +2935,7 @@ export default function AskAssistant() {
           if (singleFlowAction) {
             const appliedLine = [COMMAND_KIND_LABEL[action.kind], summary.title, summary.detail].filter(Boolean).join(' · ');
             taskFlow.complete(existing, {
-              onUndo: () => appendChatToRoom(targetRoomId, { role: 'assistant', text: '실행을 취소했어요.\n' + appliedLine, status: 'undone' }),
+              onUndo: () => tell('실행을 취소했어요.\n' + appliedLine, 'undone'),
             });
             completedInBatch.add(existing.id);
             flowHandledToast = true;
@@ -3872,7 +3892,11 @@ export default function AskAssistant() {
           const trimmedText = action.insightText.trim();
           if (!trimmedText) continue;
           const storeKind = action.insightKind === 'commitment' ? 'resolve' : 'insight';
-          const created = addInsight(storeKind, trimmedText);
+          const created = await keepInsight(storeKind, trimmedText).catch(() => undefined);
+          if (created === undefined) {
+            notKept(action);
+            continue;
+          }
           if (created) {
             undoSteps.push(() => {
               removeInsight(created.id);
@@ -3915,6 +3939,7 @@ export default function AskAssistant() {
           return { appliedCount: 0, showedToast: false };
         }
         if (goalFailure) showToast(goalFailure, { tone: 'error' });
+        else if (diskFailed) saveFailed();
         else if (mitRefused.size) showToast(MIT_FULL, { why: 'blocked' });
         else showToast(staleCount ? '항목이나 상태가 바뀌었어요. 다시 요청해 주세요.' : '적용할 수 있는 항목이 없어요.', { why: 'blocked' });
         return { appliedCount: 0, showedToast: true };
@@ -3931,7 +3956,7 @@ export default function AskAssistant() {
           { role: 'assistant', text: `${autoChat.assistantReply}\n\n적용했어요.\n${applied.join('\n')}`, status: 'applied' },
         );
       } else {
-        appendChatToRoom(targetRoomId, { role: 'assistant', text: '적용했어요.\n' + applied.join('\n'), status: 'applied' });
+        tell('적용했어요.\n' + applied.join('\n'));
       }
 
       navigate?.();
@@ -3959,7 +3984,7 @@ export default function AskAssistant() {
               showToast(undoFailed, { tone: 'error' });
               return;
             }
-            appendChatToRoom(targetRoomId, { role: 'assistant', text: '실행을 취소했어요.\n' + applied.join('\n'), status: 'undone' });
+            tell('실행을 취소했어요.\n' + applied.join('\n'), 'undone');
           },
           ...(dismissSteps.length > 0 ? { onDismiss: () => dismissSteps.forEach((step) => step()) } : {}),
         });
@@ -4148,7 +4173,7 @@ export default function AskAssistant() {
     }));
 
     // Only invoke the native PackageManager query (and spend prompt tokens on <installed_apps>) when relevant.
-    const wantsApps = needsInstalledApps(text, targetRoom.messages);
+    const chat = fromChat(text, targetRoom.messages), { wantsApps } = chat;
     const contextTasks: CommandTaskInput[] = buildCommandTaskTree(
       liveOpen,
       (task) => {
@@ -4347,7 +4372,7 @@ export default function AskAssistant() {
     const recent = <T extends { date: string }>(a: T, b: T) =>
       Number(b.date === selectedDate) - Number(a.date === selectedDate) || b.date.localeCompare(a.date);
     // E: built only here, at submit; reads books already on disk and the cached habit history.
-    const includeFeedback = shareWriting && needsScheduleFeedback(text, targetRoom.messages);
+    const includeFeedback = shareWriting && chat.wantsFeedback;
     const planningAssist = account && claimedAccountId() === account.id
       ? await buildPlanningAssist(account.id, { habits: liveHabits, tasks: liveOpen, kinds: activeDayKinds, schedules: liveHabitMeta,
         feedbackDate: includeFeedback ? selectedDate ?? currentTodayIso : undefined })
@@ -4381,7 +4406,7 @@ export default function AskAssistant() {
         mode: activeFocus.activeMode, minutes: activeFocus.effectiveMinutes, name: activeFocus.targetName,
         count: activeFocus.todayStats.count, totalMinutes: Math.floor(activeFocus.todayStats.seconds / 60),
       },
-      insights: visibleInsights,
+      insights: visibleInsights, allInsights: liveInsights,
       resolution: resolutionSelection.get(),
       commitments: Object.fromEntries(Object.entries(getMistakeStore().reviews).flatMap(([week, review]) => review.weeklyCommitment ? [[week, review.weeklyCommitment]] : [])),
       newId: uuid,
@@ -4406,11 +4431,11 @@ export default function AskAssistant() {
       settings: contextSettings,
       recentInsights: contextRecentInsights,
       ...(wantsApps && schemaApps.length > 0 ? { installedApps: appsForPrompt(schemaApps,
-        [text, ...targetRoom.messages.slice(-4).map(message => message.text)].join('\n'),
+        chat.named,
         new Set(Object.values(liveHabitMeta).flatMap(meta => meta?.app ?? [])), MAX_CONTEXT_APPS) } : {}),
       shareWriting,
       workspace: workspacePrompt(workspace),
-      history: targetRoom.messages.filter(message => !message.localOnly),
+      history: chat.history,
     });
 
     if (promptParts.prefix.length + promptParts.dynamic.length > 180000) {
@@ -4464,19 +4489,18 @@ export default function AskAssistant() {
       onFinish: async (result, { roomId: finishedRoomId, isMounted }) => {
         if ((included || shareWriting || hasFeedback) && claimedAccountId() !== account?.id) return false;
         const reads = result.data.actions.filter(a => a.kind === 'list_habit_steps');
-        const actions = result.data.actions.filter(a => a.kind !== 'list_habit_steps');
+        const proposed = result.data.actions.filter(a => a.kind !== 'list_habit_steps');
+        const local = keptLocal({ sharing: shareWriting, attached: extra }, proposed);
+        const actions = local.reply ? proposed.map(action => ({ ...action, localOnly: true as const })) : proposed;
         if (reads.length) {
-          appendChatToRoom(finishedRoomId, { role: 'assistant', text: [...reads.map(a =>
+          appendChatToRoom(finishedRoomId, { role: 'assistant', ...(local.reply ? { localOnly: true } : {}), text: [...reads.map(a =>
             a.stepProposal?.title + '\n' + a.stepProposal?.detail), !actions.length && result.data.notice].filter(Boolean).join('\n') });
           if (!actions.length) return false;
         }
-        const feedbackWrite = actions.some(a => a.kind === 'set_schedule_feedback');
-        const privateRequest = extra?.reading || extra?.area === '운동' || extra?.area === '피부' || feedbackWrite;
-        const privateReply = shareWriting || extra || hasFeedback || feedbackWrite;
         const freshHabits = queryClient.getQueryData<Habit[]>(keys.habits) ?? habitList;
         // CRITICAL SAFETY INVARIANT: NEVER auto-apply any deletion, previewOnly request, or duplicate habit.
         const canAutoApply = result.data.autoAdd === true
-          && !previewOnly && !privateReply
+          && !previewOnly && !local.reply
           && actions.length > 0
           && !actions.some(isDeleteAction)
           && !requiresDeleteConfirmation(actions)
@@ -4500,10 +4524,10 @@ export default function AskAssistant() {
           });
           appendChatToRoom(
             finishedRoomId,
-            { role: 'user', text, ...(privateRequest ? { localOnly: true } : {}) },
+            { role: 'user', text, ...(local.request ? { localOnly: true } : {}) },
             {
               role: 'assistant',
-              ...(privateReply ? { localOnly: true } : {}),
+              ...(local.reply ? { localOnly: true } : {}),
               text: result.data.reply + '\n적용 전 제안\n' + summaries.join('\n'),
               status: 'pending',
             },
@@ -4515,8 +4539,8 @@ export default function AskAssistant() {
 
         appendChatToRoom(
           finishedRoomId,
-          { role: 'user', text, ...(privateRequest ? { localOnly: true } : {}) },
-          { role: 'assistant', text: result.data.reply, ...(privateReply ? { localOnly: true } : {}) },
+          { role: 'user', text, ...(local.request ? { localOnly: true } : {}) },
+          { role: 'assistant', text: result.data.reply, ...(local.reply ? { localOnly: true } : {}) },
         );
         return undefined;
       },
@@ -4796,7 +4820,7 @@ export default function AskAssistant() {
       </View>
       {attachment && <Txt variant="small" tone="muted">{attachment === programAi.area ? programAi.privateHint :
         <>이번 요청에만 {attachment} 자료를 최대 16,000자까지 Anthropic으로 보내요.</>}</Txt>}
-      {attachWriting ? <Txt variant="small" tone="muted">이번에만 관찰일기와 실수노트를 선택한 날짜 우선으로 최대 7건씩 추려 Anthropic에 보내요. 일정 관련 요청일 때만 오늘·어제와 선택한 지난 날짜의 일정 돌아보기도 보내요.</Txt> : null}
+      {attachWriting ? <Txt variant="small" tone="muted">이번에만 관찰일기와 실수노트를 선택한 날짜 우선으로 최대 7건씩 추려 Anthropic에 보내요. 오늘의 한 줄과 깨달음 옆에 적은 ‘그때 나는’·‘내 말로 풀면’도 함께 보내요. 일정 관련 요청일 때만 오늘·어제와 선택한 지난 날짜의 일정 돌아보기도 보내요.</Txt> : null}
       <AskComposer
         ref={composerRef}
         initialText={initialCarried}

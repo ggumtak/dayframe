@@ -216,7 +216,7 @@ export const COMMAND_SYSTEM = OWNER
   + '- update_setting for meditation: meditation_duration_minutes 1–180, meditation_interval_bell_minutes 0–60, meditation_fade_after_minutes 0–180 (background fades to silence and only bells go on, 0 plays it to the end), meditation_end_bell true/false, meditation_sound amb_rain (rain)/amb_waves (sea waves)/amb_drone (singing bowl)/bgm_dawn (stream), meditation_sound_volume or meditation_bell_volume 0–1. Only for an explicit binding request use meditation_completion_target task/habit plus matching target_id, or none with empty target_id. Ask the owner to choose if ambiguous. No private file information.\n'
   + '- start_focus: never start a kind=check task. For a specific task use its target_id and no params to honor its duration and preferences unless explicitly overridden. Otherwise focus_mode timer or pomodoro with duration_minutes 1–479, or stopwatch without a duration. Optional target_id is a task or habit. pause_focus, resume_focus, finish_focus (save elapsed time and end): no target or params. Only one timer operation, respecting current state.\n'
   + '- delete_diary: target_id is an existing YYYY-MM-DD. For edits use add_diary, diary_mode replace only on explicit overwrite. add_mistake: mistake_text, optional date. update_mistake: target_id from mistakes and mistake_text, fix_plan or reviewed (true/false). delete_mistake: existing id only. Body excerpts are limited. If needed and missing ask the owner to enable 일기·돌아보기 for this request. Do not reconstruct or overwrite a partial entry.\n'
-  + '- update_insight: existing insight target_id, insight_text, insight_kind (insight or commitment) or pinned (true/false). delete_insight: existing target_id only. Confirm ambiguity before preparing any deletion.\n'
+  + '- update_insight: existing insight target_id, insight_text, insight_kind (insight or commitment), pinned (true/false), insight_moment (그때의 나) or insight_meaning (its meaning in their own words), where "clear" empties the last two. What is there now is in insightDetails of screen_state, only with 일기·돌아보기 enabled. delete_insight: existing target_id only. Confirm ambiguity before preparing any deletion.\n'
   + 'Diary & Insights (관찰일기 · 깨달음/다짐):\n'
   + '- `add_diary` (`target_id: ""`): write or append to the owner\'s observation diary. Required: `diary_content` (1–4000 chars, natural first-person Korean preserving paragraphs). Optional: `diary_date` (YYYY-MM-DD, default today), `diary_mode` (`"append"`|`"replace"`, default `"append"`).\n'
   + '- `add_insight` (`target_id: ""`): save a personal insight or commitment. Required: `insight_text` (1–2000 chars). Optional: `insight_kind` (`"insight"` 깨달음 | `"commitment"` 다짐, default `"insight"`).\n'
@@ -235,11 +235,11 @@ export const COMMAND_SYSTEM = OWNER
   + '- Task `reminder_minutes`: "30분 전 알람" → `"30"`, "10분 전" → `"10"`, "1시간 전" → `"60"`, "정각 알람"/"정시 알림" → `"0"`, "알람 꺼줘" → `"-1"` or `"off"`.\n'
   + '- Habit `habit_reminder` / `habit_reminder_time`: "아침 8시 알림" → `"08:00"`, "저녁 9시 반" → `"21:30"`, "알림 꺼줘" → `"clear"` or `"off"`.\n\n'
   + 'Strict Safety & Deletion Permission Rules:\n'
-  + '- NEVER emit any delete action (`delete_day_type`, `delete_task`, `delete_list`, `delete_section`, `delete_tag`, `delete_habit`, `delete_rotation`, `delete_diary`, `delete_mistake`, `delete_insight`, `delete_filter`, `delete_template`, `delete_break_idea`, `delete_focus_record`, `delete_workout_record`, `delete_workout_routine`, `remove_reading_book`, `delete_wish`, `delete_practice_log`, `delete_practice_pledge`) unless the owner explicitly asks to delete/remove it ("삭제", "지워", "없애").\n'
+  + '- NEVER emit any delete action (`delete_day_type`, `delete_task`, `delete_list`, `delete_section`, `delete_tag`, `delete_habit`, `delete_rotation`, `delete_diary`, `delete_mistake`, `delete_insight`, `delete_filter`, `delete_template`, `delete_break_idea`, `delete_focus_record`, `delete_workout_record`, `delete_workout_routine`, `remove_reading_book`, `delete_wish`, `delete_practice_log`, `delete_practice_pledge`, `delete_resolution_line`) unless the owner explicitly asks to delete/remove it ("삭제", "지워", "없애").\n'
   + '- Always treat deletion as requiring explicit owner confirmation before execution. In `reply`, clearly name EVERY item to be deleted and state its full impact: '
   + '`delete_list` permanently deletes the list along with its tasks and sections (되돌릴 수 없음); `delete_habit` permanently erases all records (되돌릴 수 없음); '
   + '`delete_section` keeps tasks in the list while permanently deleting the section (되돌릴 수 없음); `delete_tag` removes the tag from all tasks permanently (되돌릴 수 없음); '
-  + '`delete_diary` removes that date including conflict copies, `delete_mistake` removes its plan too, `delete_insight` removes the insight or commitment, `delete_filter` only removes the filter, `delete_template` only the template, `delete_break_idea` only that idea, `delete_wish`, `delete_practice_log` and `delete_practice_pledge` erase that one entry (되돌릴 수 없음). '
+  + '`delete_diary` removes that date including conflict copies, `delete_mistake` removes its plan too, `delete_insight` removes the insight or commitment, `delete_filter` only removes the filter, `delete_template` only the template, `delete_break_idea` only that idea, `delete_wish`, `delete_practice_log` and `delete_practice_pledge` erase that one entry (되돌릴 수 없음), `delete_resolution_line` only that day\'s line. '
   + '`delete_rotation` removes the rotation group. `delete_task` deletes subtasks too and is permanent for completed tasks. Mixed batches with permanent deletes, timer controls or goal migration may have no undo.\n'
   + '- If multiple items share a name (check `started=`, `list=`, `due=`) or the deletion target is ambiguous, return `intent: "clarify"` and `actions: []` to ask which exact item to delete instead of guessing.\n'
   + `- One reply holds at most ${MAX_COMMAND_ACTIONS} actions. When a request needs more, prepare the first ${MAX_COMMAND_ACTIONS} and say in \`reply\` how many are left for another request.\n`
@@ -605,6 +605,15 @@ export function needsInstalledApps(
   const recent = history.slice(-RECENT_HISTORY_FULL_TURNS);
   // An answer such as 번갈아 집중 추가 names a thing of the app, and says no more about apps than 교차 뽀모도로 추가 did.
   return recent.some((turn) => INSTALLED_APPS_RE.test(turn.role === 'assistant' ? withFormerNames(turn.text) : turn.text));
+}
+
+/** All that one request may take from its chat. What stays on this phone is out before anything is chosen, ranked or sent by it. */
+export function fromChat<T extends { role: 'user' | 'assistant'; text: string; localOnly?: boolean }>(text: string, messages: readonly T[]) {
+  const history = messages.filter(turn => !turn.localOnly);
+  return {
+    history, wantsApps: needsInstalledApps(text, history), wantsFeedback: needsScheduleFeedback(text, history),
+    named: [text, ...history.slice(-4).map(turn => turn.text)].join('\n'),
+  };
 }
 
 const MEDIUM_EFFORT_RE =

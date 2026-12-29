@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { takeShared, undoStartOver } from './capture.ts';
+import { EMPTY_NOTE } from './writingDraftsModel.ts';
+
+const link = 'https://youtu.be/abc', none = { text: '', link: '' };
+
+test('a share fills the empty box, and a second one goes after what is there', () => {
+  const first = takeShared(none, '천천히 가도 된다\n' + link);
+  assert.deepEqual(first, { text: '천천히 가도 된다', link });
+  assert.deepEqual(takeShared(first, '천천히 가도 된다\n' + link), first);
+  assert.deepEqual(takeShared(none, link), { text: '', link });
+  assert.equal(takeShared({ text: '적던 글', link: '' }, '새 글').text, '적던 글\n\n새 글');
+  const second = takeShared(first, 'https://example.com/a');
+  assert.deepEqual(second, { text: '천천히 가도 된다\n\nhttps://example.com/a', link });
+});
+
+test('a share is kept whole, however long: saving asks for a shorter text, like for a typed one', () => {
+  const written = '가'.repeat(3000), long = '나'.repeat(20_000) + '\u{1F33F}끝';
+  assert.deepEqual(takeShared({ text: written, link: '' }, long), { text: written + '\n\n' + long, link: '' });
+  assert.equal(long.length, 20_003);
+});
+
+test('a share that is only part of what is written is no repeat', () => {
+  assert.equal(takeShared({ text: '안 웃었다', link: '' }, '웃었다').text, '안 웃었다\n\n웃었다');
+  assert.equal(takeShared({ text: '앞\n\n웃었다\n\n뒤', link: '' }, '웃었다').text, '앞\n\n웃었다\n\n뒤');
+});
+
+test('실행 취소 of 새로 적기 gives the old text back and keeps whatever was written since', () => {
+  const before = { ...EMPTY_NOTE, text: '예전 글', link, moment: '버스에서' }, fresh = { ...EMPTY_NOTE, text: '새 공유', shares: ['1'] };
+  assert.deepEqual(undoStartOver(before, fresh, fresh), { ...before, shares: ['1'] });
+  const now = { text: '새 공유에 덧붙인 글', link: 'https://example.com/b', moment: '집에서', meaning: '천천히' };
+  assert.deepEqual(undoStartOver(before, fresh, now),
+    { text: '예전 글\n\n새 공유에 덧붙인 글\n\n' + link, link: 'https://example.com/b', moment: '버스에서\n\n집에서', meaning: '천천히' });
+  assert.equal(undoStartOver({ ...before, link: '' }, { ...fresh, link }, { ...fresh, link }).link, '', 'the shared address goes with the share');
+  // A word inside another is not the same writing.
+  const said = undoStartOver({ ...before, text: '안 웃었다', moment: '안 쉼' }, EMPTY_NOTE, { ...EMPTY_NOTE, text: '웃었다', moment: '쉼' });
+  assert.deepEqual([said.text, said.moment], ['안 웃었다\n\n웃었다', '안 쉼\n\n쉼']);
+  assert.equal(undoStartOver(before, fresh, { ...fresh, text: '예전 글' }).text, '예전 글');
+});

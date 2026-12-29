@@ -9,9 +9,46 @@ export interface Insight {
   createdAt: string;
   /** Kept at the top of the list. */
   pinned?: boolean;
+  /** 그때의 나: where I was, doing what, and why it struck me. */
+  moment?: string;
+  /** What it means in my own words. */
+  meaning?: string;
+  /** Where it was seen or heard, e.g. a shared video. */
+  link?: string;
 }
 
+/** What may be written beside the text. Older versions keep these fields as they are. */
+export const INSIGHT_EXTRAS = ['moment', 'meaning', 'link'] as const;
+export type InsightExtras = Partial<Pick<Insight, typeof INSIGHT_EXTRAS[number]>>;
+
+/** Of the text itself: older versions cut a longer one. What stands beside it has no limit. */
 export const MAX_INSIGHT_CHARS = 2000;
+const MAX_LINK_CHARS = 500;
+
+/** A web address and nothing else. */
+export function insightLink(value: unknown): string | undefined {
+  const link = typeof value === 'string' ? value.trim() : '';
+  return link.length <= MAX_LINK_CHARS && /^https?:\/\/[^\s/]+\S*$/i.test(link) ? link : undefined;
+}
+export const isVideoLink = (link: string) => /^https?:\/\/([\w-]+\.)*(youtube\.com|youtu\.be)([/?#]|$)/i.test(link);
+
+/** What another app shared: its words, and the address by itself. Two addresses stay in the words. */
+export function sharedWriting(shared: string): { text: string; link?: string } {
+  const clean = shared.replace(/[\u0000\uD800-\uDFFF]/gu, '').replace(/\r\n?/g, '\n').trim();
+  const found = clean.match(/https?:\/\/\S+/gi) ?? [], link = found.length === 1 ? insightLink(found[0]) : undefined;
+  return link ? { text: clean.replace(link, '').replace(/[^\S\n]+\n/g, '\n').trim(), link } : { text: clean };
+}
+
+const extraValue = (name: typeof INSIGHT_EXTRAS[number], value: string) =>
+  name === 'link' ? insightLink(value) : value.trim() || undefined;
+
+/** Only what is really written. */
+export function insightExtras(extras: InsightExtras): InsightExtras {
+  return Object.fromEntries(INSIGHT_EXTRAS.flatMap(name => {
+    const value = typeof extras[name] === 'string' ? extraValue(name, extras[name]) : undefined;
+    return value ? [[name, value]] : [];
+  }));
+}
 
 export const INSIGHT_KIND_LABEL: Record<InsightKind, string> = { insight: '깨달음', resolve: '다짐' };
 
@@ -24,6 +61,7 @@ export function parseInsights(raw: string): Insight[] {
   // next ordinary edit cleans the disk without a migration write.
   for (const item of items) {
     if ('activeResolutionAt' in item) delete item.activeResolutionAt;
+    for (const name of INSIGHT_EXTRAS) if (name in item && typeof item[name] !== 'string') delete item[name];
   }
   return items;
 }
@@ -67,11 +105,14 @@ export function sortInsights(items: readonly Insight[]): Insight[] {
   return [...items].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || b.createdAt.localeCompare(a.createdAt));
 }
 
-/** Items whose text contains every word of `query` (case-insensitive); all of them for an empty query. */
+/** Items whose writing contains every word of `query` (case-insensitive); all of them for an empty query. */
 export function searchInsights(items: readonly Insight[], query: string): Insight[] {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return [...items];
-  return items.filter((item) => words.every((word) => item.text.toLowerCase().includes(word)));
+  return items.filter((item) => {
+    const hay = [item.text, item.moment, item.meaning].filter(Boolean).join('\n').toLowerCase();
+    return words.every((word) => hay.includes(word));
+  });
 }
 
 /** Shows the search bar whenever there are enough entries OR an active query that the user must be able to clear. */
@@ -79,11 +120,19 @@ export function shouldShowInsightSearch(totalCount: number, query: string): bool
   return totalCount > 5 || query.length > 0;
 }
 
-export type InsightPatch = Partial<Pick<Insight, 'pinned' | 'kind' | 'text'>>;
+/** An empty extra takes it off. */
+export type InsightPatch = Partial<Pick<Insight, 'pinned' | 'kind' | 'text'>> & InsightExtras;
 
 export function patchInsight(item: Insight, patch: InsightPatch) {
   const next = { ...item, ...patch };
   if (patch.text !== undefined) next.text = patch.text.trim().slice(0, MAX_INSIGHT_CHARS) || item.text;
   if (!next.pinned) delete next.pinned;
+  for (const name of INSIGHT_EXTRAS) {
+    const extra = patch[name];
+    if (extra === undefined) continue;
+    const value = extraValue(name, extra);
+    if (value) next[name] = value;
+    else delete next[name];
+  }
   return next;
 }
