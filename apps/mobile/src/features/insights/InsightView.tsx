@@ -1,12 +1,12 @@
 import * as Clipboard from 'expo-clipboard';
-import { memo, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, TextInput, type TextInputInstance, useWindowDimensions, View } from 'react-native';
+import { memo, type Ref, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Linking, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, TextInput, type TextInputInstance, useWindowDimensions, View } from 'react-native';
 
 import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { Button, Chip, Icon, IconButton, type IconName, Row, SectionCard, Segmented, SelectBox, Sheet, Txt } from '@/components/ui';
 import { useBoxDraft } from '@/features/diary/boxDrafts';
 import { dropEditDrafts, useEditDraft } from '@/features/diary/editDrafts';
-import { EDIT_RESUMED } from '@/features/diary/editDraftsModel';
+import { EDIT_RESUMED, insightDraftKeys } from '@/features/diary/editDraftsModel';
 import { formatDiaryDay } from '@/features/diary/model';
 import { useWritingInput } from '@/features/diary/useWritingInput';
 import { KEY_PRIORITY, matchesCombo, useAddShortcut, useKeyHandler, useSubmitShortcut } from '@/features/keyboard';
@@ -20,10 +20,13 @@ import { sayDone } from '@/lib/say';
 import { showToast } from '@/lib/toast';
 import { elevation, fontFamily, radius, space, type, useTheme } from '@/theme';
 
+import * as copy from './copy';
+import { ExtraFields, type ExtraFieldsHandle, useExtrasOpen } from './ExtraFields';
 import {
-  activeResolution, type Insight, INSIGHT_KIND_LABEL, type InsightKind, MAX_INSIGHT_CHARS, searchInsights, shouldShowInsightSearch, sortInsights,
+  activeResolution, type Insight, INSIGHT_KIND_LABEL, type InsightKind, isVideoLink, MAX_INSIGHT_CHARS, searchInsights, shouldShowInsightSearch, sortInsights,
 } from './model';
 import { addInsight, insights, removeInsight, removeInsights, resolutionSelection, restoreInsight, restoreInsights, saveInsightText, setResolution, updateInsights } from './store';
+import { WrittenLines } from './WrittenLines';
 
 const KINDS: InsightKind[] = ['insight', 'resolve'];
 
@@ -131,6 +134,8 @@ export function InsightView({
   const composerInput = useRef<TextInputInstance>(null);
   const [canSave, setCanSave] = useState(false);
   const composer = useWritingInput('');
+  const extras = useRef<ExtraFieldsHandle>(null);
+  const [extrasOpen, setExtrasOpen] = useExtrasOpen('box');
   const { keep: keepDraft, typed: typedDraft } = useBoxDraft(() => ({ insight: '', resolve: '', [kind]: draftRef.current }), (drafts) => {
     const text = drafts.insight ?? drafts.resolve;
     if (!text || draftRef.current) return;
@@ -277,7 +282,7 @@ export function InsightView({
     if (!count) return;
     haptic.warning();
     const removed = removeInsights(selectedItems.map((item) => item.id));
-    const restoreDrafts = dropEditDrafts(removed.map((item) => `insight:${item.id}` as const));
+    const restoreDrafts = dropEditDrafts(removed.flatMap((item) => insightDraftKeys(item.id)));
     exitSelecting();
     if (removed.length > 0) {
       showToast(
@@ -295,12 +300,14 @@ export function InsightView({
   };
 
   const save = () => {
-    const item = addInsight(kind, draftRef.current);
+    const item = addInsight(kind, draftRef.current, extras.current?.read().now);
     if (!item) return;
     haptic.success();
     draftRef.current = '';
     keepDraft();
     composer.replaceText('');
+    extras.current?.clear();
+    setExtrasOpen(false);
     setCanSave(false);
     const message = `${INSIGHT_KIND_LABEL[kind]}을 남겼어요.`;
     // A search or the other kind's filter leaves the new note out of the list below.
@@ -337,7 +344,9 @@ export function InsightView({
             placeholder={kind === 'insight' ? '오래 남겨 두고 싶은 깨달음' : '앞으로 지킬 다짐'} placeholderTextColor={colors.textFaint}
             accessibilityLabel={kind === 'insight' ? '깨달음 입력' : '다짐 입력'}
             style={[styles.input, { backgroundColor: colors.surfaceMuted, color: colors.text }]} />
+          {extrasOpen ? <ExtraFields ref={extras} id="box" /> : null}
           <View style={styles.actions}>
+            {canSave && !extrasOpen ? <Button label={copy.addExtras} kind="ghost" onPress={() => setExtrasOpen(true)} style={styles.compact} /> : null}
             <Button label="남기기" kind="primary" disabled={!canSave} onPress={save} style={styles.compact} />
           </View>
         </View>
@@ -478,6 +487,22 @@ export function InsightView({
   );
 }
 
+/** Its two optional fields and the address it came with. Folded while empty. */
+function SheetExtras({ ref, item, onResumed }: { ref: Ref<ExtraFieldsHandle>; item: Insight; onResumed: (resumed: boolean) => void }) {
+  const [open, setOpen] = useExtrasOpen(item.id, !!(item.moment || item.meaning));
+  const link = item.link;
+  return (
+    <>
+      {open ? <ExtraFields ref={ref} id={item.id} saved={item} onResumed={onResumed} />
+        : <Button label={copy.addExtras} kind="ghost" onPress={() => setOpen(true)} style={[styles.compact, { alignSelf: 'flex-start' }]} />}
+      {link ? (
+        <Chip icon={isVideoLink(link) ? 'youtube' : 'link'} label={isVideoLink(link) ? copy.videoLinked : copy.linked} style={{ alignSelf: 'flex-start' }}
+          onPress={() => void Linking.openURL(link).catch(() => showToast('링크를 열지 못했어요.', { tone: 'error' }))} />
+      ) : null}
+    </>
+  );
+}
+
 function InsightSheet({ item, onClose }: { item: Insight | null; onClose: () => void }) {
   const { colors } = useTheme();
   const { height: windowHeight } = useWindowDimensions();
@@ -488,8 +513,12 @@ function InsightSheet({ item, onClose }: { item: Insight | null; onClose: () => 
   const [trackedKey, setTrackedKey] = useState(currentKey);
   const [markerFailed, setMarkerFailed] = useState(false);
   const [canSave, setCanSave] = useState(() => Boolean(item?.text.trim()));
+  const extras = useRef<ExtraFieldsHandle>(null);
+  const [extrasResumed, setExtrasResumed] = useState(false);
+  const noteResumed = useCallback((yes: boolean) => { if (yes) setExtrasResumed(true); }, []);
   if (trackedKey !== currentKey) {
     setTrackedKey(currentKey);
+    setExtrasResumed(false);
     setMarkerFailed(false);
     setCanSave(Boolean(item?.text.trim()));
   }
@@ -511,17 +540,14 @@ function InsightSheet({ item, onClose }: { item: Insight | null; onClose: () => 
   const handleSave = (patch?: Partial<Pick<Insight, 'pinned' | 'kind'>>) => {
     const from = editFrom();
     if (!item || from === null) return;
-    if (patch && draftWaiting()) {
-      // Pinned or moved without touching the text: the draft goes on waiting, the saved text stays.
-      saveInsightText(item, item.text, patch);
-      closeEdit();
-      onClose();
-      return;
-    }
-    if (saveInsightText({ ...item, text: from }, draftRef.current, patch)) {
+    // Pinned or moved without touching the text: the draft goes on waiting, the saved text stays.
+    const waits = !!patch && draftWaiting(), more = extras.current?.read(!!patch);
+    if (saveInsightText({ ...item, text: waits ? item.text : from, ...more?.from }, { text: waits ? item.text : draftRef.current, ...more?.now }, patch)) {
       showToast('작성한 글을 깨달음에 따로 저장했어요.', { why: 'unseen' });
     }
-    finishEdit();
+    if (waits) closeEdit();
+    else finishEdit();
+    extras.current?.finish(!!patch);
     onClose();
   };
   useSubmitShortcut(() => handleSave(), { canSubmit: canSave, enabled: !!item, layer: 'sheet' });
@@ -545,6 +571,7 @@ function InsightSheet({ item, onClose }: { item: Insight | null; onClose: () => 
               multiline scrollEnabled={false} textAlignVertical="top" maxLength={MAX_INSIGHT_CHARS}
               accessibilityLabel="내용 수정"
               style={[styles.input, { backgroundColor: colors.surfaceMuted, color: colors.text }]} />
+            <SheetExtras key={item.id} ref={extras} item={item} onResumed={noteResumed} />
             <View style={styles.row}>
               {item.kind === 'resolve' ? (
                 <Chip icon="sun" label={TODAY_LABEL[marked ? 'on' : 'off']}
@@ -568,16 +595,18 @@ function InsightSheet({ item, onClose }: { item: Insight | null; onClose: () => 
                 onPress={() => {
                   const removed = removeInsight(item.id);
                   closeEdit();
-                  const restoreDraft = dropEditDrafts([`insight:${item.id}`]);
+                  extras.current?.close();
+                  const restoreDraft = dropEditDrafts(insightDraftKeys(item.id));
                   onClose();
                   if (removed) showToast('삭제했어요.', { actionLabel: '실행 취소', onAction: () => { restoreInsight(removed); restoreDraft(); } });
                 }} />
             </View>
+            {item.kind === 'resolve' ? <WrittenLines key={item.id} id={item.id} onOpen={onClose} /> : null}
             {markerFailed ? <Txt variant="small" tone="muted">{MARKER_FAILED}</Txt> : null}
           </ScrollView>
-          {resumed ? <Txt variant="small" tone="muted" style={{ marginTop: space.sm }}>{EDIT_RESUMED}</Txt> : null}
+          {resumed || extrasResumed ? <Txt variant="small" tone="muted" style={{ marginTop: space.sm }}>{EDIT_RESUMED}</Txt> : null}
           <View style={styles.sheetActions}>
-            <Button label="취소" kind="secondary" onPress={() => { finishEdit(); onClose(); }} style={{ flex: 1 }} />
+            <Button label="취소" kind="secondary" onPress={() => { finishEdit(); extras.current?.finish(); onClose(); }} style={{ flex: 1 }} />
             <Button label="저장" kind="primary" disabled={!canSave} onPress={() => handleSave()} style={{ flex: 2 }} />
           </View>
         </>
@@ -603,7 +632,7 @@ const styles = StyleSheet.create({
   },
   searchInput: { flex: 1, fontFamily, fontSize: 15, paddingVertical: 8 },
   clearBtn: { width: 28, height: 28, borderRadius: 14 },
-  actions: { flexDirection: 'row', justifyContent: 'flex-end' },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: space.sm },
   compact: { minHeight: 40, paddingHorizontal: space.lg },
   item: { paddingVertical: space.md, paddingHorizontal: space.lg, gap: 6 },
   today: { alignSelf: 'flex-start', marginLeft: space.lg, marginBottom: space.md },

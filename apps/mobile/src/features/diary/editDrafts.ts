@@ -17,6 +17,15 @@ const SAVE_DELAY = 1000;
 /** Reads them early, so an edit sheet that mounts its box late still opens with its draft. */
 export const loadEditDrafts = (): void => { editDrafts.get(); };
 
+/** Whether the drafts are read. Nothing may be put in a box by itself before: an earlier draft would be lost. */
+export const useEditDraftsReady = (): boolean => editDrafts.useHydrated();
+
+/** Whether one of them was left unsaved. */
+export function useHasEditDraft(keys: EditDraftKey[]): boolean {
+  const drafts = editDrafts.useValue();
+  return keys.some((key) => !!drafts[key]);
+}
+
 /** With the entries deleted here their drafts go too. Gives back what puts them back, for 실행 취소. */
 export function dropEditDrafts(keys: EditDraftKey[]): () => void {
   const owner = claimedAccountId(), before = editDrafts.get();

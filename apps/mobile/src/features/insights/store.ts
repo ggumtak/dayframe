@@ -4,7 +4,7 @@ import { createLocalStore } from '@/lib/localStore';
 import { warnLocalWrite } from '@/lib/toast';
 
 import {
-  hydrateLines, type LineWriting, parseLines, type ResolutionLines, resolutionLinesKey, writeLine,
+  hasWriting, hydrateLines, type LineWriting, mergeLines, parseLines, type ResolutionLines, resolutionLinesKey, writeLine,
 } from '../../../../../packages/shared/resolutionLines';
 
 import {
@@ -74,6 +74,13 @@ export function setResolution(id: string | null, expected: ResolutionSelection |
   return true;
 }
 
+/** One of the 다짐 with these words, a new one only when there is none. */
+export function chooseResolution(text: string, target: ResolutionTarget): void {
+  const same = insights.get().find(item => item.kind === 'resolve' && item.text.trim() === text);
+  if (same) setResolution(same.id, target.selection);
+  else replaceTodayResolution(target, text);
+}
+
 /** 표시 해제. Returns its 실행 취소, or null when the selection had already changed. */
 export function clearResolution(expected: ResolutionSelection): (() => boolean) | null {
   const owner = claimedAccountId();
@@ -93,10 +100,18 @@ export const resolutionLines = createLocalStore<ResolutionLines>({
   onError: warnLocalWrite,
 });
 
-/** Empty texts clear the day. Returns its 실행 취소, which leaves a line changed since alone. */
-export function saveLine(day: string, writing: LineWriting): () => boolean {
+/**
+ * Empty texts clear the day. `from`: the two texts this writing began from; a line that arrived meanwhile is kept beside
+ * it. Returns its 실행 취소, which leaves a line changed since alone.
+ */
+export function saveLine(day: string, writing: LineWriting, from?: Pick<LineWriting, 'situation' | 'action'>): () => boolean {
   const owner = claimedAccountId(), before = resolutionLines.get()[day];
-  resolutionLines.set(map => writeLine(map, day, writing));
+  resolutionLines.set(map => {
+    const stored = map[day];
+    if (!from || !hasWriting(stored) || (stored.situation === from.situation && stored.action === from.action)) return writeLine(map, day, writing);
+    const own = writeLine({}, day, writing)[day];
+    return own ? { ...map, [day]: mergeLines(own, stored) } : map;
+  });
   const saved = resolutionLines.get()[day];
   return () => {
     if (claimedAccountId() !== owner || resolutionLines.get()[day]?.at !== saved?.at) return false;

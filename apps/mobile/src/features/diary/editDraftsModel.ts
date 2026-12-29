@@ -9,7 +9,10 @@ import { MAX_MISTAKE_RAW_CHARS } from './model.ts';
 export type EditDraft = { from: string; text: string };
 /** A new 하루의 다짐 has no entry yet. There is one such text, wherever its sheet is opened. */
 export const NEW_RESOLUTION = 'resolution:new';
-export type EditDraftKey = `insight:${string}` | `mistake:${string}` | typeof NEW_RESOLUTION;
+/** `moment` and `meaning` stand beside an insight, by its id or the box they were written in. */
+export type EditDraftKey = `${'insight' | 'mistake' | 'moment' | 'meaning' | 'capture' | 'evening'}:${string}` | typeof NEW_RESOLUTION;
+export const extraDraftKeys = (id: string): EditDraftKey[] => [`moment:${id}`, `meaning:${id}`];
+export const insightDraftKeys = (id: string): EditDraftKey[] => [`insight:${id}`, ...extraDraftKeys(id)];
 export type EditDrafts = Record<string, EditDraft>;
 
 /** Under the text box when it opened with a draft. */
@@ -23,7 +26,7 @@ export function parseEditDrafts(raw: string): EditDrafts {
   const value: unknown = JSON.parse(raw);
   if (!value || typeof value !== 'object') return {};
   return Object.fromEntries(Object.entries(value).flatMap(([key, draft]) =>
-    (key === NEW_RESOLUTION || /^(insight|mistake):./.test(key)) && isText(draft?.from) && isText(draft.text) && draft.text.trim()
+    (key === NEW_RESOLUTION || /^(insight|mistake|moment|meaning|capture|evening):./.test(key)) && isText(draft?.from) && isText(draft.text) && draft.text.trim()
       ? [[key, { from: draft.from, text: draft.text.slice(0, MAX_CHARS) }]] : []));
 }
 
