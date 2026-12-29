@@ -75,7 +75,8 @@ internal class Speech(private val now: () -> Long) {
     stopping?.let { return Next.Done(it) }
     return when (code) {
       6, 7 -> afterPart() // SPEECH_TIMEOUT, NO_MATCH
-      1, 2, 4 -> Next.Done(End.NETWORK) // NETWORK_TIMEOUT, NETWORK, SERVER
+      // NETWORK_TIMEOUT, NETWORK, SERVER. A weak moment in the middle of speech gets one more try.
+      1, 2, 4 -> if (heard && ++failures == 1) Next.Again(400, fresh = true) else Next.Done(End.NETWORK)
       3 -> Next.Done(End.MICROPHONE) // AUDIO
       9 -> Next.Done(End.PERMISSION) // INSUFFICIENT_PERMISSIONS
       12, 13 -> Next.Done(End.LANGUAGE) // LANGUAGE_NOT_SUPPORTED, LANGUAGE_UNAVAILABLE

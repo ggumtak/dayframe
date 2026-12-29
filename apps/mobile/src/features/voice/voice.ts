@@ -41,7 +41,7 @@ export interface VoiceWorld {
 const LANGUAGE = 'ko-KR';
 /** Nobody types for this long: words may go in without breaking a syllable. */
 const TYPING_MS = 700;
-const NOTE_MS = 10_000;
+const NOTE_MS = 20_000;
 const REST_MS = 60_000;
 export const VOICE_IDLE: VoiceState = { phase: 'idle', shown: '', note: null, rest: '', canUndo: false, canDownload: false };
 
@@ -216,7 +216,7 @@ export function createVoice(world: VoiceWorld) {
       const [from, to] = field.focused || r.atCursor ? [field.start, field.end] : [end, end];
       const change = placeSpoken(field.text, from, to, words, r.target.max?.());
       if (change.insert) {
-        const done = await native.replaceInField(r.tag, field.text, change.start, change.end, change.insert).catch(() => false);
+        const done = await native.replaceInField(r.tag, field.text, change.start, change.end, change.insert, true).catch(() => false);
         if (!done) {
           missed++;
           continue;
@@ -332,7 +332,7 @@ export function createVoice(world: VoiceWorld) {
         put.known = field.text;
         const change = changeBetween(field.text, withoutSpoken(field.text, put.added));
         if (change.start === change.end && !change.insert) return;
-        if (await native.replaceInField(put.tag, field.text, change.start, change.end, change.insert).catch(() => false)) return;
+        if (await native.replaceInField(put.tag, field.text, change.start, change.end, change.insert, false).catch(() => false)) return;
       }
     },
   };

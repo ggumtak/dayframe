@@ -73,9 +73,12 @@ class VoiceInputModule : Module() {
       )
     }.runOnQueue(Queues.MAIN)
 
-    /** Puts `insert` between `start` and `end`, as typing it there would, but only while the field still holds `expected`. */
-    AsyncFunction("replaceInField") { field: EditText, expected: String, start: Int, end: Int, insert: String ->
-      replace(field, expected, start, end, insert)
+    /**
+     * Puts `insert` between `start` and `end`, as typing it there would, but only while the field still holds `expected`.
+     * The cursor goes behind it with `follow`, and otherwise stays at the letters it was at.
+     */
+    AsyncFunction("replaceInField") { field: EditText, expected: String, start: Int, end: Int, insert: String, follow: Boolean ->
+      replace(field, expected, start, end, insert, follow)
     }.runOnQueue(Queues.MAIN)
 
     // Leaving the app, the lock screen, a call that covers it: the microphone is let go at once.
@@ -124,7 +127,7 @@ class VoiceInputModule : Module() {
     }
   }
 
-  private fun replace(field: EditText, expected: String, start: Int, end: Int, insert: String): Boolean {
+  private fun replace(field: EditText, expected: String, start: Int, end: Int, insert: String, follow: Boolean): Boolean {
     val text = field.text ?: return false
     if (text.toString() != expected || start < 0 || end < start || end > text.length) return false
     // A syllable being composed counts as typed: without the restart the keyboard would write it a second time.
@@ -133,7 +136,7 @@ class VoiceInputModule : Module() {
     try {
       if (composing) BaseInputConnection.removeComposingSpans(text)
       text.replace(start, end, insert)
-      field.setSelection(minOf(start + insert.length, text.length))
+      if (follow) field.setSelection(minOf(start + insert.length, text.length))
     } finally {
       field.endBatchEdit()
     }

@@ -26,7 +26,7 @@ export const voiceNotes: Record<VoiceNote, string> = {
   nothing: '말소리가 들리지 않았어요.',
   quiet: '잠시 조용해서 멈췄어요. 말한 내용은 넣었어요.',
   call: '전화가 와서 멈췄어요.',
-  network: '인터넷이 없어서 못 적었어요. 연결되면 다시 해 보세요.',
+  network: '인터넷이 잘 안 돼서 못 적었어요. 연결이 나아지면 다시 해 보세요.',
   busy: '마이크가 사용 중이에요. 잠시 뒤 다시 해 보세요.',
   microphone: '마이크를 켜지 못했어요.',
   other: '갑자기 멈췄어요. 다시 눌러 이어서 해 보세요.',

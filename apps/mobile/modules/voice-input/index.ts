@@ -29,8 +29,11 @@ export interface VoiceInput {
   download(language: string): Promise<boolean>;
   /** Rejects when the field is no longer on screen. */
   readField(tag: number): Promise<VoiceField>;
-  /** Types `insert` over `start`..`end` as the keyboard would, unless the field no longer holds `expected`. */
-  replaceInField(tag: number, expected: string, start: number, end: number, insert: string): Promise<boolean>;
+  /**
+   * Types `insert` over `start`..`end` as the keyboard would, unless the field no longer holds `expected`. With `follow`
+   * the cursor goes behind it, otherwise it stays where it was in the text.
+   */
+  replaceInField(tag: number, expected: string, start: number, end: number, insert: string, follow: boolean): Promise<boolean>;
   addListener(event: 'voice', listener: (event: VoiceEvent) => void): { remove(): void };
 }
 

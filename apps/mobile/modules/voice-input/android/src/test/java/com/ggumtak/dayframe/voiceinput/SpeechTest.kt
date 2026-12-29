@@ -71,6 +71,12 @@ class SpeechTest {
     assertEquals(Next.Done(End.OTHER), speech.afterError(5))
   }
 
+  @Test fun `a weak connection in the middle of speech gets one more try`() {
+    speech.partial("네")
+    assertEquals(Next.Again(400, fresh = true), speech.afterError(1))
+    assertEquals(Next.Done(End.NETWORK), speech.afterError(1))
+  }
+
   @Test fun `an error after the owner stopped is a plain stop`() {
     speech.stop(End.STOPPED)
     speech.stop(End.QUIET)

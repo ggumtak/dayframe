@@ -117,7 +117,7 @@ test('a refused microphone, no recogniser, and Korean still to download', async 
     p.box();
     await p.voice.toggle(t);
     assert.deepEqual([p.voice.get(t).phase, p.voice.get(t).note, p.calls, p.held], ['idle', note, [], 0]);
-    await p.pass(10_000);
+    await p.pass(20_000);
     assert.equal(p.voice.get(t).note, null);
   }
 });
