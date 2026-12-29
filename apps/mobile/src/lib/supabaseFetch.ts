@@ -31,8 +31,19 @@ async function exchange<T extends { status: number; failure?: ApiFailure }>(
   }
 }
 
-/** Supabase Auth owns its response, including JSON decoding. */
-export const authFetch: typeof fetch = (input, init) => exchange(input, init, fetch, response => response);
+/** The request that renews the session, by the address the auth client gives it. */
+export const isRenewal = (input: Input) => typeof input === 'string' && input.includes('/token?grant_type=refresh_token');
+/** The server is busy or restarting, which says nothing about the session. */
+const passing = (status: number) => [408, 425, 429].includes(status) || status >= 500;
+
+/**
+ * Supabase Auth owns its response, including JSON decoding. Except that it takes some passing refusals of a renewal, like
+ * 429, for the end of the session, and would remove it: it gets the one it tries again after.
+ */
+export const authFetch: typeof fetch = async (input, init) => {
+  const response = await exchange(input, init, fetch, reply => reply);
+  return isRenewal(input) && passing(response.status) ? new Response(null, { status: 503 }) : response;
+};
 
 export function fetchText(
   url: string, init: RequestInit, fetchImpl: typeof fetch,
