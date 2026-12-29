@@ -1,0 +1,100 @@
+// 말로 쓰기: the microphone button and its line in every box that has them, with a stand-in for the phone's recogniser.
+//   node scripts/preview/run.mjs --shots scripts/preview/voice-shots.mjs --out <dir> [--dark]
+import assert from 'node:assert/strict';
+
+import { saveKey } from './ai-shots.mjs';
+import { largeText, releases, rpc } from './record-preview.mjs';
+
+// On the web the box's own element stands for its Android tag.
+const phone = `(() => {
+  const heard = new Set();
+  let id = 0;
+  const say = (type, text = '') => heard.forEach(fn => fn({ id, type, text }));
+  const voice = window.voice = { say, device: 'ready', phone: true, calls: [] };
+  window.ExpoDomWebView = { expoModulesProxy: { DayframeVoiceInput: {
+    addListener(_, fn) { heard.add(fn); return { remove() { heard.delete(fn); } }; },
+    async check() { return { device: voice.device, phone: voice.phone }; },
+    async start(next, onDevice) { id = next; voice.calls.push(onDevice ? 'device' : 'phone'); return true; },
+    async stop() { voice.calls.push('stop'); },
+    async finish() { say('end', 'stopped'); },
+    async download() { voice.calls.push('download'); return true; },
+    async readField(box) {
+      if (!box.isConnected) throw Error('gone');
+      return { text: box.value, start: box.selectionStart, end: box.selectionEnd, focused: document.activeElement === box, composing: false };
+    },
+    async replaceInField(box, expected, start, end, insert) {
+      if (box.value !== expected) return false;
+      const type = box.tagName === 'TEXTAREA' ? HTMLTextAreaElement : HTMLInputElement;
+      Object.getOwnPropertyDescriptor(type.prototype, 'value').set.call(box, expected.slice(0, start) + insert + expected.slice(end));
+      box.setSelectionRange(start + insert.length, start + insert.length);
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+    },
+  } } };
+})();`;
+const text13 = largeText.replaceAll('2 * px', '1.3 * px').replaceAll('2 * h', '1.3 * h').replaceAll('2 * size', '1.3 * size').replaceAll('2 * height', '1.3 * height');
+const tap = label => ({ click: { label } });
+const words = text => ({ click: { text } });
+const fill = (label, value) => ({ fill: { label, value } });
+const say = (type, text) => ({ measure: page => page.evaluate(([type, text]) => window.voice.say(type, text), [type, text]) });
+const set = values => ({ measure: page => page.evaluate(next => Object.assign(window.voice, next), values) });
+const snap = name => ({ snap: name });
+const holds = (label, value) => ({ measure: async page => {
+  const box = page.locator(`[aria-label="${label}"]`).filter({ visible: true }).first();
+  assert.equal(await box.inputValue(), value);
+} });
+/** A button of at least 48 dp, whole on the screen. */
+const button = label => ({ measure: async page => {
+  const box = await page.locator(`[aria-label="${label}"]`).filter({ visible: true }).first().boundingBox();
+  assert.ok(box.width >= 48 && box.height >= 48, JSON.stringify(box));
+  assert.ok(box.x >= 0 && box.x + box.width <= page.viewportSize().width, JSON.stringify(box));
+} });
+
+const start = tap('말로 쓰기'), stop = tap('듣기 멈추기');
+/** The whole way through one box: speaking, two parts, stopping, and taking it back. */
+const speak = (label, before) => [
+  ...(before ? [fill(label, before)] : []), button('말로 쓰기'), snap('idle'), start, { expectText: '준비하고 있어요' }, say('ready'),
+  { expectText: '듣고 있어요' }, say('partial', '내일 오후 세 시에 치과'), { wait: 200 }, button('듣기 멈추기'), snap('listening'), holds(label, before),
+  say('final', '내일 오후 세 시에 치과 가고'), { wait: 100 }, say('partial', '끝나면 장도 봐야지'), stop, { expectText: '글로 옮기고 있어요' },
+  say('final', '끝나면 장도 봐야지'), say('end', 'stopped'), { expectText: '말한 내용을 넣었어요.' }, snap('placed'),
+  holds(label, (before ? before + ' ' : '') + '내일 오후 세 시에 치과 가고 끝나면 장도 봐야지'), words('되돌리기'), { wait: 200 }, holds(label, before),
+];
+const ailey = [{ click: { label: 'AI 비서 에일리 열기' } }, ...saveKey()];
+const boxes = {
+  hub: { path: '/', steps: [...ailey, ...speak('무엇을 도와드릴까요?', '메모 하나')] },
+  ask: { path: '/', steps: [...ailey, tap('자유 대화'), ...speak('자유 대화 메시지', '부탁 하나')] },
+  organize: { path: '/', steps: [...ailey, tap('메모 정리'), ...speak('메모', '적던 메모')] },
+  diary: { path: '/diary?section=thought', steps: speak('관찰일기 본문', '점심을 먹었다.') },
+  mistake: { path: '/diary?section=mistake', steps: speak('실수 입력', '') },
+  rewrite: { path: '/diary?section=rewrite', steps: speak('솔직한 마음', '속상했다.') },
+  quick: { path: '/', steps: [tap('할 일 빠른 추가'), ...speak('할 일 입력', '우유')] },
+};
+const base = { initScript: phone + rpc + releases, viewport: { width: 360, height: 780 } };
+// Quick add is the box to get to in one tap.
+const quick = tap('할 일 빠른 추가');
+const box = { ...base, path: '/' };
+const note = (name, why, text, heard) => ({ ...box, name, steps: [quick, start, say('ready'), ...(heard ? [say('final', heard)] : []), say('end', why), { expectText: text }] });
+
+export default [
+  ...Object.entries(boxes).map(([name, shot]) => ({ ...base, ...shot, name: 'voice-' + name })),
+  ...Object.entries(boxes).map(([name, shot]) => ({ ...base, ...shot, name: `voice-${name}-320-large`, viewport: { width: 320, height: 720 }, initScript: base.initScript + text13 })),
+  // The usual recogniser: told once, before the first recording.
+  { ...box, name: 'voice-notice', steps: [quick, set({ device: 'downloadable' }), start, { expectText: '말로 쓰기 전에 알려 드려요' }, { wait: 300 }, snap('sheet'),
+    words('하지 않기'), { wait: 400 }, { measure: async page => assert.deepEqual(await page.evaluate(() => window.voice.calls), []) },
+    start, { wait: 300 }, words('확인하고 말하기'), { wait: 300 }, say('ready'), { expectText: '듣고 있어요' }, stop, say('end', 'stopped'), { expectText: '말소리가 들리지 않았어요.' },
+    start, { wait: 200 }, { measure: async page => assert.deepEqual(await page.evaluate(() => window.voice.calls), ['phone', 'stop', 'phone']) }] },
+  { ...box, name: 'voice-notice-320-large', viewport: { width: 320, height: 720 }, initScript: base.initScript + text13,
+    steps: [quick, set({ device: 'downloadable' }), start, { wait: 500 }] },
+  { ...box, name: 'voice-download', steps: [quick, set({ device: 'downloadable' }), start, { wait: 300 }, words('휴대폰 안에서만 쓰게 한국어 내려받기'), { wait: 400 },
+    { expectText: '휴대폰에 한국어 내려받기를 요청했어요. 끝나면 마이크를 다시 눌러 보세요.' }] },
+  { ...box, name: 'voice-none', steps: [quick, set({ device: 'none', phone: false }), start, { expectText: '이 휴대폰에는 말을 글로 바꾸는 기능이 없어요.' }] },
+  { ...box, name: 'voice-later', steps: [quick, set({ device: 'downloadable', phone: false }), start, { expectText: '이 휴대폰에 한국어가 아직 없어요. 내려받으면 쓸 수 있어요.' }] },
+  note('voice-network', 'network', '인터넷이 잘 안 돼서 못 적었어요. 연결이 나아지면 다시 해 보세요.', '내일'),
+  note('voice-quiet', 'quiet', '잠시 조용해서 멈췄어요. 말한 내용은 넣었어요.', '내일'),
+  note('voice-busy', 'busy', '마이크가 사용 중이에요. 잠시 뒤 다시 해 보세요.'),
+  // Left in the middle of a word: nothing said is lost.
+  { ...base, name: 'voice-left', path: '/', steps: [quick, start, say('ready'), say('partial', '아직 말하는 중'),
+    { press: 'Escape' }, { expectText: '말한 내용을 넣기 전에 화면이 닫혔어요.' }] },
+  // Without the module nothing about speaking is there.
+  { ...box, name: 'voice-off', initScript: rpc + releases, steps: [quick, { measure: async page => assert.equal(await page.locator('[aria-label="말로 쓰기"]').count(), 0) }] },
+];
