@@ -11,10 +11,10 @@ export function takeShared(now: { text: string; link: string }, shared: string):
   return { text: now.text.trim() ? now.text.trimEnd() + '\n\n' + words : words, link: kept };
 }
 
-/** Two texts of one box. Only the very same text is not put there twice. */
+/** Two texts of one box. One that is there already, whole or as a block of its own, is not put there twice. */
 function joinTexts(earlier: string, later: string): string {
   if (!earlier.trim() || later.trim() === earlier.trim()) return later;
-  return later.trim() ? earlier.trimEnd() + '\n\n' + later : earlier;
+  return later.trim() && !`\n\n${earlier}\n\n`.includes(`\n\n${later.trim()}\n\n`) ? earlier.trimEnd() + '\n\n' + later : earlier;
 }
 
 /** Whether `now` is still `text` with something added, cut or changed, not other writing. */

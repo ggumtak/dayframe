@@ -39,6 +39,10 @@ test('실행 취소 of 새로 적기 has the shared text once, as it was edited 
   // Something else was written instead of it, or nothing: the shared text comes back too.
   assert.equal(text(before, '전혀 다른 말'), before + '\n\n전혀 다른 말');
   assert.equal(text(before, ''), before);
+  // Edited before 새로 적기 and the same way after it: there already, as a block of its own.
+  const short = (old: string, now: string) => undoStartOver({ ...EMPTY_NOTE, text: old }, { ...EMPTY_NOTE, text: '새 글' }, { ...EMPTY_NOTE, text: now }).text;
+  assert.deepEqual([short('예전 글\n\n새 글!', '새 글!'), short('새 글!\n\n예전 글', '새 글!')], ['예전 글\n\n새 글!', '새 글!\n\n예전 글']);
+  assert.deepEqual([short('예전 글\n\n새 글!!', '새 글!'), short('예전 새 글!', '새 글!')], ['예전 글\n\n새 글!!\n\n새 글!', '예전 새 글!\n\n새 글!'], 'only a part of one');
   // `$&` is text like any other.
   assert.equal(text(before, quote + ' $& $1'), '예전 글\n\n' + quote + ' $& $1');
 });
