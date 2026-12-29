@@ -5,6 +5,7 @@ import { SECTION_LABELS } from '../diary/sections.ts';
 import * as reading from '../reading/copy.ts';
 import * as noteCopy from '../notes/copy.ts';
 import * as recordsCopy from '../records/copy.ts';
+import * as resolution from '../insights/copy.ts';
 import { availableScreens, SETTINGS_DOMAINS, SETTINGS_ENTRIES } from '../settings/settingsIndex.ts';
 import { fitTabs, hiddenTabs, TAB_ICONS, TAB_LABELS, type TabBarConfig, type TabName, visibleTabs } from '../settings/tabBar.ts';
 import { AI_ROUTES } from './routes.ts';
@@ -69,7 +70,10 @@ const other: GuideEntry[] = [
   { id: 'matrix', title: '우선순위표', icon: 'grid', location: '할 일 → 우선순위표', formerly: ['매트릭스'], description: '먼저·계획·오늘·나중으로 일의 순서를 정해요.', route: '/?view=matrix' },
   { id: 'thought', title: '관찰일기', icon: 'book-open', location: '기록 → 관찰일기', search: '현재 시각 · AI 주제 받기 · 본문 복사 · 이 날짜 일기 삭제', description: '현재 시간을 넣어 하고 있는 일과 기분을 적고, 더 보기에서 AI 주제를 받아요.', route: '/diary?section=thought' },
   { id: 'mistake', title: '실수노트', icon: 'edit-3', location: '기록 → 실수노트', search: 'AI로 다시 정리 · 이번 주로 이동 · 복습 내용 복사', description: '실수와 개선 계획을 기록해요.', route: '/diary?section=mistake' },
-  { id: 'insight', title: '깨달음', icon: 'sun', location: '기록 → 노트함 → 깨달음', search: '깨달음 전체 복사', description: '깨달음과 다짐을 적고 고정하거나 하루의 다짐을 할 일에 표시해요.', route: '/diary?section=insight' },
+  { id: 'insight', title: '깨달음', icon: 'sun', location: '기록 → 노트함 → 깨달음', search: '깨달음 전체 복사', description: '깨달음과 다짐을 적고 고정하거나 하루의 다짐을 할 일에 표시해요. 다짐을 누르면 적어 둔 한 줄도 볼 수 있어요.', route: '/diary?section=insight' },
+  { id: 'resolutionEvening', title: resolution.eveningTitle, icon: 'edit-3', location: '할 일 → 하루의 다짐 → ' + resolution.openEvening, description: '하루의 다짐이 필요했던 순간과 내가 한 일을 한 줄로 남겨요.', search: '어제 적은 한 줄 · 저녁', route: '/resolution/evening' },
+  { id: 'resolutionSunday', title: resolution.sundayTitle, icon: 'sun', location: '할 일 → 하루의 다짐 → ' + resolution.openSunday, description: '일요일에 다짐을 먼저 떠올리고 이번 주 한 줄과 함께 본 뒤, 이어 갈지 바꿀지 정해요.', search: '한 주 더 · 다른 다짐으로', route: '/resolution/sunday' },
+  { id: 'capture', title: resolution.captureTitle, icon: 'bookmark', location: '기록 → 노트함 → 깨달음', description: '마음에 남은 문장과 만난 곳, 내게 어떤 뜻인지 함께 적고 다른 앱에서 공유해 담을 수도 있어요.', search: '그때의 나 · 유튜브 · 공유', route: '/resolution/capture' },
   { id: 'rewrite', title: '우정잉 일기', icon: 'feather', location: '기록 → 우정잉 일기', description: '솔직한 마음을 가리고 좋게 다시 쓴 한 줄', route: '/diary?section=rewrite' },
   { id: 'bucket', title: '버킷리스트', icon: 'star', location: '기록 → 노트함 → 버킷리스트', description: '이루고 싶은 목표와 이미 이룬 목표', search: '해보고 싶은 일과 이룬 소망', route: '/diary?section=bucket' },
   { id: 'note', title: noteCopy.title, icon: 'edit-3', location: '기록 → 노트함 → ' + noteCopy.title, description: noteCopy.guide, search: noteCopy.guideSearch, route: '/diary?section=note' },

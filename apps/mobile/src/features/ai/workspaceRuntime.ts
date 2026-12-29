@@ -51,6 +51,9 @@ export function applyWorkspaceOperation(op: WorkspaceOperation, focus: FocusStat
     case 'undo_day_type_change':
       // The asynchronous native release, habit logs and durable account writes run in ask.tsx.
       return null;
+    case 'capture_insight':
+    case 'set_resolution_line':
+    case 'delete_resolution_line':
     case 'choose_resolution':
     case 'clear_resolution':
     case 'set_week_commitment':

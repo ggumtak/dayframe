@@ -26,7 +26,7 @@ import type { Habit } from '../../lib/shared.ts';
 import { parseRoutine } from '../../../../../packages/shared/skincare.ts';
 import { previousRoutines } from './routineEditing.ts';
 import { skinAttachment } from './skinEditing.ts';
-import { createDirectoryReader, attachmentExcerpt, planChanged, type Workspace, WORKSPACE_KINDS, type WorkspaceKind, workspacePrompt } from './workspaceCommands.ts';
+import { createDirectoryReader, attachmentExcerpt, parseWorkspaceOperation, planChanged, unseenText, type Workspace, WORKSPACE_KINDS, type WorkspaceKind, workspacePrompt } from './workspaceCommands.ts';
 
 const today = Temporal.PlainDate.from('2026-12-12');
 const date = today.toString();
@@ -149,6 +149,25 @@ test('screen finder and AI use the actual tab order, visibility and registered s
       existsSync(new URL('../../app' + p + '.tsx', import.meta.url))), item.route);
   }
   assert.match(guideRoute(guide.find(s => s.id === 'upcoming')!, date), /^\/upcoming\?view=month&date=2026-12-12&at=/);
+});
+
+test('writing beside an insight and the evening lines reach the prompt, and are replaced, only with 일기·돌아보기', () => {
+  const lines = { '2026-12-11': { resolutionId: 'i', situation: '비밀 상황', action: '', kept: true, at: nowIso } };
+  const quiet: Workspace = { ...workspace, insights: [{ ...workspace.insights[0], moment: '비밀 순간' }], planningAssist: { ...planned.planningAssist!, resolutionLines: lines } };
+  const open = { ...quiet, shareWriting: true };
+  assert.doesNotMatch(workspacePrompt(quiet), /비밀/);
+  assert.match(workspacePrompt(quiet), /"resolutionLines":\[\{"date":"2026-12-11"\}\]/);
+  assert.match(workspacePrompt(open), /비밀 순간[^]*비밀 상황/);
+  const line = new Map([['date', '2026-12-11'], ['line_action', '글']]), moment = new Map([['insight_moment', '글']]);
+  assert.equal(unseenText('set_resolution_line', '', line, quiet, date), 'line');
+  assert.equal(unseenText('set_resolution_line', '', line, open, date), null);
+  assert.equal(unseenText('set_resolution_line', '', new Map([['line_action', '글']]), quiet, date), null);
+  assert.equal(unseenText('update_insight', 'i', moment, quiet, date), 'insight');
+  assert.equal(unseenText('update_insight', 'i', moment, open, date), null);
+  assert.equal(unseenText('update_insight', 'i', new Map([['insight_meaning', '글']]), quiet, date), null);
+  const edit = parseWorkspaceOperation('update_insight', 'i', new Map([['insight_moment', 'clear'], ['insight_meaning', '뜻']]), open, date);
+  assert.ok(edit?.kind === 'update_insight');
+  assert.deepEqual(edit.patch, { moment: '', meaning: '뜻' });
 });
 
 test('screen snapshot represents the selected IDs and guides, excludes free text unless attached, and bounds attachments', () => {
@@ -281,6 +300,8 @@ test('every workspace action produces an identified preview and none can auto-ap
   const bucket: Workspace = { ...mine, attachment: { area: '버킷리스트', date, record: wishes, writing: { wishes } } };
   const growth: Workspace = { ...mine, attachment: { area: '성장', date, record: { practices: [practice], day: [log], week: [pledge] },
     writing: { practices: [practice], sessions: [log], week: '2026-12-07', pledge } } };
+  const lined: Workspace = { ...mine, resolution: { id: 'i', at: nowIso }, planningAssist: { ...planned.planningAssist!, resolutionLines: {
+    '2026-12-01': { resolutionId: 'i', situation: '회의', action: '', kept: true, at: nowIso } } } };
   const breaks = { ...workspace, breakIdeas: [{ id: 'water', text: '물 한 잔' }], runLengths: [40] };
   const cases: Record<WorkspaceKind, [string, Record<string, string>?, Workspace?]> = {
     set_reading_goal: ['reading-plan', { reading_target: '3' }, reading],
@@ -317,6 +338,8 @@ test('every workspace action produces an identified preview and none can auto-ap
     duplicate_task: ['t'], reorder_tasks: ['', { ordered_ids: 'u,t' }, ordered], reorder_lists: ['', { ordered_ids: 'q,p' }, ordered],
     reorder_sections: ['', { ordered_ids: 's2,s1' }, ordered], delete_template: ['own', {}, ordered],
     add_template: ['', { title: '장보기', subtask: '우유' }, ordered],
+    capture_insight: ['', { insight_text: '말', insight_moment: '버스에서' }, mine],
+    set_resolution_line: ['', { line_action: '들었다' }, lined], delete_resolution_line: ['', { date: '2026-12-01' }, lined],
     choose_resolution: ['i', {}, mine], clear_resolution: ['', {}, { ...mine, resolution: { id: 'i', at: nowIso } }],
     set_week_commitment: ['', { commitment: '한 번 더 보기' }, mine], link_mistake_task: ['m', { linked_task: 't' }, mine],
     add_wish: ['', { title: '새 소망' }, mine], update_wish: ['w1', { wish_done: 'true' }, bucket],

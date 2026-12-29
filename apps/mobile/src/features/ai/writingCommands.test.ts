@@ -40,6 +40,39 @@ test('하루의 다짐: only another written 다짐, and the card names the one 
   assert.equal(run('choose_resolution', 's', {}, undefined, { resolution: undefined }), null);
 });
 
+test('깨달음 적기: keeps where it was met and what it means, and needs the words', () => {
+  const add = run('capture_insight', '', { insight_text: '천천히 가도 된다', insight_moment: '버스에서', insight_kind: 'commitment' });
+  assert.ok(add?.kind === 'capture_insight');
+  assert.deepEqual({ ...add.item, createdAt: '' }, { id: 'new', kind: 'resolve', text: '천천히 가도 된다', createdAt: '', moment: '버스에서' });
+  assert.match(add.detail, /그때 나는: 버스에서/);
+  for (const fields of [{}, { insight_moment: '버스에서' }, { insight_text: '글', insight_moment: 'clear' }, { insight_text: '글', insight_kind: 'x' }]) {
+    assert.equal(run('capture_insight', '', fields), null, JSON.stringify(fields));
+  }
+});
+
+test('오늘의 한 줄: one blank is enough, an earlier line keeps its 다짐, and nothing is written while unread', () => {
+  const lines = { '2026-12-22': { resolutionId: 's', situation: '급하게 먹을', action: '한 번 쉬었다', kept: true, at } };
+  const add = run('set_resolution_line', '', { line_action: '알람을 맞췄다' }, undefined, { lines });
+  assert.ok(add?.kind === 'set_resolution_line');
+  assert.deepEqual([add.date, add.before, add.writing], [today, undefined, { resolutionId: 'r', situation: '', action: '알람을 맞췄다', kept: true }]);
+  const missed = run('set_resolution_line', '', { date: '2026-12-22', line_action: '물부터 마시기', line_kept: 'false' }, undefined, { lines });
+  assert.ok(missed?.kind === 'set_resolution_line');
+  assert.deepEqual(missed.writing, { resolutionId: 's', situation: '급하게 먹을', action: '물부터 마시기', kept: false });
+  assert.match(missed.detail, /급하게 먹을 때, 다음엔 물부터 마시기[^]*한 번 쉬었다/);
+  const refused: [string, Record<string, unknown>, Partial<WritingContext>][] = [
+    ['set_resolution_line', { line_action: '글' }, {}], ['set_resolution_line', {}, { lines }],
+    ['set_resolution_line', { line_action: '글' }, { lines, resolution: null }],
+    ['set_resolution_line', { line_action: '글', date: '2026-12-24' }, { lines }],
+    ['set_resolution_line', { line_action: '글', line_kept: 'maybe' }, { lines }],
+    ['set_resolution_line', { line_action: '가'.repeat(201) }, { lines }],
+    ['set_resolution_line', { date: '2026-12-22', line_situation: 'clear', line_action: 'clear' }, { lines }],
+    ['set_resolution_line', { date: '2026-12-22', line_action: '한 번 쉬었다' }, { lines }],
+    ['delete_resolution_line', {}, { lines }],
+  ];
+  for (const [kind, fields, more] of refused) assert.equal(run(kind, '', fields, undefined, more), null, JSON.stringify(fields));
+  assert.equal(run('delete_resolution_line', '', { date: '2026-12-22' }, undefined, { lines })?.detail, '급하게 먹을 때, 나는 한 번 쉬었다');
+});
+
 test('실수노트: the week text is whole, shows what it replaces, and a task link must be real', () => {
   const set = run('set_week_commitment', '', { commitment: '나가기 전에 확인' });
   assert.ok(set?.kind === 'set_week_commitment');

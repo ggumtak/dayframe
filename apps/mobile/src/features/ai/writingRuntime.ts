@@ -5,7 +5,7 @@ import { getMistakeStore, restoreMistakeChange, saveMistakeTask, saveWeeklyCommi
 import { savePractice } from '@/features/growth/journal';
 import { addDays, type Item, keyOf, practicesKey, weeksKey } from '@/features/growth/model';
 import { type Book, Changed, current, update } from '@/features/growth/state';
-import { resolutionSelection, setResolution } from '@/features/insights/store';
+import { insights, removeInsight, resolutionLines, resolutionSelection, restoreInsight, saveLine, setResolution } from '@/features/insights/store';
 import { checksOf, toggle } from '@/features/skin/state';
 import { accessBucket, accessGrowth, accessSkin } from '@/features/sync/storage';
 import { same } from '@/features/sync/records';
@@ -47,6 +47,22 @@ export async function applyWriting(owner: string, op: WritingOperation, today: s
   // 실행 취소 comes later, maybe on another account.
   const mine = (undo: Undo): Undo => () => { if (claimedAccountId() !== owner) throw new Changed(); return undo(); };
   switch (op.kind) {
+    case 'capture_insight': {
+      const { item } = op;
+      if (insights.get().some(row => row.id === item.id)) return null;
+      restoreInsight(item);
+      return mine(() => {
+        // Changed since it was added: an undo would take that writing along.
+        if (!insights.get().includes(item)) throw new Changed();
+        removeInsight(item.id);
+      });
+    }
+    case 'set_resolution_line':
+    case 'delete_resolution_line': {
+      if ((await resolutionLines.getWhenReady())[op.date]?.at !== op.before?.at || op.date > today || claimedAccountId() !== owner) return null;
+      const undo = saveLine(op.date, op.writing);
+      return mine(() => { if (!undo()) throw new Changed(); });
+    }
     case 'choose_resolution':
     case 'clear_resolution': {
       if (!setResolution(op.id, op.expected)) return null;

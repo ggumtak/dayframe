@@ -72,6 +72,8 @@ sharing), preview, confirmation, undo, offline behaviour, verification test, sta
 |W1 thought diary|Diary tab|diary record|`add_diary`, `delete_diary`, read via attachment|`get_personal_record` thought (one date or a range), `edit_item` thought append (no revision) or replace (revision, older text kept), `delete_task` area thought|personal|yes|delete confirms (token)|app toast; replaced text stays under 다른 기록|record sync|ai.test, writing.test|implemented|
 |W2 rewrite diary (우정잉 일기)|Diary tab|rewrite record|none (`open_screen` only)|none|—|—|—|—|record sync|—|excluded: private writing, never shared with an assistant|
 |W3 insights and commitments|Growth|`dayframe-insights-v1`, `dayframe-active-resolution-v1`|`add_insight`, `update_insight`, `delete_insight`, `choose_resolution`, `clear_resolution`|`get_personal_record` insights, `edit_item` insights (also active for 하루의 다짐), `delete_task` area insights|personal|yes|delete confirms (token)|app toast|record sync|ai.test, writingCommands.test, writing.test|implemented|
+|W3b where an insight was met and what it means|Insight composer and sheet, `/resolution/capture`|`moment`, `meaning`, `link` in `dayframe-insights-v1`|`capture_insight` (new), `update_insight`; words only with 일기·돌아보기|none yet|personal|yes|no|app toast|record sync; an older app keeps the fields but leaves them out of its own backup file|insights/model.test, writingCommands.test|next|
+|W11 오늘의 한 줄 and 이번 주의 말|하루의 다짐 card, `/resolution/evening`, `/resolution/sunday`|`dayframe-resolution-lines-v1` by day|`set_resolution_line`, `delete_resolution_line`; words only with 일기·돌아보기|none yet|personal|yes|delete confirms|app toast|record sync|insights/resolutionSync.test, resolutionLines.test, writingCommands.test|next|
 |W4 mistakes|Diary → 실수노트|`dayframe-mistake-notes-v1`, mistake memo|`add_mistake`, `update_mistake`, `delete_mistake`, `set_week_commitment`, `link_mistake_task`|`get_personal_record` mistakes, `edit_item` mistakes, `delete_task` area mistakes. The AI summaries stay the app's own|personal|yes|delete confirms (token)|app toast|record sync|workspaceCommands.test, writingCommands.test, writing.test|implemented|
 |W5 weekly memo|Diary → 주간 메모|weekly memo record|`set_weekly_memo`|`set_weekly_memo`|personal|yes|no|older text kept|online only|mcp.test|implemented|
 |W6 bucket list and practices|Growth|growth records|`add_wish`, `add_practice` without an attachment; `update_wish`, `reorder_wishes`, `delete_wish`, `update_practice`, `log_practice`, `update_practice_log`, `delete_practice_log`, `set_practice_pledge`, `delete_practice_pledge` on what the attachment shows|`get_personal_record` and `edit_item` bucket, practices, practice_day, practice_week; `delete_task` for all but practices, which are archived|personal|yes|delete confirms (token)|app toast except for deletes; other versions stay with their item|record sync|writingCommands.test, writingRuntime.test, writing.test|implemented|
@@ -137,6 +139,8 @@ Every command, with its matrix row.
 |`add_rotation`, `update_rotation`, `delete_rotation`|F4|
 |`add_diary`, `delete_diary`|W1|
 |`add_insight`, `update_insight`, `delete_insight`, `choose_resolution`, `clear_resolution`|W3|
+|`capture_insight`|W3b|
+|`set_resolution_line`, `delete_resolution_line`|W11|
 |`add_free_note`|W10|
 |`add_mistake`, `update_mistake`, `delete_mistake`, `set_week_commitment`, `link_mistake_task`|W4|
 |`add_wish`, `update_wish`, `reorder_wishes`, `delete_wish`, `add_practice`, `update_practice`, `log_practice`, `update_practice_log`, `delete_practice_log`, `set_practice_pledge`, `delete_practice_pledge`|W6|
@@ -196,6 +200,7 @@ pages live in their own books and are covered by rows P1–P6 and X3.
 |`dayframe-mistake-memo-v1`|W4|
 |`dayframe-mistake-weekly-memos-v1`|W5|
 |`dayframe-schedule-feedback-v1`|P9|
+|`dayframe-resolution-lines-v1`|W11|
 |`dayframe-mistake-memo-copies-v1`|W7|
 |`dayframe-ask-chat-v1`|W9|
 |`dayframe-mistake-notes-v1`|W4|
@@ -250,3 +255,4 @@ The same gaps, one line each, are the `todo` entries of `packages/shared/operati
 3. A task's own 뽀모도로 (T20) for 에일리 and MCP.
 4. Changing an existing free note through 에일리, and deleting one through an assistant (W10). 에일리 only adds a new one.
 5. The default workout rest (X4) for 에일리 and MCP. MCP needs a server change.
+6. Where an insight was met and what it means (W3b), and 오늘의 한 줄 (W11), through MCP. Both need a server change.

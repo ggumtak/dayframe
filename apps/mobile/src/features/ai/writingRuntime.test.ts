@@ -43,7 +43,7 @@ test('one approved change lands on the item it was shown for, and 실행 취소 
   const { checksOf } = await import('../skin/state.ts');
   const { undoBatch } = await import('../habitSteps/assistant.ts');
   const { createMistake, getMistakeStore } = await import('../diary/store.ts');
-  const { addInsight, resolutionSelection } = await import('../insights/store.ts');
+  const { addInsight, insights, resolutionLines, resolutionSelection, saveLine, updateInsight } = await import('../insights/store.ts');
   const today = '2026-12-23';
   type Op = Parameters<typeof applyWriting>[1];
   const apply = async (op: Op) => {
@@ -135,6 +135,32 @@ test('one approved change lands on the item it was shown for, and 실행 취소 
   assert.equal(resolutionSelection.get()?.id, resolve.id);
   await undo();
   assert.equal(resolutionSelection.get()?.id, null);
+
+  const item = { ...resolve, id: 'captured', text: '천천히 가도 된다', moment: '버스에서' };
+  undo = await apply({ kind: 'capture_insight', item });
+  assert.equal(insights.get().at(-1)?.moment, '버스에서');
+  await undo();
+  assert.equal(insights.get().some(row => row.id === 'captured'), false);
+  undo = await apply({ kind: 'capture_insight', item });
+  updateInsight('captured', { meaning: '덧붙인 글' });
+  assert.throws(() => undo());
+  assert.equal(insights.get().at(-1)?.meaning, '덧붙인 글');
+
+  const writing = { resolutionId: resolve.id, situation: '늦게 누웠을', action: '불부터 껐다', kept: true };
+  undo = await apply({ kind: 'set_resolution_line', date: today, writing });
+  const first = resolutionLines.get()[today];
+  assert.equal(first.action, '불부터 껐다');
+  // Shown for a day that was empty then.
+  assert.equal(await applyWriting('A', { kind: 'set_resolution_line', date: today, writing }, today), null);
+  await undo();
+  assert.equal(resolutionLines.get()[today].action, '');
+  saveLine(today, writing);
+  undo = await apply({ kind: 'delete_resolution_line', date: today, before: resolutionLines.get()[today], writing: { ...writing, situation: '', action: '' } });
+  assert.equal(resolutionLines.get()[today].situation, '');
+  saveLine(today, { ...writing, action: '새로 적은 글' });
+  assert.throws(() => undo());
+  assert.equal(resolutionLines.get()[today].action, '새로 적은 글');
+  assert.equal(await applyWriting('A', { kind: 'set_resolution_line', date: '2026-12-24', writing }, today), null);
 
   // A failed disk is reported, and another account gets nothing, neither the change nor its 실행 취소.
   books.fail = true;

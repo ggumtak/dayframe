@@ -11,6 +11,7 @@ import { resolvePlanningRole, type RoleState } from '../planning/settlement.ts';
 import type { HabitSchedule } from '../habits/schedule.ts';
 
 import { feedbackExcerpt, validFeedbackText } from '../../../../../packages/shared/scheduleFeedback.ts';
+import type { ResolutionLines } from '../../../../../packages/shared/resolutionLines.ts';
 import { describeMove, type changeDays } from '../../../../../packages/shared/dayChanges.ts';
 
 export const planningLabels = {
@@ -48,6 +49,8 @@ export type PlanningAssist = {
   };
   /** Today's draft from last night, reconciled against live tasks and the calendar. */
   accept?: { writeId: string; review: DraftReview; settled: boolean | undefined; kindLabel?: string };
+  /** 오늘의 한 줄 by day, as stored. Absent when it could not be read. The prompt gets words only when writing is shared. */
+  resolutionLines?: ResolutionLines;
 };
 
 export type DayUndo = { available: true; revision: number; results: Result[] } | { available: false; reason: string };
