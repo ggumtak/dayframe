@@ -32,8 +32,9 @@ interface Resolution {
   openWallpapers(): void;
   /** The hours at which the widget is redrawn: the start of the day and the evening. */
   setTurns(dayStartHour: number, eveningHour: number): void;
-  /** The oldest text shared to the app that nobody has taken yet. Taking it removes it. */
-  takeShared(): string | null;
+  /** Texts shared to the app, oldest first. They stay until dropShared, so none is lost on the way to its screen. */
+  waitingShared(): string[];
+  dropShared(count: number): void;
   addListener(event: 'onShared', listener: () => void): { remove(): void };
 }
 

@@ -86,7 +86,8 @@ class ResolutionModule : Module() {
     }
 
     Function("setTurns") { day: Int, evening: Int -> DayAlarms.setTurns(context, day, evening) }
-    Function("takeShared") { Shared.take(context) }
+    Function("waitingShared") { Shared.waiting(context) }
+    Function("dropShared") { count: Int -> Shared.drop(context, count) }
   }
 
   private fun work(promise: Promise, run: (Context) -> Any?) {

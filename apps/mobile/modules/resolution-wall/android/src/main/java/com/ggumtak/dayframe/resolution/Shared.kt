@@ -6,7 +6,7 @@ import android.content.Intent
 import android.os.Bundle
 import org.json.JSONArray
 
-/** Text shared to Dayframe, kept until the app takes it: it may still have to start, or wait for a sign-in. */
+/** Text shared to Dayframe, kept until the app has it on screen: it may still have to start, or wait for a sign-in. */
 internal object Shared {
   private const val KEY = "texts"
   private const val MAX_CHARS = 20_000
@@ -16,6 +16,9 @@ internal object Shared {
   @Volatile var listener: (() -> Unit)? = null
 
   private fun prefs(context: Context) = context.getSharedPreferences("resolution-shared", Context.MODE_PRIVATE)
+  @Synchronized
+  fun waiting(context: Context) = read(context)
+
   private fun read(context: Context): List<String> = runCatching {
     val stored = JSONArray(prefs(context).getString(KEY, "[]"))
     List(stored.length()) { stored.getString(it) }
@@ -25,13 +28,9 @@ internal object Shared {
   @Synchronized
   fun add(context: Context, text: String) = write(context, (read(context) + text).takeLast(MAX_WAITING))
 
+  /** The first `count` are on screen now. */
   @Synchronized
-  fun take(context: Context): String? {
-    val waiting = read(context)
-    if (waiting.isEmpty()) return null
-    write(context, waiting.drop(1))
-    return waiting.first()
-  }
+  fun drop(context: Context, count: Int) = write(context, read(context).drop(count))
 
   /** A browser or YouTube sends the address as the text and the page's name as the subject: together they still mean something later. */
   fun textOf(subject: String?, text: String?): String? {

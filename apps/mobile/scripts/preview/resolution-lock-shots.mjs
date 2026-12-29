@@ -25,7 +25,7 @@ const native = (state, shared = []) => `(() => {
     turnOff: said('turnOff', () => { state.on = false; }), pickPhoto: said('pickPhoto', () => { state.hasPhoto = true; return true; }),
     usePhoto: said('usePhoto', (on) => { state.photo = on; }), preview: async (text, photo) => picture(text, photo),
     clearPicture: said('clearPicture', () => { state.ours = false; }), forget: said('forget'), openWallpapers: said('openWallpapers'),
-    setTurns: said('setTurns'), takeShared: () => shared.shift() ?? null, addListener: () => ({ remove() {} }),
+    setTurns: said('setTurns'), waitingShared: () => [...shared], dropShared: (count) => { shared.splice(0, count); }, addListener: () => ({ remove() {} }),
   } } };
 })();`;
 const button = (page, label) => page.getByRole('button', { name: label, exact: true }).filter({ visible: true }).last();
