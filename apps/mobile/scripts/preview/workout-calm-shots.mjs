@@ -104,9 +104,10 @@ shot('routine', [wait(), tap('하체 A 노을 수정'), wait(), bottom, wait(), 
 shot('routine-delete', [wait(), tap('하체 A 노을 수정'), wait(), tap('루틴 삭제'), wait(), last('취소'), wait(), see('루틴'), tap('루틴 삭제'), wait(), last('삭제'), wait(700),
   snap('gone'), check(async page => assert.equal(await page.getByLabel('하체 A 노을 수정', { exact: true }).count(), 0)), last('실행 취소'), wait(),
   offers('하체 A 노을 수정')]);
-shot('routine-copy', [wait(), tap('하체 A 노을 수정'), wait(), { fill: { label: '루틴 이름', value: '하체 A 새벽' }, noSettle: true }, wait(),
-  check(async page => assert.equal(await page.getByLabel('루틴 복제', { exact: true }).getAttribute('aria-disabled'), 'true')),
-  { fill: { label: '루틴 이름', value: '하체 A 노을' }, noSettle: true }, wait(), tap('루틴 복제'), wait(700), snap('done'), offers('하체 A 노을 수정', '하체 A 노을 복사본 수정')]);
+// With changes pending it is the saved routine that is copied, and the changes wait where they were.
+shot('routine-copy', [wait(), tap('하체 A 노을 수정'), wait(), { fill: { label: '루틴 이름', value: '하체 A 새벽' }, noSettle: true }, bottom, wait(), snap('end'),
+  tap('저장된 루틴 복제'), wait(700), snap('done'), offers('하체 A 노을 수정', '하체 A 노을 복사본 수정'), tap('하체 A 노을 수정'), wait(),
+  check(async page => assert.equal(await page.getByLabel('루틴 이름', { exact: true }).inputValue(), '하체 A 새벽'))], ['360', '320L']);
 shot('record', [wait(), tap('기록'), wait(), snap('list'), tap('상체 A 별빛 기록 열기'), wait(), bottom, wait(), snap('end'),
   check(async page => assert.equal(await page.getByLabel('루틴 복제', { exact: true }).count(), 0)),
   tap('기록 삭제'), wait(), snap('ask'), last('삭제'), wait(700), check(async page => assert.ok((await text(page)).includes('운동 기록을 삭제했어요.'))),
