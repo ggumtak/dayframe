@@ -182,7 +182,7 @@ const day = [
   ])) },
   { name: 'calm-menu', steps: [{ click: { label: '더 보기' } }, { wait: 500 }, { snap: 'open' }, { press: 'Escape' }, { wait: 400 }, ...run([
     page => menu(page, /^우선순위표/), page => says(page, '나중에'), page => press(page, '목록 보기'),
-    page => dayPanel(page), page => says(page, '5개 남음'), page => page.keyboard.press('Escape'), page => page.waitForTimeout(400),
+    page => dayPanel(page), page => says(page, '7개 남음'), page => page.keyboard.press('Escape'), page => page.waitForTimeout(400),
     page => pickSlot('저녁')(page), page => row(page, '저녁 운동 30분'),
     page => gone(page, FIRST + ' 완료'),
   ]), { snap: 'evening' }, ...run([
