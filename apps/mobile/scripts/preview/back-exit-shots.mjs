@@ -132,7 +132,7 @@ export default [
     press, expect('', 0), holds('이번 주 메모', '가방은 전날 밤에 싸기'), killed, holds('이번 주 메모', '가방은 전날 밤에 싸기')]),
   first('mistake-box', mistakes, [{ click: { text: /남은 \d+개 보기/ } }, click('실수 추가')], review),
   at('back-draft-mistake', mistakes, [{ fill: { label: '실수 입력', value: '우산을 두고 나왔다' } }, killed, holds('실수 입력', '우산을 두고 나왔다'),
-    click('기록하기'), holds('실수 입력', ''), killed, holds('실수 입력', '')]),
+    click('저장'), holds('실수 입력', ''), killed, holds('실수 입력', '')]),
   at('back-draft-insight', insight, [{ measure: (page) => page.getByText('다짐', { exact: true }).first().click() },
     { fill: { label: '다짐 입력', value: '하루에 한 번은 걷기' } }, press, expect('', 0), { click: { text: '깨달음' } },
     holds('다짐 입력', '하루에 한 번은 걷기'), killed, { snap: 'again' }, holds('다짐 입력', '하루에 한 번은 걷기')]),
