@@ -118,7 +118,7 @@ const ELSEWHERE: Readonly<Record<string, string>> = {
   '추천 습관': 'routines', '순서 바꾸기': 'habitOrder', '집중 중 앱 차단': 'settings.focusBlock', '하루 집중 목표': 'settings.focus', '쉬는 시간에 할 것': 'settings.focus',
   '집중 설정': 'settings.focus', '뽀모도로 설정': 'settings.focus', '타이머 설정': 'settings.focus', '설정': 'settings', '에일리': 'settings.aiKey',
   'AI 주제 받기': 'thought', '본문 복사': 'thought', '이 날짜 일기 삭제': 'thought', '깨달음 전체 복사': 'insight', 'AI로 다시 정리': 'mistake',
-  '이번 주로 이동': 'mistake', '복습 내용 복사': 'mistake', '여러 개 선택': 'inbox', '지난 일': 'upcoming',
+  '이번 주로 이동': 'mistake', '복습 내용 복사': 'mistake', '여러 개 선택': 'inbox', '지난 일': 'upcoming', '완료한 일': 'completed',
 };
 const NOT_A_PLACE = new Set(['지금', '선택 취소', '위로 옮기기', '아래로 옮기기', '할 일 추가', '이름 바꾸기', '전체', '전체 보기', '주', '연', '자세히 보기', '연결 해제',
   '오늘', '이번 주', '할 일 수정', '메모 수정', '시간 설정으로 돌아가기']);
