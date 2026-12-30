@@ -118,7 +118,7 @@ const shots = [
   // What was copied can be pasted while more rows are being picked, and the pick stays.
   { name: 'tm-paste-selecting', steps: [...run(
     more, page => press(page, '여러 개 선택'), page => page.getByText('우유랑 계란 사기', { exact: true }).last().click(), page => page.waitForTimeout(400),
-    page => press(page, '더 많은 기능'), page => press(page, /^할 일 복사/), page => page.waitForTimeout(600)), { snap: 'copied' }, ...run(
+    page => press(page, '더 많은 기능'), page => press(page, /^복사 · 복제/), page => press(page, /^할 일 복사/), page => page.waitForTimeout(600)), { snap: 'copied' }, ...run(
     async page => { if (!await visible(page, '더 많은 기능').count()) { await more(page); await press(page, '여러 개 선택'); await page.getByText('우유랑 계란 사기', { exact: true }).last().click(); await page.waitForTimeout(400); } },
     page => press(page, /붙여넣기/),
     page => page.waitForFunction(() => [...document.querySelectorAll('*')].filter(el => !el.children.length && el.textContent === '우유랑 계란 사기').length >= 2, undefined, { timeout: 4000 }),
