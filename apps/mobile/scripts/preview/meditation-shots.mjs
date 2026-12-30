@@ -31,6 +31,9 @@ const click = text => ({ measure: async page => {
   await page.getByText(text, { exact: true }).filter({ visible: true }).first().click({ timeout: 6000 });
 } });
 const snap = name => ({ snap: name });
+const label = name => ({ measure: page => page.getByLabel(name, { exact: true }).filter({ visible: true }).last().click({ timeout: 6000 }) });
+const MORE = '새벽 바다 위로 번지는 햇살과 느린 피아노 연주곡 더 보기';
+/** Back from a page of the sheet to the one before it, or out of the sheet. */
 const close = { press: 'Escape' };
 const size = { width: 360, height: 820 };
 const fixture = { path: '/focus', viewport: size, initScript: install };
@@ -52,16 +55,18 @@ const imported = { measure: page => page.evaluate(() => window.fixture({
   tracks: { demo: '새벽 바다 위로 번지는 햇살과 느린 피아노 연주곡' }, local: 'demo',
 })) };
 const importing = percent => ({ measure: page => page.evaluate(n => window.fixture({ importing: n }), percent) });
-const sheets = [click('명상'), snap('idle'), click('4분 뒤 소리가 작아져요'), snap('fade'), close, click('끝까지 소리가 이어져요'), click('3분'), snap('full'), click('배경 소리'), snap('sound'), { measure: page => page.getByText('CC BY 4.0').scrollIntoViewIfNeeded({ timeout: 6000 }) }, snap('credits'), close,
-  click('종소리'), snap('bells'), close, click('할 일·습관'), snap('binding'), close, click('직접 입력'), { measure: page => page.getByPlaceholder('1~180분').focus({ timeout: 6000 }) }];
-const session = [click('명상'), click('명상 시작'), { expectText: '명상 중' }, snap('playing'), { measure: page => page.evaluate(() => window.silence()) }, snap('silent'), click('중간 종소리'), snap('interval'), close, click('일시정지'),
-  snap('paused'), click('명상 마치기'), snap('finish'), close, click('취소')];
+const sheets = [click('명상'), snap('idle'), click('소리'), { expectText: '4분 뒤 작아짐' }, snap('hub'), click('소리 작아지는 때'), snap('fade'), click('끝까지 이어짐'),
+  { expectText: '끝까지 이어짐' }, click('종소리'), snap('bells'), click('3분'), { expectText: '3분마다 · 마무리 종' }, click('배경 소리'), snap('sound'),
+  click('음원 출처'), { expectText: 'CC BY 4.0' }, snap('credits'), close, { expectText: '파일 가져오기' }, click('파도 소리'), { expectText: '소리 작아지는 때' }, close,
+  { expectText: '파도 소리 · 3분마다 종' }, click('할 일·습관'), snap('binding'), close, click('시간 설정'), { measure: page => page.getByPlaceholder('직접 입력 · 1~180분').focus({ timeout: 6000 }) }];
+const session = [click('명상'), click('명상 시작'), { expectText: '명상 중' }, snap('playing'), { measure: page => page.evaluate(() => window.silence()) }, snap('silent'), click('소리'), snap('levels'), click('중간 종소리'), snap('interval'), close, close, click('일시정지'),
+  snap('paused'), click('취소'), snap('cancel'), close, click('명상 마치기')];
 export default [
   { ...fixture, name: 'modes', steps: [snap('pomodoro'), click('타이머'), snap('timer'), click('스톱워치')] },
   { ...fixture, name: 'settings', steps: sheets },
   { ...fixture, name: 'session', steps: session },
-  { ...fixture, name: 'private', steps: [click('명상'), imported, snap('local'), click('배경 소리'), snap('library'), importing(45), snap('importing'), importing(undefined), click('이름 바꾸기')] },
-  { ...fixture, name: 'delete', steps: [click('명상'), imported, click('배경 소리'), click('삭제')] },
+  { ...fixture, name: 'private', steps: [click('명상'), imported, snap('local'), click('소리'), click('배경 소리'), snap('library'), importing(45), snap('importing'), importing(undefined), label(MORE), snap('track'), click('이름 바꾸기')] },
+  { ...fixture, name: 'delete', steps: [click('명상'), imported, click('소리'), click('배경 소리'), label(MORE), click('삭제')] },
   { ...fixture, name: 'route', steps: [click('명상'), click('명상 시작'), click('일시정지'), {
     measure: page => page.evaluate(() => window.routeChange()),
   }, click('이어하기')] },
@@ -74,10 +79,10 @@ export default [
     { measure: page => page.mouse.click(22, 794) },
     { measure: page => page.getByText(/08:\d\d · 명상/).first().click({ trial: true, timeout: 6000 }) }] },
   { ...fixture, name: 'habit-offline', viewport: { width: 320, height: 760 }, steps: [click('명상'), click('할 일·습관'), { measure: async page => {
-    await page.getByText('습관', { exact: true }).filter({ visible: true }).last().locator('xpath=following::*[@role="button"][1]').click({ timeout: 6000 });
+    await page.getByText('습관', { exact: true }).filter({ visible: true }).last().locator('xpath=following::*[@role="radio"][1]').click({ timeout: 6000 });
     await page.waitForTimeout(400);
     await page.context().setOffline(true);
-  } }, click('명상 시작'), { expectText: '인터넷에 연결되지 않아' }] },
+  } }, click('명상 시작'), { measure: page => page.getByText(/ · 인터넷에 연결되지 않아/).filter({ visible: true }).waitFor({ timeout: 6000 }) }] },
   // Doubled text on the narrowest and the usual phone width.
   ...[320, 360].flatMap(width => [sheets, session, [click('명상'), problems(''), snap('lost'), problems('none'), snap('none'), problems('task'), snap('task'), problems('habit')]].map((steps, i) =>
     ({ ...fixture, name: 'large-' + width + '-' + i, viewport: { width, height: 760 }, steps: [large, ...steps] }))),

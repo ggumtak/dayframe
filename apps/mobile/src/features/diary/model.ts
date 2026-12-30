@@ -159,6 +159,109 @@ export function buildChronologicalDiaryDates(bottomDate: Temporal.PlainDate, cou
   return dates;
 }
 
+export interface EmptyDayRun {
+  dates: string[];
+  from: string;
+  to: string;
+}
+
+/**
+ * Two or more days in a row that `keep` does not name become one line in the feed. The latest day of such a run holds the
+ * run, the days before it hold null (nothing is drawn there); days that are not in the map are drawn as ever.
+ */
+export function foldEmptyDays(dates: readonly string[], keep: (iso: string) => boolean): Map<string, EmptyDayRun | null> {
+  const folded = new Map<string, EmptyDayRun | null>();
+  let run: string[] = [];
+  const close = () => {
+    if (run.length > 1) {
+      for (const iso of run) folded.set(iso, null);
+      folded.set(run[run.length - 1], { dates: run, from: run[0], to: run[run.length - 1] });
+    }
+    run = [];
+  };
+  for (const iso of dates) {
+    if (keep(iso)) close();
+    else run.push(iso);
+  }
+  close();
+  return folded;
+}
+
+/**
+ * The one day that the page is at: the day of the top line, of 본문 복사, 삭제, the voice and 에일리. The day somebody went to
+ * (`chosen`) while all of it is in view, or enough of it when the `cursor` is in it too; else the one that fills most of
+ * the view; else the newest of a folded range in view. A cursor out of view does not count: nothing is written, copied or
+ * deleted where nobody sees it. Null while nothing in view has been laid out.
+ */
+export function diaryDayInView({ boxes, top, height, cursor, chosen, folded }: {
+  boxes: readonly { iso: string; y: number; height: number }[];
+  top: number; height: number; cursor: string | null; chosen: string;
+  folded: { has: (iso: string) => boolean };
+}): string | null {
+  let most = 0, day: string | null = null, fold: string | null = null;
+  for (const box of boxes) {
+    const part = Math.min(box.y + box.height, top + height) - Math.max(box.y, top);
+    if (part <= 0) continue;
+    if (folded.has(box.iso)) {
+      if (!fold || box.iso > fold) fold = box.iso;
+    } else if (box.iso === chosen && part > (cursor === chosen ? box.height * 0.15 : box.height - 1)) {
+      return chosen;
+    } else if (part > most) {
+      most = part;
+      day = box.iso;
+    }
+  }
+  return day ?? fold;
+}
+
+type Range = { start: number; end: number };
+
+/**
+ * 기록 남기기. A cursor whose keyboard was put away needs a fresh focus to bring that back, and the blur before it makes
+ * the page forget where it was: the day and what is selected in it are taken together first.
+ */
+export function startDiaryWriting({ day, box, keyboardAway, write }: {
+  day: () => string;
+  box: (iso: string) => { isFocused: () => boolean; selection: () => Range | null; blur: () => void } | null | undefined;
+  keyboardAway: boolean;
+  write: (iso: string, held: Range | null) => void;
+}): void {
+  const iso = day();
+  const at = box(iso);
+  const focused = !!at?.isFocused();
+  const held = focused ? at!.selection() : null;
+  if (keyboardAway && focused) at!.blur();
+  write(iso, held);
+}
+
+/** Where a quick key writes: over what is selected at the cursor (`held`), and without one behind the last place, replacing nothing. */
+export function quickInsertRange(length: number, held: Range | null, last: Range | null): Range {
+  if (held) return held;
+  const end = last?.end ?? length;
+  return { start: end, end };
+}
+
+/** The days of a folded run in words: "12월 24일~28일", "11월 28일~12월 3일". */
+export function formatDaySpan(fromIso: string, toIso: string, today: Temporal.PlainDate): string {
+  const from = Temporal.PlainDate.from(fromIso), to = Temporal.PlainDate.from(toIso);
+  const end = from.year === to.year && from.month === to.month ? `${to.day}일` : formatDiaryDay(to, today, false);
+  return `${formatDiaryDay(from, today, false)}~${end}`;
+}
+
+/**
+ * How many days to show after one more step back: at least a page, and on to the next older day with writing (`dates`)
+ * while that is within `reach`, so a step back over empty weeks still ends at something to read.
+ */
+export function olderDaysToShow(
+  bottom: Temporal.PlainDate, loadedDays: number, dates: Iterable<string>, pageSize: number, reach: number, max: number,
+): number {
+  const oldest = bottom.subtract({ days: loadedDays - 1 }).toString();
+  let next = '';
+  for (const iso of dates) if (iso < oldest && iso > next) next = iso;
+  const written = next ? daysBetweenDates(bottom, Temporal.PlainDate.from(next)) + 1 : 0;
+  return Math.min(max, Math.max(loadedDays + pageSize, written <= loadedDays + reach ? written : 0));
+}
+
 /** Signed day difference `later - earlier` (positive when `earlier` is before `later`). */
 export function daysBetweenDates(later: Temporal.PlainDate, earlier: Temporal.PlainDate): number {
   return earlier.until(later, { largestUnit: 'day' }).days;

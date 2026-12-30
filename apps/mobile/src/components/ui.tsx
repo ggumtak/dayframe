@@ -139,17 +139,19 @@ export function Header({ title, wrapTitle, wrapDate, titlePrefix, subtitle, left
   );
 }
 
-export function IconButton({ name, label, onPress, color, size = 22, style }: {
-  name: IconName; label: string; onPress: () => void; color?: string; size?: number; style?: StyleProp<ViewStyle>;
+export function IconButton({ name, label, onPress, color, size = 22, disabled = false, style }: {
+  name: IconName; label: string; onPress: () => void; color?: string; size?: number; disabled?: boolean; style?: StyleProp<ViewStyle>;
 }) {
   const { colors } = useTheme();
   const { reduced } = useMotion();
   return (
     <Pressable
       accessibilityRole="button" accessibilityLabel={label} hitSlop={8} onPress={onPress}
+      disabled={disabled} accessibilityState={disabled ? { disabled } : undefined}
       style={({ pressed }) => [
         styles.iconButton,
         style,
+        disabled && { opacity: 0.35 },
         pressed && { backgroundColor: colors.surfaceMuted },
         pressed && !reduced && styles.pressScaleSm,
       ]}>

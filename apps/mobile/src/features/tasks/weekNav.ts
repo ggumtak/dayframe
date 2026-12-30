@@ -32,3 +32,14 @@ export function weekRangeLabel(days: readonly Temporal.PlainDate[], today: Tempo
   const lastYear = last.year !== first.year ? `${last.year}년 ` : '';
   return `${year}${first.month}월 ${first.day}일 ~ ${lastYear}${last.month}월 ${last.day}일`;
 }
+
+/**
+ * The day 월 lists: the one the person chose, else today, else in another month the one it opened on. Null lists the
+ * month. Only `chosen` is a place to add or paste to: a day that merely shows itself is not a date anyone asked for.
+ */
+export function monthDayShown({ all, chosen, opened, month, today }: {
+  all: boolean; chosen: string | null; opened: string | null; month: string; today: string;
+}): string | null {
+  if (all) return null;
+  return chosen ?? (today.startsWith(month) ? today : opened?.startsWith(month) ? opened : null);
+}

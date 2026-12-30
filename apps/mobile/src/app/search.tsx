@@ -1,6 +1,6 @@
 import { onRecordChange, recordStorage } from '@/features/sync/storage';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { memo, useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Platform, Pressable, ScrollView as PlainScroll, type ScrollViewInstance, StyleSheet, TextInput,
   type TextInputInstance, View,
@@ -8,10 +8,11 @@ import {
 import { ScrollView } from 'react-native-gesture-handler';
 
 import { EmptySearch } from '@/components/art';
+import type { Choice } from '@/components/Choices';
 import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { closeActiveSwipe } from '@/components/SortableList';
 import {
-  AppSwitch, Button, Card, Chip, EMPTY_ART, EmptyState, Icon, IconButton, type IconName, Row, safeBack, Screen, SectionCard, Sheet, Txt,
+  AppSwitch, Button, Chip, Divider, EMPTY_ART, EmptyState, Icon, IconButton, type IconName, Row, safeBack, Screen, SectionCard, Sheet, Txt,
 } from '@/components/ui';
 import {
   bySchedule, useCompletedTasks, useProjects, useSubtaskProgress, useTagNames, useTags, useTaskIndex,
@@ -19,17 +20,21 @@ import {
 import { SearchScreens, useSearchScreens } from '@/features/ai/SearchScreens';
 import { orderProjects } from '@/features/drawer/model';
 import { KEY_PRIORITY, matchesCombo, useInputCapture, useListCursor, useScreenContext, useScreenFocused, useTaskShortcuts } from '@/features/keyboard';
+import { link as recordsLink } from '@/features/records/copy';
 import { RecordsLink } from '@/features/records/RecordsLink';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { withoutNestedSubtasks } from '@/features/tasks/dayEntries';
 import { listColor } from '@/features/tasks/listColors';
 import { useProjectMetaMap } from '@/features/tasks/projectMeta';
 import { type SavedFilter, saveFilter, useSavedFilters } from '@/features/tasks/savedFilters';
+import { type FilterGroup, searchFilterCopy, SearchFilterSheet } from '@/features/tasks/SearchFilterSheet';
 import { SelectionBatchBar } from '@/features/tasks/BatchBar';
+import { useBatchBarSpace } from '@/features/tasks/batchBarSpace';
 import { TagManageSheet } from '@/features/tasks/TagManageSheet';
 import { CompletedInspectSheet } from '@/features/tasks/CompletedInspectSheet';
 import { type CompletedEntry, completedEntryKey, CompletedTaskRow, useCompletedEntryActions } from '@/features/tasks/CompletedTaskRow';
 import { ROWS_SHOWN, type TaskListModel, TaskListSheets, TaskRows, useTaskListModel, useTaskRowRenderers } from '@/features/tasks/TaskList';
+import { keepShown } from '@/features/tasks/batchUndo';
 import { TaskSelectionContext, useTaskSelection } from '@/features/tasks/useTaskSelection';
 import { onBack } from '@/lib/back';
 import { useLogicalTodayKey } from '@/lib/clock';
@@ -42,11 +47,14 @@ import {
 import type { Tag, Task } from '@/lib/shared';
 import { isStaleTask } from '@/lib/smart';
 import { showToast } from '@/lib/toast';
-import { CARD_GAP, CARD_INSET, fontFamily, radius, space, type, useTheme } from '@/theme';
+import { CARD_GAP, fontFamily, radius, space, type, useTheme } from '@/theme';
 
 const RECENT_KEY = 'dayframe-recent-searches-v1';
 const MAX_RECENT = 10;
+/** The rest are one press away. */
+const RECENT_SHOWN = 4;
 const NO_TASKS: Task[] = [];
+const NO_CHOICES: Record<FilterGroup, Choice[]> = { ready: [], lists: [], tags: [], saved: [] };
 const taskId = (task: Task) => task.id;
 const formatSearchToken = (prefix: string, name: string) => (/\s/.test(name) ? `${prefix}"${name}"` : `${prefix}${name}`);
 const savedFilterIcon = (icon: string): IconName => (icon.trim() ? (icon.trim() as IconName) : 'filter');
@@ -85,7 +93,7 @@ const filterMeta: { key: QuickFilterKey; label: string; icon: IconName }[] = [
   { key: 'overdue', label: '지난 일', icon: 'alert-circle' },
   { key: 'today', label: '오늘', icon: 'sun' },
   { key: 'week', label: '이번 주', icon: 'calendar' },
-  { key: 'p1', label: '!!!', icon: 'flag' },
+  { key: 'p1', label: filterLabels.p1, icon: 'flag' },
   { key: 'repeating', label: '반복', icon: 'repeat' },
   { key: 'checklist', label: '하위 작업', icon: 'check-square' },
   { key: 'stale', label: '오래 미룬 일', icon: 'clock' },
@@ -162,11 +170,12 @@ const SearchResultRows = memo(function SearchResultRows({
  * recent searches, and inspectable completed-task results.
  */
 export default function Search() {
+  const batchBarSpace = useBatchBarSpace();
   const { colors, isDark } = useTheme();
   const isFocused = useScreenFocused();
   useScreenContext('search', isFocused);
   const prefs = usePersonalPrefs();
-  const { tasks } = useTaskIndex();
+  const { tasks, isPending: tasksPending } = useTaskIndex();
   const { progress: subtaskProgress } = useSubtaskProgress();
   const { data: completedAll } = useCompletedTasks();
   const { data: projects } = useProjects();
@@ -221,7 +230,13 @@ export default function Search() {
   const [quickFilters, setQuickFilters] = useState<Set<QuickFilterKey>>(() => new Set());
   const [includeCompleted, setIncludeCompleted] = useState(false);
   const [recent, setRecent] = useState<string[]>([]);
+  const [allRecent, setAllRecent] = useState(false);
   const [managingTag, setManagingTag] = useState<Tag | null>(null);
+  const [filtering, setFiltering] = useState(false);
+  // The sheet still shows its choices while it closes; nothing is made for it the rest of the time.
+  const [filtersShown, setFiltersShown] = useState(false);
+  // Runs once the filter sheet has gone: two sheets at once would fight over the screen.
+  const afterFilters = useRef<(() => void) | null>(null);
 
   const [savingView, setSavingView] = useState(false);
   const [viewName, setViewName] = useState('');
@@ -403,6 +418,18 @@ export default function Search() {
     () => doneSelectedEntries.filter((entry) => !entry.isRecurring),
     [doneSelectedEntries],
   );
+  // Whatever changed the results, a task out of sight is never one the bar changes or deletes. Only results that are
+  // settled say so: a saved filter clears the ready ones at once, while its words wait for `query`. The bar stays at 0:
+  // a tag or list it is still making reaches its tasks only while it is there.
+  const keepSelected = rawSelection.keepOnly;
+  const settled = typed === query && !tasksPending;
+  const doneSettled = settled && !(includeCompleted && !completedAll);
+  useLayoutEffect(() => {
+    if (settled) keepSelected(results);
+    if (!doneSettled) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- a no-op unless something selected left the results
+    setDoneSelectedKeys((prev) => keepShown(prev, completedEntries.map((entry) => entry.key)));
+  }, [keepSelected, settled, doneSettled, results, completedEntries]);
   const allDoneSelected = doneSelecting && doneSelectedEntries.length === completedEntries.length;
 
   useFocusEffect(useCallback(() => {
@@ -534,7 +561,52 @@ export default function Search() {
     showToast(viewPinned ? `‘${trimmed}’ 필터를 목록 탭에 고정했어요.` : `‘${trimmed}’ 필터를 저장했어요.`, { why: 'unseen' });
   };
 
-  const anySheetOpen = !!managingTag || !!inspectingDone || !!sheets.scheduling || !!sheets.menu || savingView;
+  /** A list or a tag joins the words already typed. */
+  const addToken = (token: string) => {
+    const words = typed.trim();
+    setFiltering(false);
+    if (!` ${words} `.includes(` ${token} `)) setQuery((words ? words + ' ' : '') + token + ' ');
+    setInputCursor(null);
+    recordRecent(token);
+  };
+  const leaveFilters = (then: () => void) => {
+    afterFilters.current = then;
+    setFiltering(false);
+  };
+  const openFilters = () => {
+    setFiltersShown(true);
+    setFiltering(true);
+  };
+  const filterGroups: Record<FilterGroup, Choice[]> = !filtersShown ? NO_CHOICES : {
+    ready: filterMeta.filter((item) => item.key !== 'stale' || counts.stale > 0 || quickFilters.has('stale')).map((item) => ({
+      key: item.key, label: item.label, icon: item.icon, count: counts[item.key], selected: quickFilters.has(item.key),
+      danger: item.key === 'overdue' && counts.overdue > 0,
+      onPress: () => {
+        setFiltering(false);
+        toggleQuickFilter(item.key);
+      },
+    })),
+    lists: orderedProjects.map((project) => ({
+      key: project.id, label: project.name, count: projectCounts.get(project.id) ?? 0, icon: projectMeta[project.id]?.icon ?? ('hash' as IconName),
+      color: listColor(projectMeta[project.id]?.color, isDark), onPress: () => addToken(formatSearchToken('#', project.name)),
+    })),
+    tags: sortedTags.map((tag) => ({
+      key: tag.id, label: tag.name, a11yLabel: `@${tag.name} 태그 검색`, icon: 'tag' as IconName,
+      onPress: () => addToken(formatSearchToken('@', tag.name)),
+      onLongPress: () => {
+        haptic.medium();
+        leaveFilters(() => setManagingTag(tag));
+      },
+    })),
+    saved: savedFilters.map((filter) => ({
+      key: filter.id, label: filter.name, icon: savedFilterIcon(filter.icon), onPress: () => {
+        setFiltering(false);
+        applySavedFilter(filter);
+      },
+    })),
+  };
+
+  const anySheetOpen = !!managingTag || !!inspectingDone || !!sheets.scheduling || !!sheets.menu || savingView || filtering;
   const shortcutsEnabled = isFocused && !anySheetOpen;
   useInputCapture({ arrows: true, enabled: shortcutsEnabled && results.length > 0 });
   const cursor = useListCursor(results, taskId, {
@@ -685,174 +757,86 @@ export default function Search() {
       ) : null}
 
       {active ? (
-        <View style={{ gap: 6, paddingBottom: space.sm }}>
-          <PlainScroll
-            horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
-            contentContainerStyle={{ paddingHorizontal: space.lg, gap: 6 }}>
-            {filterMeta.map((item) => {
-              const selected = quickFilters.has(item.key);
-              const count = counts[item.key];
-              if (item.key === 'stale' && !selected && count === 0) return null;
-              return (
-                <Chip
-                  key={item.key}
-                  icon={item.icon}
-                  label={selected ? `${item.label} ×` : `${item.label}${count ? ' ' + count : ''}`}
-                  selected={selected}
-                  tone={!selected && item.key === 'overdue' && count > 0 ? 'danger' : undefined}
-                  onPress={() => toggleQuickFilter(item.key)} />
-              );
-            })}
-          </PlainScroll>
-          <View style={{ paddingHorizontal: space.lg, flexDirection: 'row', alignItems: 'center', gap: space.sm, flexWrap: 'wrap' }}>
-            <Chip
-              icon="check-circle" label="완료 포함" selected={includeCompleted}
-              onPress={() => setIncludeCompleted((prev) => !prev)} />
-            <Chip
-              icon="bookmark" label="필터 저장"
-              onPress={openSaveSmartView} />
-          </View>
-        </View>
+        <PlainScroll
+          horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={styles.activeRow}
+          contentContainerStyle={{ paddingHorizontal: space.lg, paddingVertical: 6, gap: space.sm }}>
+          <Chip icon="filter" label={searchFilterCopy.button} accessibilityLabel={searchFilterCopy.title} onPress={openFilters} />
+          {filterMeta.filter((item) => quickFilters.has(item.key)).map((item) => (
+            <Chip key={item.key} icon={item.icon} label={`${item.label} ×`} accessibilityLabel={`${item.label} 필터 해제`} selected onPress={() => toggleQuickFilter(item.key)} />
+          ))}
+          <Chip
+            icon="check-circle" label="완료 포함" selected={includeCompleted}
+            onPress={() => setIncludeCompleted((prev) => !prev)} />
+        </PlainScroll>
       ) : null}
 
-      {openSelection.selecting || doneSelecting ? null : <RecordsLink query={typed} onOpen={() => recordRecent(typed)} />}
+      {!active || openSelection.selecting || doneSelecting ? null : <RecordsLink query={typed} onOpen={() => recordRecent(typed)} />}
 
       <ScreenKeyboardAvoid scroll={scrollRef}>
         <ScrollView
           ref={scrollRef} onScrollBeginDrag={closeActiveSwipe} keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{ paddingBottom: openSelection.selecting ? 180 : space.xxl * 2, flexGrow: 1 }}>
+          contentContainerStyle={{ paddingBottom: openSelection.selecting ? batchBarSpace : space.xxl * 2, flexGrow: 1 }}>
           {openSelection.selecting || doneSelecting ? null : <SearchScreens screens={screens} onOpen={() => recordRecent(query)} />}
           {!active ? (
             <View style={styles.cards}>
               {recent.length > 0 ? (
-                <Card style={styles.group}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <Txt variant="section" tone="muted">최근 검색</Txt>
-                    <Pressable hitSlop={8} onPress={clearRecent}>
-                      <Txt variant="caption" tone="faint">지우기</Txt>
-                    </Pressable>
-                  </View>
-                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
-                    {recent.map((item) => (
-                      <View key={item} style={[styles.recentChip, { borderColor: colors.border }]}>
-                        <Pressable
-                          accessibilityRole="button" accessibilityLabel={`최근 검색 ${item}`}
-                          onPress={() => {
-                            haptic.tap();
-                            setQuery(item);
-                            setInputCursor(null);
-                          }}
-                          style={({ pressed }) => [styles.recentMain, { opacity: pressed ? 0.6 : 1 }]}>
-                          <Icon name="clock" size={13} color={colors.textFaint} />
-                          <Txt variant="smallStrong" tone="muted" numberOfLines={1}>{item}</Txt>
-                        </Pressable>
-                        <Pressable
-                          accessibilityRole="button" accessibilityLabel={`${item} 최근 검색 삭제`} hitSlop={6}
-                          onPress={() => removeRecent(item)}
-                          style={({ pressed }) => [styles.recentRemove, { opacity: pressed ? 0.5 : 1 }]}>
-                          <Icon name="x" size={13} color={colors.textFaint} />
-                        </Pressable>
-                      </View>
-                    ))}
-                  </View>
-                </Card>
-              ) : null}
-
-              {savedFilters.length > 0 ? (
-                <Card style={styles.group}>
-                  <Txt variant="section" tone="muted">저장된 필터</Txt>
-                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
-                    {savedFilters.map((filter) => (
-                      <Chip
-                        key={filter.id}
-                        icon={savedFilterIcon(filter.icon)}
-                        label={filter.name}
-                        onPress={() => applySavedFilter(filter)} />
-                    ))}
-                  </View>
-                </Card>
-              ) : null}
-
-              <Card style={styles.group}>
-                <Txt variant="section" tone="muted">필터</Txt>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
-                  {filterMeta.map((item) => {
-                    const count = counts[item.key];
-                    if (item.key === 'stale' && count === 0) return null;
-                    return (
-                      <Chip
-                        key={item.key}
-                        icon={item.icon}
-                        label={`${item.label}${count ? ' ' + count : ''}`}
-                        tone={item.key === 'overdue' && count > 0 ? 'danger' : undefined}
-                        onPress={() => toggleQuickFilter(item.key)} />
-                    );
-                  })}
-                </View>
-              </Card>
-
-              {orderedProjects.length ? (
-                <Card style={styles.group}>
-                  <Txt variant="section" tone="muted">목록</Txt>
-                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
-                    {orderedProjects.map((project) => {
-                      const meta = projectMeta[project.id];
-                      const count = projectCounts.get(project.id) ?? 0;
-                      return (
-                        <Chip
-                          key={project.id}
-                          icon={meta?.icon ?? 'hash'}
-                          color={listColor(meta?.color, isDark)}
-                          label={`${project.name}${count ? ' ' + count : ''}`}
-                          onPress={() => {
-                            const token = formatSearchToken('#', project.name);
-                            setQuery(token + ' ');
-                            setInputCursor(null);
-                            recordRecent(token);
-                          }} />
-                      );
-                    })}
-                  </View>
-                </Card>
-              ) : null}
-
-              {sortedTags.length ? (
-                <Card style={styles.group}>
-                  <Txt variant="section" tone="muted">태그</Txt>
-                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
-                    {sortedTags.map((tag) => (
+                <SectionCard title="최근 검색" action={(
+                  <Pressable accessibilityRole="button" accessibilityLabel="최근 검색 모두 지우기" hitSlop={12} onPress={clearRecent}>
+                    <Txt variant="small" tone="muted">지우기</Txt>
+                  </Pressable>
+                )}>
+                  {(allRecent ? recent : recent.slice(0, RECENT_SHOWN)).map((item) => (
+                    <View key={item} style={styles.recentRow}>
                       <Pressable
-                        key={tag.id} accessibilityRole="button" accessibilityLabel={`@${tag.name} 태그 검색`}
+                        accessibilityRole="button" accessibilityLabel={`최근 검색 ${item}`}
                         onPress={() => {
                           haptic.tap();
-                          const token = formatSearchToken('@', tag.name);
-                          setQuery(token + ' ');
+                          setQuery(item);
                           setInputCursor(null);
-                          recordRecent(token);
                         }}
-                        onLongPress={() => {
-                          haptic.medium();
-                          setManagingTag(tag);
-                        }}
-                        style={({ pressed }) => [styles.tagChip, { borderColor: colors.border, opacity: pressed ? 0.6 : 1 }]}>
-                        <Icon name="tag" size={13} color={colors.textFaint} />
-                        <Txt variant="smallStrong">{tag.name}</Txt>
+                        style={({ pressed }) => [styles.recentMain, { opacity: pressed ? 0.6 : 1 }]}>
+                        <Icon name="clock" size={16} color={colors.textFaint} />
+                        <Txt numberOfLines={1} style={{ flex: 1 }}>{item}</Txt>
                       </Pressable>
-                    ))}
-                  </View>
-                </Card>
+                      <Pressable
+                        accessibilityRole="button" accessibilityLabel={`${item} 최근 검색 삭제`}
+                        onPress={() => removeRecent(item)}
+                        style={({ pressed }) => [styles.recentRemove, { opacity: pressed ? 0.5 : 1 }]}>
+                        <Icon name="x" size={16} color={colors.textFaint} />
+                      </Pressable>
+                    </View>
+                  ))}
+                  {!allRecent && recent.length > RECENT_SHOWN ? (
+                    <Pressable accessibilityRole="button" accessibilityLabel="최근 검색 더 보기" onPress={() => setAllRecent(true)}
+                      style={({ pressed }) => [styles.recentMore, { opacity: pressed ? 0.6 : 1 }]}>
+                      <Txt variant="smallStrong" tone="muted">더 보기</Txt>
+                    </Pressable>
+                  ) : null}
+                </SectionCard>
               ) : null}
-
-              <Pressable
-                accessibilityRole="button" accessibilityLabel="완료한 일 보기" onPress={() => router.push('/completed')}
-                style={({ pressed }) => [styles.link, { borderColor: colors.border, backgroundColor: pressed ? colors.surfaceMuted : colors.surface }]}>
-                <Icon name="check-circle" size={18} color={colors.textMuted} />
-                <Txt style={{ flex: 1 }}>완료한 일</Txt>
-                <Icon name="chevron-right" size={18} color={colors.textFaint} />
-              </Pressable>
+              <SectionCard>
+                {([
+                  { icon: 'filter', label: searchFilterCopy.title, detail: searchFilterCopy.inside, onPress: openFilters },
+                  { icon: 'book-open', label: recordsLink, onPress: () => router.push('/records-search') },
+                  { icon: 'check-circle', label: '완료한 일', onPress: () => router.push('/completed') },
+                ] satisfies { icon: IconName; label: string; detail?: string; onPress: () => void }[]).map((way, index) => (
+                  <View key={way.label}>
+                    {index ? <Divider inset={space.lg} /> : null}
+                    <Pressable accessibilityRole="button" onPress={() => { haptic.tap(); way.onPress(); }}
+                      style={({ pressed }) => [styles.way, pressed && { backgroundColor: colors.surfaceMuted }]}>
+                      <Icon name={way.icon} size={20} color={colors.textMuted} />
+                      <View style={{ flex: 1 }}>
+                        <Txt variant="bodyStrong">{way.label}</Txt>
+                        {'detail' in way && way.detail ? <Txt variant="small" tone="muted">{way.detail}</Txt> : null}
+                      </View>
+                      <Icon name="chevron-right" size={18} color={colors.textFaint} />
+                    </Pressable>
+                  </View>
+                ))}
+              </SectionCard>
             </View>
           ) : results.length > 0 || completedResults.length > 0 ? (
-            <View style={[styles.cards, { padding: 0, paddingTop: 2 }]}>
+            <View style={styles.cards}>
               {results.length > 0 ? (
                 <SectionCard
                   title={activeTitle} count={results.length}
@@ -979,6 +963,15 @@ export default function Search() {
         </ScrollView>
       </ScreenKeyboardAvoid>
 
+      <SearchFilterSheet
+        visible={filtering} groups={filterGroups} onClose={() => setFiltering(false)}
+        onExited={() => {
+          setFiltersShown(false);
+          afterFilters.current?.();
+          afterFilters.current = null;
+        }}
+        onSave={active ? () => leaveFilters(openSaveSmartView) : undefined} />
+
       <Sheet visible={savingView} onClose={() => setSavingView(false)} title="필터 저장">
         <View style={{ gap: space.md }}>
           <TextInput
@@ -1038,21 +1031,17 @@ export default function Search() {
 const styles = StyleSheet.create({
   bar: { flexDirection: 'row', alignItems: 'center', gap: space.xs, paddingHorizontal: space.sm, paddingVertical: space.sm },
   field: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: space.sm, borderRadius: radius.md, paddingLeft: space.md },
-  recentChip: {
-    flexDirection: 'row', alignItems: 'center', borderRadius: radius.sm, borderWidth: 1, minHeight: 34, paddingLeft: 10, paddingRight: 4,
-  },
-  recentMain: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingVertical: 6, paddingRight: 4, maxWidth: 200 },
-  recentRemove: { padding: 5, alignItems: 'center', justifyContent: 'center' },
-  tagChip: {
-    flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, minHeight: 32, borderRadius: radius.sm, borderWidth: 1,
-  },
-  cards: { padding: CARD_INSET, paddingTop: 2, gap: CARD_GAP },
-  group: { gap: space.sm, padding: space.md },
-  link: { flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.lg, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.card },
+  activeRow: { flexGrow: 0, flexShrink: 0 },
+  recentRow: { flexDirection: 'row', alignItems: 'center' },
+  recentMain: { flex: 1, minWidth: 0, minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: space.md, paddingLeft: space.lg },
+  recentRemove: { width: 48, height: 44, alignItems: 'center', justifyContent: 'center' },
+  recentMore: { minHeight: 44, justifyContent: 'center', paddingHorizontal: space.lg },
+  way: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 60, paddingHorizontal: space.lg, paddingVertical: space.sm },
+  cards: { paddingTop: 2, gap: CARD_GAP },
   input: { minHeight: 48, borderRadius: radius.md, borderWidth: 1, paddingHorizontal: space.md },
-  iconGrid: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
+  iconGrid: { flexDirection: 'row', gap: space.sm, flexWrap: 'wrap' },
   iconPick: {
-    width: 38, height: 38, borderRadius: radius.md, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center',
+    flexGrow: 1, flexBasis: '22%', height: 44, borderRadius: radius.md, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center',
   },
   moreRows: { padding: space.lg, alignItems: 'center' },
   matchCue: {

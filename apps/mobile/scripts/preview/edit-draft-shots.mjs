@@ -77,7 +77,7 @@ const resumed = async (page, place, text) => {
   assert.equal(await box(page, place.label).inputValue(), text);
 };
 
-// A new 하루의 다짐, from the card's 다른 다짐으로 바꾸기 or from the ⋯ menu while none is shown.
+// A new 하루의 다짐, from the card's 다른 다짐으로 바꾸기 or from 할 일 (하루 한눈에 after noon) while none is chosen.
 const NEW = '물을 자주 마시기', NEW_NOTE = '지난번에 쓰다가 저장 안 한 글이에요.', newKey = 'resolution:new';
 const label = places.today.label;
 const replace = async (page) => {
@@ -85,8 +85,10 @@ const replace = async (page) => {
   await page.getByText('다른 다짐으로 바꾸기', { exact: true }).filter({ visible: true }).last().click();
 };
 const pick = async (page) => {
-  await page.getByLabel('더 보기', { exact: true }).filter({ visible: true }).last().click();
-  await page.getByText('하루의 다짐 정하기', { exact: true }).filter({ visible: true }).last().click();
+  // A line on 할 일 until noon, in 하루 한눈에 after that.
+  const line = page.getByText('하루의 다짐 정하기', { exact: true }).filter({ visible: true });
+  if (!await line.count()) await page.getByLabel(/^하루 한눈에, /).filter({ visible: true }).last().click();
+  await line.last().click();
 };
 const holds = async (page, text) => {
   await page.getByText(NEW_NOTE).filter({ visible: true }).waitFor({ timeout: 4000 });

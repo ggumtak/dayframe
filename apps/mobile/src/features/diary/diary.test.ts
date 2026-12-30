@@ -10,6 +10,12 @@ import {
   applyDiaryQuickInsert,
   applyOrganizedWeek,
   buildChronologicalDiaryDates,
+  diaryDayInView,
+  quickInsertRange,
+  startDiaryWriting,
+  foldEmptyDays,
+  formatDaySpan,
+  olderDaysToShow,
   buildReviewWeekOptions,
   buildSaturdayReviewCopyText,
   CARET_COMFORT_LINE,
@@ -768,6 +774,87 @@ test('the Android editor is always taller than its text, so a new line fits befo
   // The old layout kept the room as bottom padding: from the 11th line on, the next one never fit.
   const oldInner = (lines: number) => Math.max(base, lines * DIARY_EDITOR_LINE_HEIGHT + paddings + room) - paddings - room;
   assert.ok(12 * DIARY_EDITOR_LINE_HEIGHT > oldInner(11));
+});
+
+test('days in a row without writing are one line, held by the latest of them', () => {
+  const dates = buildChronologicalDiaryDates(Temporal.PlainDate.from('2026-12-30'), 7);
+  const folded = foldEmptyDays(dates, iso => ['2026-12-27', '2026-12-30'].includes(iso));
+  assert.deepEqual([...folded.keys()], ['2026-12-24', '2026-12-25', '2026-12-26', '2026-12-28', '2026-12-29']);
+  assert.equal(folded.get('2026-12-24'), null);
+  assert.deepEqual(folded.get('2026-12-26'), { dates: ['2026-12-24', '2026-12-25', '2026-12-26'], from: '2026-12-24', to: '2026-12-26' });
+  // One empty day alone stays a day one can write in.
+  assert.equal(foldEmptyDays(dates, iso => iso !== '2026-12-26').size, 0);
+  const today = Temporal.PlainDate.from('2026-12-30');
+  assert.equal(formatDaySpan('2026-12-24', '2026-12-26', today), '12월 24일~26일');
+  assert.equal(formatDaySpan('2026-11-28', '2026-12-03', today), '11월 28일~12월 3일');
+  assert.equal(formatDaySpan('2025-12-30', '2026-01-02', today), '2025년 12월 30일~1월 2일');
+});
+
+test('a step back over empty weeks ends at the next day with writing', () => {
+  const bottom = Temporal.PlainDate.from('2026-12-30');
+  const step = (dates: string[], loaded = 7) => olderDaysToShow(bottom, loaded, dates, 14, 60, 3650);
+  assert.equal(step([]), 21, 'a page');
+  assert.equal(step(['2026-12-20']), 21, 'already within the page');
+  assert.equal(step(['2026-11-15', '2026-10-01', '2026-12-29']), 46, 'on to 11월 15일');
+  assert.equal(step(['2026-01-01']), 21, 'too far for one step');
+  assert.equal(step([], 3645), 3650);
+});
+
+test('기록 남기기 writes where the cursor was and over what was selected there, also when its keyboard was put away', () => {
+  const today = '2026-12-30', yesterday = '2026-12-29', at = { start: 3, end: 6 };
+  const run = (cursor: string | null, shown: string, keyboardAway: boolean) => {
+    let focused = cursor;
+    const wrote: [string, string][] = [];
+    startDiaryWriting({
+      // As the page resolves it: the box with the cursor, else the day that is shown.
+      day: () => focused ?? shown,
+      box: iso => ({ isFocused: () => focused === iso, selection: () => at, blur: () => { focused = null; } }),
+      keyboardAway,
+      write: (iso, held) => {
+        const range = quickInsertRange(9, held ?? (focused === iso ? at : null), at);
+        wrote.push([iso, applyDiaryQuickInsert('abcDEFghi', range, 'timestamp', '10:00').text]);
+      },
+    });
+    return { wrote, focused };
+  };
+  assert.deepEqual(run(today, yesterday, true), { wrote: [[today, 'abc\n\n10:00\nghi']], focused: null }, 'a fresh focus, in the same day');
+  assert.deepEqual(run(today, today, false), { wrote: [[today, 'abc\n\n10:00\nghi']], focused: today }, 'the keyboard is up: the cursor stays');
+  assert.deepEqual(run(null, yesterday, true).wrote, [[yesterday, 'abcDEF\n\n10:00\nghi']], 'no cursor: nothing is replaced');
+  assert.deepEqual(quickInsertRange(9, null, null), { start: 9, end: 9 }, 'a day nobody was in yet: at its end');
+});
+
+test('the page is at one day: gone to, filling most of the view, or folded in it, and never out of sight', () => {
+  const folded = new Map([['2026-09-28', null], ['2026-09-29', null]]);
+  const boxes = [
+    { iso: '2026-09-23', y: 50, height: 120 }, { iso: '2026-09-28', y: 170, height: 0 }, { iso: '2026-09-29', y: 170, height: 48 },
+    { iso: '2026-09-30', y: 218, height: 5600 }, { iso: '2026-10-01', y: 5818, height: 80 }, { iso: '2026-10-02', y: 5898, height: 300 },
+  ];
+  const at = (top: number, height: number, chosen = '2026-12-30', cursor: string | null = null) => diaryDayInView({ boxes, top, height, cursor, chosen, folded });
+  assert.equal(at(170, 50), '2026-09-30', 'two points of a day come before a folded line');
+  assert.equal(at(170, 48), '2026-09-29', 'only a folded line, in another month than today');
+  assert.equal(at(172, 40, '2026-09-23'), '2026-09-29', 'nor the day that was gone to and left');
+  assert.equal(at(2000, 480), '2026-09-30', 'a day of which a few percent are in view');
+  assert.equal(at(0, 480), '2026-09-30');
+  assert.equal(at(0, 480, '2026-09-23'), '2026-09-23', 'gone to, and all of it in view');
+  assert.equal(at(100, 480, '2026-09-23'), '2026-09-30');
+  assert.equal(at(5700, 480), '2026-10-02');
+  assert.equal(at(5700, 480, '2026-10-01', '2026-09-23'), '2026-10-01', 'gone to, while the cursor stayed in a day out of view');
+  assert.equal(at(9000, 480), null, 'nothing is laid out there yet');
+});
+
+test('a day with the cursor that was scrolled out of view gets no voice, copy or delete, only 기록 남기기', () => {
+  const yesterday = '2026-12-29', today = '2026-12-30', folded = new Set<string>();
+  const boxes = [{ iso: yesterday, y: 20, height: 600 }, { iso: today, y: 620, height: 500 }];
+  const at = (top: number) => diaryDayInView({ boxes, top, height: 480, cursor: yesterday, chosen: yesterday, folded });
+  assert.equal(at(620), today);
+  assert.equal(at(600), today, 'the last points of it');
+  assert.equal(at(400), yesterday, 'enough of it in view: the words go to the cursor');
+  const wrote: string[] = [];
+  startDiaryWriting({
+    day: () => yesterday, keyboardAway: false, write: iso => wrote.push(iso),
+    box: () => ({ isFocused: () => true, selection: () => ({ start: 0, end: 0 }), blur: () => {} }),
+  });
+  assert.deepEqual(wrote, [yesterday]);
 });
 
 test('a comfort scroll that is still running is not started over', () => {

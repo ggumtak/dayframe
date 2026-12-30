@@ -404,6 +404,7 @@ const chosen = [
     assert.equal(await told(), 2);
     await pass(page, 5);
     await openFirst(page);
+    await press(page, '추가 설정');
     const kind = async text => {
       await page.getByText(text, { exact: true }).filter({ visible: true }).first().click({ timeout: 4000 });
       await rest(1200);
@@ -505,6 +506,7 @@ const looks = [360, 320].flatMap(width => {
       check(async page => {
         const row = page.getByLabel(copy.row + ', ' + copy.plan(plan), { exact: true });
         await row.waitFor();
+        await press(page, '추가 설정');
         await page.getByText('간단 체크', { exact: true }).click();
         await rest(1500);
         assert.equal(await row.count(), 0);

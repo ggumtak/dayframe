@@ -60,6 +60,21 @@ const sheet = StyleSheet.create({
     borderRadius: radius.md, borderWidth: 1 },
 });
 
+/** A named row: what it opens, and how that stands now. */
+export function Way({ icon, text, label, value, run }: { icon: IconName; text: string; label?: string; value?: string; run: () => void }) {
+  const { colors } = useTheme();
+  return <Pressable accessibilityRole="button" accessibilityLabel={label ?? text} accessibilityValue={value ? { text: value } : undefined} onPress={run}
+    style={({ pressed }) => [styles.line, { gap: 12, paddingHorizontal: space.md, paddingVertical: 6, borderRadius: radius.md,
+      backgroundColor: pressed ? colors.surfaceMuted : undefined }]}>
+    <Icon name={icon} size={18} color={colors.textMuted} />
+    <View style={[styles.fill, styles.wrap, { justifyContent: 'space-between', rowGap: 0 }]}>
+      <Txt style={{ flexShrink: 1 }}>{text}</Txt>
+      {!!value && <Txt variant="small" tone="muted" tabular>{value}</Txt>}
+    </View>
+    <Icon name="chevron-right" size={18} color={colors.textMuted} />
+  </Pressable>;
+}
+
 export function Input({ label, value, change, auto }: {
   label: string; value: string; change: (v: string) => void; auto?: boolean;
 }) {

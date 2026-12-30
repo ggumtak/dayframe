@@ -162,7 +162,7 @@ test('foreground wake refreshes a foreign 04:00 day while device day stays fixed
     store.resume('active');
     assert.equal(store.dates, '2026-12-20,2026-12-21');
     const detail = readFileSync(new URL('../../app/habit/[id].tsx', import.meta.url), 'utf8');
-    assert.ok(detail.indexOf('dayTypes.useValue()') < detail.indexOf('if (!habit || !day)'));
+    assert.match(detail, /useHabitSettingWords\([\s\S]*if \(!habit \|\| !day\)/);
   } finally { store.close?.(); hooks.deregister(); }
 });
 

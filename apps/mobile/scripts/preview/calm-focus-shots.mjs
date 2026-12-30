@@ -208,7 +208,7 @@ const flows = [
     await gone(page, '25분');
   }), tap('집중 시작'), most(5, 'stopwatch'), check(page => pass(page, 7)), tap('기록 완료'), planned([[null, 480, 'completed']])] },
   // The one time sheet: length, sets, breaks.
-  { ...empty, name: 'sheet', steps: [tap(dial), snap('open'), tap('3세트'), tap('30분'), check(async page => {
+  { ...empty, name: 'sheet', steps: [tap(dial), snap('open'), tap('반복 횟수, 계속 반복'), snap('sets'), tap('3세트'), tap('30분'), check(async page => {
     await visible(page, '완료').last().click({ timeout: 4000 });
     await rest(900);
     await see(page, '30분 · 3세트 · 휴식 5분');

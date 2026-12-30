@@ -1,12 +1,12 @@
 import { type ComponentRef, memo, useCallback, useMemo, useRef } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';
 
 import { Txt } from '@/components/ui';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { type PlainDate, weekdayLabels, weekStart } from '@/lib/dates';
 import type { Habit, HabitLog } from '@/lib/shared';
-import { space, useTheme } from '@/theme';
+import { space, type, useTheme } from '@/theme';
 
 const WEEKS = 17;
 const CELL = 15;
@@ -79,6 +79,8 @@ const HeatmapCell = memo(function HeatmapCell({ kind, isToday = false, size = CE
 export const Heatmap = memo(function Heatmap({ habit, logs, today }: { habit: Habit; logs: HabitLog[]; today: PlainDate }) {
   const { colors } = useTheme();
   const { startOfWeek } = usePersonalPrefs();
+  const { fontScale } = useWindowDimensions();
+  const monthRow = { height: Math.max(MONTH_ROW_HEIGHT, Math.ceil(type.caption.lineHeight * fontScale)) };
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const scrolledRef = useRef(false);
 
@@ -125,7 +127,7 @@ export const Heatmap = memo(function Heatmap({ habit, logs, today }: { habit: Ha
     <View style={styles.root} accessibilityLabel={`최근 ${WEEKS}주 기록`} accessibilityRole="image">
       <View style={styles.body}>
         <View style={styles.axisCol} accessible={false} importantForAccessibility="no-hide-descendants">
-          <View style={styles.axisTopSpacer} />
+          <View style={monthRow} />
           <View style={styles.axisRows}>
             {weekdays.map((label) => (
               <View key={label} style={styles.axisCell}>
@@ -145,7 +147,7 @@ export const Heatmap = memo(function Heatmap({ habit, logs, today }: { habit: Ha
           contentContainerStyle={styles.scrollContent}
           style={styles.scroll}>
           <View>
-            <View style={styles.monthHeader}>
+            <View style={monthRow}>
               {months.map((month) => (
                 <Txt
                   key={month.column}
@@ -190,13 +192,11 @@ const styles = StyleSheet.create({
   root: { gap: space.sm },
   body: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
   axisCol: { width: 14 },
-  axisTopSpacer: { height: MONTH_ROW_HEIGHT },
   axisRows: { gap: GAP },
   axisCell: { height: CELL, justifyContent: 'center', alignItems: 'flex-end' },
   axisLabel: { fontSize: 10, lineHeight: CELL },
   scroll: { flex: 1 },
   scrollContent: { paddingRight: TRAILING_PAD },
-  monthHeader: { height: MONTH_ROW_HEIGHT },
   grid: { flexDirection: 'row', gap: GAP },
   col: { gap: GAP },
   frozenCell: {

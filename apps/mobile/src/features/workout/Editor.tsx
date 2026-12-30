@@ -12,6 +12,7 @@ import { noteOpen } from '@/lib/inUse';
 import { tabBeforeWorkout } from '@/lib/tabBeforeWorkout';
 import { showToast } from '@/lib/toast';
 import { CARD_INSET, radius, space, useTheme } from '@/theme';
+import { equalData } from '../../../../../packages/shared/dayChanges';
 import type { Tips } from '../../../../../packages/shared/workoutWriting';
 import type { ExerciseGroups, OneRM, SetResult } from '../../../../../packages/shared/workoutProgram';
 
@@ -87,8 +88,13 @@ function exerciseNames(entries: Entry[]) {
   return names;
 }
 
+/** What is done with the whole of a routine or record as it is saved now. `remove` closes the editor once it is gone, and says whether it is. */
+export type Manage = { saved: Entry; name: string; copy?: () => void; remove: () => Promise<boolean>; resumed?: boolean };
+
 export function Editor({ initial, running, focused, logs, plans, tips, persistTip, journal, commit, close, retry, onRoutineEdit, links,
-  unfinished, onNewExercise, details, view, program, openWeeks, guide, today, condition, top }: {
+  unfinished, onNewExercise, details, view, program, openWeeks, guide, today, condition, top, manage }: {
+  /** At the end of the page. */
+  manage?: Manage;
   details?: ExerciseGroups[]; view: ProgramView; program?: boolean;
   /** Below the name in a routine. */
   top?: ReactElement;
@@ -140,7 +146,11 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
     const active = current(d, warmups);
     return new Set(active ? [active.exercise.id] : []);
   });
-  const [remove, ask] = useState<{ title: string; label?: string; run: () => void }>();
+  const [first] = useState(held);
+  /** The page was begun from another version than the one that is saved. */
+  const newer = !!manage && !equalData(manage.saved, first.draft.source);
+  const edited = newer || !!manage?.resumed || d.name !== first.draft.name || d.blocks !== first.draft.blocks || meta !== first.meta;
+  const [remove, ask] = useState<{ title: string; message?: string; label?: string; run: () => void }>();
   const [confirmAll, askAll] = useState(false);
   const [bulk, setBulk, bulkNow] = useNewest<BulkUndo | undefined>(undefined);
   /** The numbers a press on 지난번 replaced, until anything else changes. */
@@ -513,8 +523,19 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
     if (router.canGoBack()) router.back();
     else router.navigate(tabBeforeWorkout());
   }
-  function cancel() {
-    if (fresh()) void own.end((_value, where) => close(where)).catch(() => { /* It says so. */ });
+  function cancel(then?: () => void) {
+    if (fresh()) void own.end((_value, where) => close(where)).then(then, () => { /* It says so. */ });
+  }
+  // Until the storage has answered nothing else is done with the page, and Back does not leave it.
+  const removing = useRef(false);
+  function drop(remove: Manage['remove']) {
+    if (!fresh()) return;
+    let gone = false;
+    removing.current = true;
+    void own.end(async () => {
+      gone = await remove();
+      if (!gone) void own.update(now => ({ ...now, ending: false }));
+    }).catch(() => { /* It says so. */ }).finally(() => { removing.current = gone; });
   }
   useEffect(() => {
     if (!focused) return;
@@ -527,6 +548,7 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
   useEffect(() => {
     if (!focused) return;
     return onBack(() => {
+      if (removing.current) return true;
       if (overlay.current?.dismissMenu()) return true;
       if (memoInput.current?.isFocused()) memoInput.current.blur();
       else if (pad) hidePad();
@@ -612,34 +634,39 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
         const max = times.reduce((a, b) => Math.max(a, b), 0);
         const items: MenuItem[] = [
           { icon: 'repeat', label: '운동 바꾸기', run: () => past ? freeSwap(picker) : actions.current.pick(picker) },
-          { icon: 'book-open', label: '지난 메모', run: () => go('memos', ex.id) },
           { icon: 'clock', label: '휴식 타이머', detail: (min === max ? min : min + '–' + max) + '초', run: () => go('rest', ex.id) },
         ];
-        if (!program) items.splice(2, 0, { icon: 'zap', label: tips.get(clean(ex.name))?.[0]?.text ? '팁 수정' : '팁 추가', run: () => go('tip', ex.id) });
-        if (openWeeks) items.splice(1, 0, { icon: 'bar-chart-2', label: copy.four,
+        // The question it asks is about the exercise of the big key.
+        if (live && current(d, drawn.warmups)?.exercise.id === ex.id) items.push({ icon: 'check-circle', label: '모두 완료', run: () => actions.current.all() });
+        const records: MenuItem[] = [{ icon: 'book-open', label: '지난 메모', run: () => go('memos', ex.id) }];
+        if (openWeeks) records.unshift({ icon: 'bar-chart-2', label: copy.four,
           run: () => openWeeks(ex.name, meta.find(m => m.id === ex.id)?.plannedExerciseId) });
-        if (ex.sets.length > 1) items.push(
+        if (!program) records.push({ icon: 'zap', label: tips.get(clean(ex.name))?.[0]?.text ? '팁 수정' : '팁 추가', run: () => go('tip', ex.id) });
+        items.push({ icon: 'book-open', divider: true, label: program ? '흐름 · 메모' : '흐름 · 메모 · 팁', items: records });
+        if (ex.sets.length > 1) items.push({ icon: 'list', label: '세트 정리', items: [
           { icon: 'move', label: '세트 순서', run: () => go('sets', ex.id) },
           { icon: 'minus-circle', label: '세트 삭제', danger: true, run: () => go('removeSet', ex.id) },
+        ] });
+        const turns = roundMembers(members);
+        const grouped = turns.length > 1;
+        const group: MenuItem[] = [];
+        if (d.blocks.length > 1) group.push({ icon: 'link', label: grouped ? '묶음 운동에 추가' : '묶음 운동 만들기',
+          run: () => go('group', ex.id) });
+        if (grouped) group.push(
+          { icon: 'move', label: '묶음 운동 순서', run: () => go('members', ex.id) },
+          { icon: 'minus', label: '이 운동만 빼기', run: () => { hidePad(); blocks(now => regroup(now, ex.id)); } },
         );
-        items.push({ icon: 'trash-2', label: '운동 삭제', danger: true, run: () => {
+        if (turns.length > 2) group.push({ icon: 'layers', label: '묶음 운동 풀기', run: () => {
+          hidePad();
+          blocks(now => now.flatMap(g => g.some(e => e.id === ex.id) ? roundMembers(g).map(e => e.parts ?? [e]) : [g]));
+        } });
+        if (grouped) items.push({ icon: 'link', label: '묶음 운동', items: group });
+        else items.push(...group);
+        items.push({ icon: 'trash-2', divider: true, label: '운동 삭제', danger: true, run: () => {
           hidePad();
           ask({ title: ex.name + ' 운동을 삭제할까요?', run: () => {
             if (asShown(drawn)) blocks(now => now.map(g => g.filter(e => e !== ex)).filter(g => g.length));
           } });
-        } });
-        const turns = roundMembers(members);
-        const grouped = turns.length > 1;
-        const other = d.blocks.length > 1;
-        if (other) items.push({ icon: 'link', divider: true, label: grouped ? '묶음 운동에 추가' : '묶음 운동 만들기',
-          run: () => go('group', ex.id) });
-        if (grouped) items.push(
-          { icon: 'move', divider: !other, label: '묶음 운동 순서', run: () => go('members', ex.id) },
-          { icon: 'minus', label: '이 운동만 빼기', run: () => { hidePad(); blocks(now => regroup(now, ex.id)); } },
-        );
-        if (turns.length > 2) items.push({ icon: 'layers', label: '묶음 운동 풀기', run: () => {
-          hidePad();
-          blocks(now => now.flatMap(g => g.some(e => e.id === ex.id) ? roundMembers(g).map(e => e.parts ?? [e]) : [g]));
         } });
         overlay.current?.menu(anchor, items);
       },
@@ -768,7 +795,7 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
       <Txt accessible={false} aria-hidden onLayout={e => measure(e.nativeEvent.layout.height)}
         style={{ position: 'absolute', opacity: 0, lineHeight: 20 }}>가</Txt>
       {!live && <Header title={past ? '기록' : '루틴'}
-        left={<Action label="취소" icon="x" run={cancel} />}
+        left={<Action label="취소" icon="x" run={() => cancel()} />}
         right={<View style={styles.row}>
           {d.blocks.length > 1 && <Action icon="move" label="운동 순서" run={() => go('sort')} />}
           <Button style={{ paddingHorizontal: 12 }} label="저장" disabled={!valid || busy} onPress={() => save()} />
@@ -782,10 +809,16 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
             auto={!past && !d.name && !d.blocks.length} />
           {top}
         </>}
-        ListFooterComponent={live && d.blocks.length ? tools : undefined}
+        ListFooterComponent={live ? d.blocks.length ? tools : undefined : manage && <View style={[styles.row, { gap: space.sm }]}>
+          {manage.copy && <Button kind="secondary" label={edited ? '저장된 루틴 복제' : '루틴 복제'} disabled={busy} style={styles.fill} onPress={() => cancel(manage.copy)} />}
+          <Button kind="danger" label={past ? '기록 삭제' : '루틴 삭제'} disabled={busy} style={styles.fill}
+            onPress={() => ask({ title: manage.name + (past ? ' 기록을' : ' 루틴을') + ' 삭제할까요?',
+              // It deletes the version it asked about. One that comes meanwhile stays.
+              message: newer ? '저장된 내용이 삭제돼요. 수정을 시작한 뒤 바뀌어 지금 화면과 달라요.' : undefined, run: () => drop(manage.remove) })} />
+        </View>}
         renderItem={({ item }) => <ExerciseCard group={item} source={live ? initial.source : null} meta={meta} max={view.max} program={program} guide={guide} layout={layout} warmups={warmups}
           rest={item.some(e => expanded.has(e.id)) ? d.rest?.from : undefined}
-          all={live && spot?.group === item ? spot.exercise.id : undefined} activeExercise={live ? padExercise?.id : undefined} activeId={live ? followId : undefined} padExercise={pad && padExercise?.id}
+          activeExercise={live ? padExercise?.id : undefined} activeId={live ? followId : undefined} padExercise={pad && padExercise?.id}
           {...{ expanded, following, previous, memos, tips, writing, scale, pad, live, past, large, actions, activeRow }} />} />
       {!pad && !memoActive && <View key={scale} style={{ paddingHorizontal: CARD_INSET, paddingVertical: space.sm, backgroundColor: colors.surface,
         borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border }}>
@@ -851,11 +884,11 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
       confirm={rows => confirmBodyweight(ids => new Set([...ids, ...rows.flatMap(row => row.ids)]))}
       close={() => { if (!ending) go(); }} exited={() => { queueCorrection(jump.current); jump.current = null; }}
       jump={issue => { jump.current = issue; go(); }}
-      discard={() => { if (!busy) { go(); ask({ title: '기록을 남기지 않고 운동을 끝낼까요?', label: '기록 없이 끝내기', run: cancel }); } }} />}
+      discard={() => { if (!busy) { go(); ask({ title: '기록을 남기지 않고 운동을 끝낼까요?', label: '기록 없이 끝내기', run: () => cancel() }); } }} />}
     <ConfirmSheet visible={confirmAll} title={(spot?.exercise.name ?? '') + ' 남은 세트를 모두 완료할까요?'}
       message={confirmAll && spot ? bulkMessage(spot.exercise, warmups) : undefined}
       confirmLabel="모두 완료" confirmKind="primary" icon="check-circle" onConfirm={completeAll} onClose={() => askAll(false)} />
-    <ConfirmSheet visible={!!remove} title={remove?.title ?? ''} confirmLabel={remove?.label} onConfirm={() => remove?.run()} onClose={() => ask(undefined)} />
+    <ConfirmSheet visible={!!remove} title={remove?.title ?? ''} message={remove?.message} confirmLabel={remove?.label} onConfirm={() => remove?.run()} onClose={() => ask(undefined)} />
   </ScreenKeyboardAvoid></PadContext.Provider>;
 }
 
@@ -893,11 +926,9 @@ type RowProps = {
 };
 
 const ExerciseCard = memo(function ExerciseCard({ group, source, expanded, following, previous, memos, tips, writing, scale, pad, padExercise,
-  activeExercise, activeId, meta, max, program, guide, warmups, all, rest, ...row }: RowProps & {
+  activeExercise, activeId, meta, max, program, guide, warmups, rest, ...row }: RowProps & {
   /** The rest that is on, for a card that is open. */
   rest?: string;
-  /** The exercise whose remaining sets 모두 완료 finishes. */
-  all?: string;
   warmups: ReadonlySet<string>;
   guide?: ReadonlyMap<string, string>;
   meta: ExerciseGroups[]; max?: Partial<OneRM>; program?: boolean;
@@ -917,7 +948,7 @@ const ExerciseCard = memo(function ExerciseCard({ group, source, expanded, follo
       <Icon name="link" size={14} color={colors.accentText} />
       <Parts tone="accent" variant="smallStrong" parts={round < rounds ? ['묶음 운동', round + 1 + '/' + rounds + '바퀴'] : ['묶음 운동']} />
     </View>}
-    {group.map((ex, j) => <ExerciseRow key={ex.id} ex={ex} j={j} open={expanded.has(ex.id)} all={all === ex.id} rest={rest}
+    {group.map((ex, j) => <ExerciseRow key={ex.id} ex={ex} j={j} open={expanded.has(ex.id)} rest={rest}
       info={meta.find(e => e.id === ex.id)} guide={guide} maximum={max && relevantMax(ex.name, max)} program={program}
       sourceLabel={sourceSlot(source, ex.id)?.[0]} following={following.get(ex.id)} previous={previous}
       writing={writing} scale={scale} lastMemo={memos.get(clean(ex.name))?.[0]?.text} tip={tips.get(clean(ex.name))?.[0]?.text}
@@ -926,12 +957,12 @@ const ExerciseCard = memo(function ExerciseCard({ group, source, expanded, follo
 });
 
 const ExerciseRow = memo(function ExerciseRow({ ex, sourceLabel, j, open, activeId, following, previous, lastMemo, tip, writing,
-  scale, pad, live, past, large, layout, actions, activeRow, info, guide, maximum, program, all, rest }:
-  RowProps & { all: boolean; rest?: string; guide?: ReadonlyMap<string, string>; ex: Exercise; sourceLabel?: string; j: number; open: boolean; activeId?: string; following?: Following;
+  scale, pad, live, past, large, layout, actions, activeRow, info, guide, maximum, program, rest }:
+  RowProps & { rest?: string; guide?: ReadonlyMap<string, string>; ex: Exercise; sourceLabel?: string; j: number; open: boolean; activeId?: string; following?: Following;
     lastMemo?: string; tip?: string; writing: Writing; scale: number; info?: ExerciseGroups; maximum?: number; program?: boolean;
     previous: ReturnType<typeof previousByExercise>; pad?: Target }) {
   const { colors } = useTheme();
-  const anchor = useRef<ViewInstance>(null);
+  const anchor = useRef<ViewInstance>(null), menu = useRef<ViewInstance>(null);
   const [shown, show] = useState<ReadonlySet<string>>(() => new Set());
   const last = useMemo(() => previous(ex.name), [previous, ex.name]);
   const { original, text, names } = useMemo(() => {
@@ -942,7 +973,6 @@ const ExerciseRow = memo(function ExerciseRow({ ex, sourceLabel, j, open, active
   }, [sourceLabel, ex.name, ex.note]);
   const done = live ? ex.sets.reduce((n, s) => n + Number(s.done), 0) : 0;
   const picker = { id: ex.id, current: ex.name, original, names, sourceLabel, previous, done, scale, remaining: ex.sets.length - done };
-  const select = () => actions.current.pick(picker);
   const toggle = () => actions.current.toggle(ex.id, anchor.current);
   const unitOf = (s: Lift) => timed(groupOf(info, s.id)) ? copy.seconds : copy.times;
   const work = info?.groups.some(g => g.kind === 'warmup') ? ex.sets.filter(s => groupOf(info, s.id)?.kind !== 'warmup') : ex.sets;
@@ -964,10 +994,10 @@ const ExerciseRow = memo(function ExerciseRow({ ex, sourceLabel, j, open, active
     ...(live || past ? [['완료', { width: CHECK }] as [string, object]] : [])];
   return <View>
     {j > 0 && <Divider />}
-    <View style={[styles.row, { gap: 0 }]}>
+    <View ref={anchor} collapsable={false} style={[styles.row, { gap: 0 }]}>
       <Pressable accessibilityRole="button" accessibilityLabel={ex.name + (open ? ' 접기' : ' 펼치기')}
         accessibilityState={{ expanded: open }} accessibilityValue={glance.length ? { text: glance.join(' · ') } : undefined} onPress={toggle}
-        style={[styles.fill, styles.row, { minHeight: 52, paddingLeft: 4, paddingVertical: 5, gap: 6 }]}>
+        style={[styles.fill, styles.row, { minHeight: 52, paddingLeft: 4, paddingRight: open || !live ? 0 : 14, paddingVertical: 5, gap: 6 }]}>
         <View style={[styles.fill, { gap: 1 }]}>
           <Txt key={String(large)} variant={open && !large ? 'heading' : 'bodyStrong'} numberOfLines={open || large ? 3 : 2}
             style={large && { fontSize: Math.min(16, 26 / scale), lineHeight: Math.min(22, 35 / scale) }}>{ex.name}</Txt>
@@ -978,10 +1008,10 @@ const ExerciseRow = memo(function ExerciseRow({ ex, sourceLabel, j, open, active
         </View>
         <Icon name={open ? 'chevron-up' : 'chevron-down'} size={20} color={colors.textMuted} />
       </Pressable>
-      <Pressable ref={anchor} collapsable={false} accessibilityRole="button" accessibilityLabel={ex.name + ' 메뉴'}
-        style={styles.action} onPress={() => { if (anchor.current) actions.current.menu(picker, anchor.current); }}>
+      {(open || !live) && <Pressable ref={menu} collapsable={false} accessibilityRole="button" accessibilityLabel={ex.name + ' 메뉴'}
+        style={styles.action} onPress={() => { if (menu.current) actions.current.menu(picker, menu.current); }}>
         <Icon name="more-vertical" size={20} color={colors.textMuted} />
-      </Pressable>
+      </Pressable>}
     </View>
     {live && open && <ExerciseInfo key={ex.name} note={note} tip={tip} last={lastMemo} scale={scale} width={layout.inner - 24} rest={rest} />}
     {open && <View style={{ gap: 2 }}>
@@ -1011,8 +1041,7 @@ const ExerciseRow = memo(function ExerciseRow({ ex, sourceLabel, j, open, active
         </Fragment>;
       })}
       <CardFoot name={ex.name} scale={scale} recent={live ? previous.recent(ex.name) : undefined}
-        reveal={node => actions.current.records(node)} add={() => actions.current.addSet(ex.id)}
-        swap={live || (!past && names.length) ? select : undefined} all={all ? () => actions.current.all() : undefined} />
+        reveal={node => actions.current.records(node)} add={() => actions.current.addSet(ex.id)} />
       {!live && !program && <Note name={ex.name} value={text} change={text => actions.current.note(ex.id, () => ({ text }))} focus={() => actions.current.reveal()} />}
       {!live && !past && <>
         <Pressable accessibilityRole="button" accessibilityLabel={ex.name + (tip ? ' 팁 수정' : ' 팁 추가')} onPress={() => actions.current.tip(ex.id)}
@@ -1031,8 +1060,8 @@ const ExerciseRow = memo(function ExerciseRow({ ex, sourceLabel, j, open, active
 });
 
 /** What else an open exercise can do, side by side under its sets. */
-function CardFoot({ name, scale, recent, reveal, add, swap, all }: {
-  name: string; scale: number; recent?: RecentSession[]; reveal: (node: ViewInstance) => void; add: () => void; swap?: () => void; all?: () => void;
+function CardFoot({ name, scale, recent, reveal, add }: {
+  name: string; scale: number; recent?: RecentSession[]; reveal: (node: ViewInstance) => void; add: () => void;
 }) {
   const [show, expand] = useState(false);
   const history = useRef<ViewInstance>(null);
@@ -1041,8 +1070,6 @@ function CardFoot({ name, scale, recent, reveal, add, swap, all }: {
       <Tile text="세트 추가" scale={scale} label={name + ' 세트 추가'} run={add} />
       {recent && <Tile text="최근 기록" scale={scale} label={name + ' 최근 기록 ' + (show ? '접기' : '펼치기')} selected={show}
         run={() => { Keyboard.dismiss(); expand(!show); }} />}
-      {swap && <Tile text="운동 바꾸기" scale={scale} label={name + ' 운동 바꾸기'} run={swap} />}
-      {all && <Tile text="모두 완료" scale={scale} label={name + ' 모두 완료'} run={all} />}
     </View>
     {show && recent && <View ref={history} collapsable={false}
       onLayout={() => { if (history.current) reveal(history.current); }}>

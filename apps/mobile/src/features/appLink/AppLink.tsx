@@ -135,7 +135,7 @@ export function HabitAppRows({ habitId, linkable = false, onLeave }: { habitId: 
         onPress={() => {
           haptic.tap();
           onLeave?.();
-          router.push({ pathname: '/habit/[id]', params: { id: habitId } });
+          router.push({ pathname: '/habit/[id]', params: { id: habitId, part: 'run' } });
         }} />
     ) : null;
   }

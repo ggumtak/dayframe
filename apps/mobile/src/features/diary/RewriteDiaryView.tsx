@@ -17,13 +17,13 @@ import { sayDone } from '@/lib/say';
 import { CARD_GAP, CARD_INSET, space, useTheme } from '@/theme';
 
 import { DiaryCalendarSheet, DiarySearchSheet } from './DiarySheets';
-import { formatDiaryDay, formatDiaryDividerDate, MAX_DIARY_CHARS, parsePlainDate } from './model';
+import { formatDiaryDay, MAX_DIARY_CHARS, parsePlainDate } from './model';
 import { type RewriteDay, rewriteEntries, type RewriteEntry, rewriteId, rewriteStatus, savedRewrites } from './rewrite';
 import { useRewriteCover } from './RewriteCover';
 import { RewriteEditor, type RewriteEditorActions } from './RewriteEditor';
 import { RewriteHappiness } from './RewriteHappiness';
 import { chooseRewrite, removeRewrite, rewrites } from './rewriteStore';
-import { RewriteWeek } from './RewriteWeek';
+import { RewriteReminderRow, RewriteReminderSheet, RewriteWeek } from './RewriteWeek';
 
 export type RewriteDiaryActions = {
   flush: () => void;
@@ -33,7 +33,7 @@ export type RewriteDiaryActions = {
   scrollTo: () => void;
 };
 
-type Panel = 'menu' | 'calendar' | 'search' | 'archive' | 'versions' | 'entryMenu' | 'delete';
+type Panel = 'menu' | 'calendar' | 'search' | 'reminder' | 'archive' | 'versions' | 'entryMenu' | 'delete';
 
 /** Mounted for one date only. A reveal is local to this visit, never a property of the stored day. */
 export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRef, entryId }: {
@@ -225,23 +225,23 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
       <ScrollView ref={scroll} keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled"
         onTouchStart={endSweep} onPointerDown={endSweep}
         contentContainerStyle={styles.page}>
-        <View style={styles.row}>
-          <View style={styles.date}>
-            <IconButton name="chevron-left" label="전날" color={colors.textMuted} size={18}
-              onPress={() => select(day.subtract({ days: 1 }).toString())} />
-            <Pressable accessibilityRole="button" accessibilityLabel={formatDiaryDay(day, today) + ' 날짜 선택'}
-              onPress={() => open('calendar')} style={({ pressed }) => [styles.stamp, pressed && { opacity: 0.65 }]}>
-              <Txt variant="smallStrong" tone={isToday ? 'muted' : 'accent'} tabular style={styles.shrink}>
-                {formatDiaryDividerDate(day, today)}
-              </Txt>
-              <Icon name="chevron-down" size={14} color={colors.textMuted} />
+        <View style={styles.dateRow}>
+          <Pressable accessibilityRole="button" accessibilityLabel={formatDiaryDay(day, today) + ' 날짜 선택'}
+            onPress={() => open('calendar')} style={({ pressed }) => [styles.stamp, pressed && { opacity: 0.65 }]}>
+            <Txt variant="bodyStrong" tabular style={styles.shrink}>{formatDiaryDay(day, today)}</Txt>
+            <Icon name="chevron-down" size={16} color={colors.textMuted} />
+          </Pressable>
+          {!isToday ? (
+            <Pressable accessibilityRole="button" accessibilityLabel="오늘" onPress={() => select(today.toString())}
+              style={({ pressed }) => [styles.stamp, pressed && { opacity: 0.65 }]}>
+              <Txt variant="smallStrong" tone="accent">오늘</Txt>
             </Pressable>
-            {!isToday ? <IconButton name="chevron-right" label="다음 날" color={colors.textMuted} size={18}
+          ) : null}
+          <View style={styles.steps}>
+            <IconButton name="chevron-left" label="전날" color={colors.textMuted} style={styles.step}
+              onPress={() => select(day.subtract({ days: 1 }).toString())} />
+            {!isToday ? <IconButton name="chevron-right" label="다음 날" color={colors.textMuted} style={styles.step}
               onPress={() => select(day.add({ days: 1 }).toString())} /> : null}
-          </View>
-          <View style={styles.tools}>
-            {!isToday ? <Chip label="오늘" onPress={() => select(today.toString())} /> : null}
-            <IconButton name="search" label="우정잉 일기 검색" size={18} color={colors.textMuted} onPress={() => open('search')} />
           </View>
         </View>
 
@@ -313,6 +313,8 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
 
       <Sheet visible={panel === 'menu'} onClose={close} title="우정잉 일기">
         <ScrollView style={styles.shrink}>
+          <Row icon="search" label="우정잉 일기 검색" onPress={() => open('search')} />
+          <RewriteReminderRow onPress={() => open('reminder')} />
           <Row icon="settings" label="설정" onPress={() => { close(); router.push('/settings'); }} />
           {entries.length || line ? (
             <>
@@ -322,6 +324,7 @@ export function RewriteDiaryView({ today, date, onSelectDate, actionsRef, jumpRe
           ) : null}
         </ScrollView>
       </Sheet>
+      <RewriteReminderSheet visible={panel === 'reminder'} onClose={close} />
       <Sheet visible={panel === 'entryMenu'} onClose={close} title={entry?.rewrite ? '다시 쓴 글' : '작성 중인 글'}>
         <Row icon="trash-2" label="이 글 삭제" tone="danger" onPress={() => open('delete', sheet?.id)} />
       </Sheet>
@@ -357,8 +360,11 @@ const styles = StyleSheet.create({
   shrink: { flexShrink: 1 },
   page: { paddingHorizontal: CARD_INSET, gap: CARD_GAP, paddingBottom: space.xl },
   row: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'space-between', gap: space.xs },
-  date: { flexDirection: 'row', alignItems: 'center', maxWidth: '100%' },
-  stamp: { flexDirection: 'row', alignItems: 'center', gap: space.xs, minHeight: 44, flexShrink: 1 },
+  // At the same place as the date of 관찰일기, so that nothing jumps between the two.
+  dateRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: space.md, paddingTop: space.xs, paddingHorizontal: space.lg - CARD_INSET },
+  stamp: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, minWidth: 44, flexShrink: 1 },
+  steps: { flexDirection: 'row', marginLeft: 'auto', marginRight: -space.md },
+  step: { width: 44, height: 44 },
   tools: { flexDirection: 'row', alignItems: 'center', marginLeft: 'auto', gap: space.xs },
   card: { gap: space.md },
   title: { flexDirection: 'row', alignItems: 'center', gap: space.sm },

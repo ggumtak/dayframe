@@ -126,7 +126,7 @@ export default [
       assert.ok((await page.locator('body').innerText()).includes('스쿼트 15 kg'));
     })]),
   shot('live', [tap('운동 시작'), wait(), tap('오늘 컨디션 기록'), wait(), snap('readiness'), tap('수면 늘리기'), tap('컨디션 늘리기'),
-    tap('저장'), wait(), expect('수정'), snap('start'), tap('워밍업 건너뛰기'), next, wait(), snap('rest'),
+    tap('저장'), wait(), absent('오늘 컨디션'), snap('start'), tap('워밍업 건너뛰기'), next, wait(), snap('rest'),
     ...rate(lift + ' 2세트', '8.5'), tap('최고 무게 세트 × 90% ≈ 56.5 kg 채우기'), wait(), snap('backoff'),
     tap(lift + ' 2세트 상세'), wait(), snap('detail'), inSheet('체감 강도 7.5'), inSheet('저장'), wait(),
     tap(lift + ' 한 줄 메모'), fill(lift + ' 한 줄 메모', '별이 두 개'), reload, wait(), expect('@7.5'), snap('resumed'),
@@ -144,7 +144,7 @@ export default [
       assert.equal(readiness.stress, undefined);
     }),
     tap('기록'), wait(), snap('history'), tap(today + ' 기록 열기'), wait(), snap('edit'),
-    tap(lift + ' 메뉴'), tap('4주 흐름'), wait(), snap('from-live'), closeSheet, wait(),
+    tap(lift + ' 메뉴'), tap('흐름 · 메모'), tap('4주 흐름'), wait(), snap('from-live'), closeSheet, wait(),
     tap(lift + ' 2세트 상세'), inSheet('체감 강도 9'), inSheet('저장'), tap('저장'), wait(),
     check(async page => {
       const { logged } = await readLog(page);
@@ -155,7 +155,7 @@ export default [
     tap('달무리 펴기 2세트 상세'), tap('감량 세트'), inSheet('저장'), wait(), snap('kinds'), tap('저장'),
     tap('새벽 안개 시작'), wait(), next, wait(), ...rate('달무리 펴기 1세트', '8'), snap('rest'), reload, expect('@8'), next, ...finish,
     expect(today), absent('오늘 완료'), tap('기록'), tap('새벽 안개 기록 열기'), tap('달무리 펴기 메뉴'),
-    tap('4주 흐름'), wait(), snap('weeks'), check(async page => {
+    tap('흐름 · 메모 · 팁'), tap('4주 흐름'), wait(), snap('weeks'), check(async page => {
       const raw = await page.evaluate(k => localStorage.getItem(k), prefix + indexKey);
       assert.equal(JSON.parse(raw).pending, undefined);
     })]),

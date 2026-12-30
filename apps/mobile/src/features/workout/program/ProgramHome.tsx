@@ -11,17 +11,17 @@ import { canPickWorkbook } from './import/picker';
 import { dayRef } from './live';
 import type { Today } from './view';
 
-export function ProgramHome({ current, choose, begin, skip }: {
-  current: Today; choose: () => void; begin: () => void; skip: () => void;
+export function ProgramHome({ current, choose, begin, skip, free }: {
+  current: Today; choose: () => void; begin: () => void; skip: () => void; free: () => void;
 }) {
   const { day, template, done, conflict, missing } = current;
-  return <Card style={styles.stack}>
+  return <Card style={[styles.stack, { paddingBottom: space.xs }]}>
     {done && <View style={styles.row}>
       <Icon name="check-circle" size={20} />
       <Txt variant="heading" tone="accent">{copy.done}</Txt>
     </View>}
-    <View style={[styles.row, { alignItems: 'flex-start' }]}>
-      <View style={[styles.fill, { gap: 2 }]}>
+    <View style={[styles.wrap, { alignItems: 'flex-start', justifyContent: 'flex-end' }]}>
+      <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 180, gap: 2 }}>
         <Txt variant="smallStrong" tone="accent">{template.name}{done && day ? ' · ' + copy.nextDay : ''}</Txt>
         <Txt variant="heading">{day ? copy.when(day) : copy.finished}</Txt>
       </View>
@@ -31,6 +31,7 @@ export function ProgramHome({ current, choose, begin, skip }: {
     {conflict ? <Txt tone="muted">{copy.chooseAgain}</Txt> : done && day ? <Txt tone="muted">{copy.completedHint}</Txt> :
       day && !missing && <Button icon="play" label={copy.start} style={{ minHeight: 56 }} onPress={begin} />}
     {day?.optional && !done && !conflict && !missing && <Link text={copy.skipDay} run={skip} />}
+    <Button kind="ghost" label={copy.startFree} onPress={free} />
   </Card>;
 }
 
@@ -99,11 +100,11 @@ export function Days({ current, close, set }: { current: Today; close: () => voi
   </Sheet>;
 }
 
-export function RoutineToggle({ open, toggle }: { open: boolean; toggle: () => void }) {
+export function RoutineToggle({ toggle }: { toggle: () => void }) {
   const { colors } = useTheme();
-  return <Pressable accessibilityRole="button" accessibilityLabel={copy.routineList} accessibilityState={{ expanded: open }} onPress={toggle}
-    style={[styles.line, { paddingHorizontal: space.md }]}>
-    <Txt variant="bodyStrong" style={styles.fill}>{copy.routineList}</Txt>
-    <Icon name={open ? 'chevron-up' : 'chevron-down'} color={colors.textMuted} />
+  return <Pressable accessibilityRole="button" accessibilityLabel={copy.routineList} accessibilityState={{ expanded: true }} onPress={toggle}
+    style={[styles.line, { paddingHorizontal: space.md, flexShrink: 1 }]}>
+    <Txt variant="section" style={{ flexShrink: 1 }}>{copy.routineList}</Txt>
+    <Icon name="chevron-up" color={colors.textMuted} />
   </Pressable>;
 }

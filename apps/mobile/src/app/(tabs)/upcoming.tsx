@@ -1,7 +1,7 @@
 import { AssistantButton, useAssistantSource } from '@/features/ai/assistantSource';
 import { router, useLocalSearchParams } from 'expo-router';
-import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, type ScrollViewInstance, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Pressable, ScrollView as PlainScroll, type ScrollViewInstance, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector, RefreshControl, ScrollView } from 'react-native-gesture-handler';
 
 import { MonthCalendar } from '@/components/MonthCalendar';
@@ -31,10 +31,11 @@ import { planDays } from '@/features/tasks/planningDays';
 import { PlanDaySheet } from '@/features/tasks/PlanDaySheet';
 import { RepeatPreview } from '@/features/tasks/RepeatPreview';
 import { SelectionBatchBar } from '@/features/tasks/BatchBar';
+import { useBatchBarSpace } from '@/features/tasks/batchBarSpace';
 import { type TaskListModel, TaskListSheets, TaskRows, useTaskListModel } from '@/features/tasks/TaskList';
 import { useScreenDefaults } from '@/features/tasks/useScreenDefaults';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
-import { weekDays, weekRangeLabel } from '@/features/tasks/weekNav';
+import { monthDayShown, weekDays, weekRangeLabel } from '@/features/tasks/weekNav';
 import { TaskSelectionContext, useTaskSelection, useTaskSelectionContext } from '@/features/tasks/useTaskSelection';
 import { DateStrip } from '@/features/today/DateStrip';
 import type { DayDotMeta } from '@/lib/calendarDots';
@@ -67,6 +68,9 @@ const VIEW_ORDER: readonly UpcomingView[] = ['week', 'month', 'year'];
 const isUpcomingView = (value: string): value is UpcomingView => value === 'week' || value === 'month' || value === 'year';
 const taskIdOf = (task: Task) => task.id;
 const BEYOND_PREVIEW_DAYS = 30;
+/** Late in a week the list still shows this many days from today; what comes after waits behind one line. */
+const LIST_DAYS = 7;
+const EMPTY_TASKS: Task[] = [];
 const EMPTY_WEEK_MAP = new Map<string, { real: Task[]; previews: Task[] }>();
 const EMPTY_BEYOND_WEEK: { key: string; real: Task[]; previews: Task[] }[] = [];
 
@@ -89,6 +93,7 @@ export function UpcomingScreen({ view, setStoredView }: {
   const { model, sheets } = useTaskListModel();
   // Long press on a task: multi-select (week and month lists); Android back and leaving the tab end it.
   const selection = useTaskSelection();
+  const batchBarSpace = useBatchBarSpace();
   const { selecting } = selection;
   const [refreshing, setRefreshing] = useState(false);
   const [picked, setPicked] = useState<string | null>(null);
@@ -102,7 +107,11 @@ export function UpcomingScreen({ view, setStoredView }: {
     clearSelection();
     setStoredView(next);
   }, [clearSelection, setStoredView]);
+  const [laterOpen, setLaterOpen] = useState(false);
   const [monthDay, setMonthDay] = useState<string | null>(null);
+  // The month lists one day, today at first, until the whole month is asked for. `monthDay` is only ever a chosen day.
+  const [monthAll, setMonthAll] = useState(false);
+  const [openedDay, setOpenedDay] = useState<string | null>(null);
   // The calendar's shown month ("YYYY-MM") once the person moves it or picks one in the year view; until then it
   // follows the selected day, or this month.
   const [calendarMonth, setCalendarMonth] = useState<string | null>(null);
@@ -123,7 +132,10 @@ export function UpcomingScreen({ view, setStoredView }: {
     [now, zone, prefs.dayStartHour],
   );
 
-  // The floating + adds to the day in view: the picked day of the week strip or of the calendar (today or future only).
+  const shownMonth = calendarMonth ?? (monthDay ? monthDay.slice(0, 7) : now.toPlainYearMonth().toString());
+  const shownDay = monthDayShown({ all: monthAll, chosen: monthDay, opened: openedDay, month: shownMonth, today: todayKey });
+
+  // The + adds to the picked day of the week strip or of the calendar (today or future only).
   const focusDay = view === 'month' ? monthDay : view === 'week' ? picked : null;
   const canAddFocusDay = !!focusDay && focusDay >= todayKey;
   useScreenDefaults({
@@ -142,6 +154,7 @@ export function UpcomingScreen({ view, setStoredView }: {
     setAppliedLink(link);
     if (params.date && /^\d{4}-\d{2}-\d{2}$/.test(params.date)) {
       setMonthDay(params.date);
+      setMonthAll(false);
       setCalendarMonth(null);
     }
   }
@@ -152,17 +165,24 @@ export function UpcomingScreen({ view, setStoredView }: {
     if (params.view === 'month') setStoredView('month');
   }, [link, params.view, setStoredView]);
 
-  const shownMonth = calendarMonth ?? (monthDay ? monthDay.slice(0, 7) : now.toPlainYearMonth().toString());
+  // Another month opens on its first day with something on it. Picked once, so finishing a task never turns the day.
   const showMonth = useCallback((next: Temporal.PlainYearMonth) => {
+    const first = next.toPlainDate({ day: 1 });
+    const busy = planDays(tasks, first, next.toPlainDate({ day: next.daysInMonth }), todayKey, nextOccurrence);
     setCalendarMonth(next.toString());
     setMonthDay(null);
-  }, []);
-  // A month tapped in the year view opens in the calendar, with no day picked.
+    setOpenedDay([...busy.keys()].sort()[0] ?? null);
+  }, [tasks, todayKey]);
+  const pickMonthDay = useCallback((day: string | null) => {
+    if (!day) setCalendarMonth(shownMonth);
+    setMonthDay(day);
+    setMonthAll(!day);
+  }, [shownMonth]);
   const openMonth = useCallback((year: number, month: number) => {
-    setCalendarMonth(Temporal.PlainYearMonth.from({ year, month }).toString());
-    setMonthDay(null);
+    showMonth(Temporal.PlainYearMonth.from({ year, month }));
+    setMonthAll(false);
     setView('month');
-  }, [setView]);
+  }, [setView, showMonth]);
 
   const overdue = useMemo(
     () => withoutNestedSubtasks(
@@ -223,12 +243,17 @@ export function UpcomingScreen({ view, setStoredView }: {
   const selected = picked && week.some((date) => date.toString() === picked) ? picked : null;
 
   const showToday = weekOffset !== 0 || (selected !== null && selected !== todayKey);
-  // At large text the range and 주간 비교 do not fit side by side.
-  const compareBelow = width / Math.max(1, fontScale) < 260;
-  const compactWeek = width / Math.max(1, fontScale) < (showToday ? 385 : 345);
   const weekLabel = weekRangeLabel(week, now);
-  const shortWeek = `${weekStartDay.month}/${weekStartDay.day}–${weekLastDay.month}/${weekLastDay.day}`;
+  const otherYear = weekStartDay.year !== now.year;
+  const roomForText = width / Math.max(1, fontScale);
+  const compactWeek = roomForText < (otherYear ? 400 : showToday ? 350 : 330);
+  // At large text the range and 오늘 do not fit side by side.
+  const todayBelow = roomForText < (otherYear ? 330 : 260);
 
+  const laterFrom = now.add({ days: LIST_DAYS }).toString();
+  const laterDays = selected ? EMPTY_BEYOND_WEEK : beyondWeek.filter((day) => day.key >= laterFrom);
+  const laterLabel = laterDays.length ? `${Number(laterDays[0].key.slice(5, 7))}월 ${Number(laterDays[0].key.slice(8))}일 이후` : '';
+  const laterCount = laterDays.reduce((total, day) => total + day.real.length, 0);
   const plannerDays = useMemo(() => {
     if (view !== 'week') return EMPTY_BEYOND_WEEK;
     return selected
@@ -241,9 +266,9 @@ export function UpcomingScreen({ view, setStoredView }: {
             const entry = weekMap.get(key) ?? { real: [], previews: [] };
             return { key, ...entry };
           }),
-        ...beyondWeek,
+        ...(laterOpen ? beyondWeek : beyondWeek.filter((day) => day.key < laterFrom)),
       ];
-  }, [view, selected, weekMap, week, weekOffset, now, beyondWeek]);
+  }, [view, selected, weekMap, week, weekOffset, now, beyondWeek, laterOpen, laterFrom]);
 
   const weekVisibleTasks = useMemo(() => {
     if (view !== 'week') return [];
@@ -271,10 +296,10 @@ export function UpcomingScreen({ view, setStoredView }: {
 
   const monthListed = useMemo(() => {
     if (view !== 'month') return [];
-    const keys = [...monthDays.keys()].filter((key) => !monthDay || key === monthDay).sort();
-    if (monthDay && !monthDays.has(monthDay)) keys.push(monthDay);
+    const keys = [...monthDays.keys()].filter((key) => !shownDay || key === shownDay).sort();
+    if (shownDay && !monthDays.has(shownDay)) keys.push(shownDay);
     return keys;
-  }, [view, monthDays, monthDay]);
+  }, [view, monthDays, shownDay]);
 
   const monthVisibleTasks = useMemo(() => {
     if (view !== 'month') return [];
@@ -290,15 +315,22 @@ export function UpcomingScreen({ view, setStoredView }: {
     return unique;
   }, [view, monthListed, monthDays]);
 
-  const activeVisibleTasks = view === 'week' ? weekVisibleTasks : view === 'month' ? monthVisibleTasks : [];
+  const activeVisibleTasks = view === 'week' ? weekVisibleTasks : view === 'month' ? monthVisibleTasks : EMPTY_TASKS;
   useAssistantSource(isFocused, {
     screen: 'upcoming', date: (view === 'week' ? picked : view === 'month' ? monthDay : null) ?? undefined,
     view: view === 'week' ? '주 ' + weekStartDay.toString() + ' ~ ' + weekLastDay.toString()
       : view === 'month' ? '월 ' + shownMonth : '연 ' + (yearShown ?? now.year),
     taskIds: [...(selection.selectedIds ?? [])], taskRows: activeVisibleTasks.slice(0, 80).map(taskIdOf),
   });
+  // A fold, another day or week, or a change of the task itself takes rows away: what is not a row is not selected.
+  // Before the screen is drawn, so no press falls between the two.
+  const keepOnly = selection.keepOnly;
+  useLayoutEffect(() => {
+    if (selecting) keepOnly(activeVisibleTasks);
+  }, [selecting, activeVisibleTasks, keepOnly]);
   const canSelect = selecting || (
-    view !== 'year' && (activeVisibleTasks.length > 0 || (view === 'week' && weekOffset === 0 && !selected && overdue.length > 0))
+    view === 'month' && !monthDay ? [...monthDays.values()].some((day) => day.real.length > 0)
+      : activeVisibleTasks.length > 0 || (view === 'week' && weekOffset === 0 && !selected && overdue.length > 0)
   );
 
   const anySheetOpen = !!sheets.scheduling || !!sheets.menu || showPlanDay || menuOpen || comparing;
@@ -475,24 +507,21 @@ export function UpcomingScreen({ view, setStoredView }: {
     setPicked(targetKey);
   }, [selected, now, prefs.startOfWeek]);
 
-  const jumpToToday = useCallback(() => {
+  const jumpToToday = () => {
     haptic.tap();
     if (view === 'week') {
-      if (weekOffset !== 0 || selected !== null) clearSelection();
       setPicked(null);
       setWeekOffset(0);
       listScroll.current?.scrollTo({ y: 0, animated: true });
     } else if (view === 'month') {
-      const currentMonth = now.toPlainYearMonth().toString();
-      if (shownMonth !== currentMonth || monthDay !== todayKey) clearSelection();
-      setCalendarMonth(currentMonth);
-      setMonthDay(todayKey);
+      setCalendarMonth(now.toPlainYearMonth().toString());
+      pickMonthDay(todayKey);
       monthScroll.current?.scrollTo({ y: 0, animated: true });
     } else {
       setYearShown(now.year);
       yearScroll.current?.scrollTo({ y: 0, animated: true });
     }
-  }, [view, weekOffset, selected, clearSelection, now, shownMonth, monthDay, todayKey]);
+  };
 
   const canPasteTasks = clipboard?.kind === 'tasks' && clipboard.items.length > 0;
   const pasteTargetIso = view === 'month'
@@ -516,80 +545,44 @@ export function UpcomingScreen({ view, setStoredView }: {
     <PasteBanner accept="tasks" inView={view === 'week'} locationLabel={pasteLoc} onPaste={handlePaste} />
   ) : null;
 
-  const compareButton = !selecting && !isLoading ? (
-    <Pressable accessibilityRole="button" accessibilityLabel="주간 비교" hitSlop={{ top: 6, bottom: 6 }}
-      accessibilityHint="요일별 남은 일정과 예상 시간을 비교하고 원하는 날짜로 이동해요."
-      onPress={() => { haptic.tap(); setComparing(true); }}
-      style={({ pressed }) => [styles.compare, compareBelow && styles.compareBelow, { backgroundColor: colors.accentSoft, opacity: pressed ? 0.6 : 1 }]}>
-      <Icon name="bar-chart-2" color={colors.accentText} size={14} />
-      <Txt variant="caption" tone="accent" style={{ fontWeight: '700' }}>주간 비교</Txt>
+  const moveWeek = (to: (from: number) => number) => {
+    haptic.tap();
+    setPicked(null);
+    setWeekOffset(to);
+  };
+  const weekToday = showToday ? (
+    <Pressable
+      accessibilityRole="button" accessibilityLabel="이번 주로 돌아가기" hitSlop={8}
+      onPress={jumpToToday}
+      style={({ pressed }) => [styles.today, pressed && { backgroundColor: colors.surfaceMuted }]}>
+      <Txt variant="smallStrong" tone="accent">오늘</Txt>
     </Pressable>
   ) : null;
-
   // In a short split-screen window these scroll away with the list, which the keyboard would otherwise leave no room.
   const weekControls = view === 'week' ? (
-    <>
+    <SectionCard style={styles.calendarCard}>
       <View style={styles.weekNav}>
-        <IconButton
-          name="chevron-left" label="이전 주" size={18} color={colors.textMuted}
-          onPress={() => {
-            haptic.tap();
-            setPicked(null);
-            setWeekOffset((w) => w - 1);
-          }}
-          style={{ width: 40, height: 44 }} />
-        <Txt variant="smallStrong" tabular numberOfLines={2} adjustsFontSizeToFit
-          accessibilityLabel={weekLabel} style={{ flex: 1, textAlign: 'center' }}>
-          {weekStartDay.year !== now.year || weekLastDay.year !== now.year
-            ? `${weekStartDay.year}. ${shortWeek}`
-            : compactWeek ? shortWeek : weekLabel}
+        <View style={styles.weekSide}>
+          <IconButton name="chevron-left" label="이전 주" color={colors.text} onPress={() => moveWeek((w) => w - 1)} />
+        </View>
+        <Txt variant="bodyStrong" tabular numberOfLines={todayBelow ? 2 : 1} accessibilityLabel={weekLabel} style={{ flexShrink: 1, textAlign: 'center' }}>
+          {compactWeek
+            ? `${otherYear ? weekStartDay.year + '. ' : ''}${weekStartDay.month}/${weekStartDay.day} ~ ${weekLastDay.month}/${weekLastDay.day}`
+            : weekLabel.replace(/~ \d+년 /, '~ ')}
         </Txt>
-        {compareBelow ? null : compareButton}
-        {showToday ? (
-          <Pressable
-            accessibilityRole="button" accessibilityLabel="이번 주로 돌아가기" hitSlop={8}
-            onPress={() => {
-              haptic.tap();
-              setPicked(null);
-              setWeekOffset(0);
-            }}
-            style={({ pressed }) => [styles.todayPill, { borderColor: colors.border, opacity: pressed ? 0.6 : 1 }]}>
-            <Txt variant="caption" tone="accent" style={{ fontWeight: '700' }}>오늘</Txt>
-          </Pressable>
-        ) : null}
-        <IconButton
-          name="chevron-right" label="다음 주" size={18} color={colors.textMuted}
-          onPress={() => {
-            haptic.tap();
-            setPicked(null);
-            setWeekOffset((w) => w + 1);
-          }}
-          style={{ width: 40, height: 44 }} />
+        <View style={[styles.weekSide, { justifyContent: 'flex-end' }]}>
+          {todayBelow ? null : weekToday}
+          <IconButton name="chevron-right" label="다음 주" color={colors.text} onPress={() => moveWeek((w) => w + 1)} />
+        </View>
       </View>
-
-      {compareBelow ? compareButton : null}
+      {todayBelow ? weekToday : null}
       <GestureDetector gesture={swipeWeek}>
-        <View collapsable={false} style={styles.week}>
-          <DateStrip days={week} selected={selected} today={todayKey} dots={weekDots}
+        <View collapsable={false}>
+          <DateStrip flat days={week} selected={selected} today={todayKey} dots={weekDots}
             onSelect={(day) => setPicked(day.toString() === selected ? null : day.toString())} />
         </View>
       </GestureDetector>
-
-      {selected ? (
-        <View style={styles.filterBar}>
-          <View style={{ flex: 1 }} />
-          <Pressable
-            accessibilityRole="button" accessibilityLabel="주간 전체 보기" hitSlop={10}
-            onPress={() => {
-              haptic.tap();
-              setPicked(null);
-            }}
-            style={({ pressed }) => [styles.clearDay, pressed && { opacity: 0.6 }]}>
-            <Txt variant="smallStrong" tone="accent">전체 보기</Txt>
-          </Pressable>
-        </View>
-      ) : null}
-    </>
+    </SectionCard>
   ) : null;
 
   return (
@@ -600,7 +593,6 @@ export function UpcomingScreen({ view, setStoredView }: {
           <View style={styles.headerActions}>
             <AssistantButton />
             {!selecting ? <QuickAddHeaderButton /> : null}
-            <IconButton name="search" label="검색" onPress={() => router.push('/search')} color={colors.textMuted} />
             <IconButton
               name="more-horizontal" label="더 보기"
               onPress={() => {
@@ -608,16 +600,15 @@ export function UpcomingScreen({ view, setStoredView }: {
                 setMenuOpen(true);
               }}
               color={selecting ? colors.accentText : colors.textMuted} />
-            <IconButton name="settings" label="설정" onPress={() => router.push('/settings')} color={colors.textMuted} />
           </View>
         )} />
-      <View style={{ paddingHorizontal: CARD_INSET, paddingBottom: space.xs }}>
+      <View style={{ paddingHorizontal: CARD_INSET, paddingBottom: CARD_GAP }}>
         <Segmented<UpcomingView>
           value={view} onChange={setView}
           options={[
-            { value: 'week', label: '주', icon: 'list' },
-            { value: 'month', label: '월', icon: 'calendar' },
-            { value: 'year', label: '연', icon: 'grid' },
+            { value: 'week', label: '주' },
+            { value: 'month', label: '월' },
+            { value: 'year', label: '연' },
           ]} />
       </View>
       {view === 'year' ? (
@@ -628,8 +619,8 @@ export function UpcomingScreen({ view, setStoredView }: {
         <MonthView
           scrollRef={monthScroll} model={model} days={monthDays} listed={monthListed} visibleTasks={monthVisibleTasks}
           today={now} timeFormat={prefs.timeFormat}
-          month={shownMonth} onMonthChange={showMonth} selected={monthDay}
-          onSelect={setMonthDay} onAdd={addOn} refreshing={refreshing} onRefresh={refresh}
+          month={shownMonth} onMonthChange={showMonth} selected={monthDay} shown={shownDay}
+          onSelect={pickMonthDay} onAdd={addOn} refreshing={refreshing} onRefresh={refresh}
           keyboardActive={isFocused && view === 'month' && !anySheetOpen}
           onSchedule={sheets.setScheduling} onOpenMenu={sheets.setMenu} pasteBanner={pasteBanner} />
       ) : (
@@ -644,13 +635,14 @@ export function UpcomingScreen({ view, setStoredView }: {
                 ref={listScroll}
                 onScrollBeginDrag={closeActiveSwipe}
                 keyboardShouldPersistTaps="handled"
-                contentContainerStyle={{ paddingBottom: selecting ? 180 : FAB_CLEARANCE, flexGrow: 1 }}
+                contentContainerStyle={{ paddingBottom: selecting ? batchBarSpace : FAB_CLEARANCE, flexGrow: 1 }}
                 refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} colors={[colors.accent]} />}>
                 {shortWindow ? weekControls : null}
                 <View style={styles.cards}>
                 {weekOffset === 0 && !selected && overdue.length > 0 ? (
                   <SectionCard header={(
                     <OverdueBar
+                      plain
                       count={overdue.length} open={selecting || overdueOpen}
                       onToggle={selecting ? undefined : () => toggleTodayGroupFold('overdue-rows', todayKey)}
                       onSpread={() => setShowPlanDay(true)} spreadLabel="지난 할 일 여러 날로 나누기"
@@ -674,7 +666,6 @@ export function UpcomingScreen({ view, setStoredView }: {
                   const title = dayTitle(date, now);
                   const total = day.real.length + day.previews.length;
                   const canAdd = Temporal.PlainDate.compare(date, now) >= 0;
-                  const isPastDay = Temporal.PlainDate.compare(date, now) < 0;
                   if (total === 0 && selected) return <EmptyDay key={day.key} date={date} today={now} onAdd={addOn} />;
                   if (total === 0) {
                     if (canAdd) {
@@ -705,24 +696,8 @@ export function UpcomingScreen({ view, setStoredView }: {
                     <SectionCard
                       key={day.key}
                       header={(
-                        <View style={styles.dayCardHeader}>
-                          <Pressable
-                            accessibilityRole="button"
-                            accessibilityLabel={`${title}, 일정 ${total}개${selected === day.key ? ', 전체 보기' : ', 이 날만 보기'}`}
-                            onPress={() => focusDayInWeek(date)}
-                            style={({ pressed }) => [styles.dayCardTitleBtn, pressed && { opacity: 0.6 }]}>
-                            <Txt
-                              variant="section"
-                              tone={isPastDay ? 'danger' : date.equals(now) ? 'default' : 'muted'}
-                              numberOfLines={2}
-                              style={{ flexShrink: 1 }}>
-                              {title}
-                            </Txt>
-                            <Txt variant="meta" tone="faint" tabular>{total}</Txt>
-                          </Pressable>
-                          <DayEstimate entry={day} />
-                          {canAdd ? <AddButton date={date} onPress={() => addOn(date)} /> : null}
-                        </View>
+                        <DayHeader date={date} today={now} count={total} entry={selected ? day : undefined} onAdd={addOn}
+                          title={{ label: `${title}, 일정 ${total}개${selected === day.key ? ', 전체 보기' : ', 이 날만 보기'}`, onPress: () => focusDayInWeek(date) }} />
                       )}>
                       {day.real.length ? <TaskRows staticLayout model={model} tasks={day.real} hideDate focusedTaskId={weekCursor.focusedId} /> : null}
                       {day.real.length > 0 && day.previews.length > 0 ? <Divider inset={space.lg} /> : null}
@@ -732,6 +707,21 @@ export function UpcomingScreen({ view, setStoredView }: {
                     </SectionCard>
                   );
                 })}
+                {selected ? <WholeLine label="주간 전체 보기" onPress={() => setPicked(null)} /> : null}
+                {laterDays.length ? (
+                  <Pressable
+                    accessibilityRole="button" accessibilityLabel={`${laterLabel}${laterCount ? `, 할 일 ${laterCount}개` : ''}`}
+                    accessibilityState={{ expanded: laterOpen }}
+                    onPress={() => {
+                      haptic.tap();
+                      setLaterOpen(!laterOpen);
+                    }}
+                    style={({ pressed }) => [styles.later, pressed && { opacity: 0.6 }]}>
+                    <Txt variant="smallStrong" tone="muted" style={{ flex: 1 }}>{laterLabel}</Txt>
+                    {laterCount ? <Txt variant="small" tone="faint" tabular>{laterCount}</Txt> : null}
+                    <Icon name={laterOpen ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textFaint} />
+                  </Pressable>
+                ) : null}
                 </View>
               </ScrollView>
             </ScreenKeyboardAvoid>
@@ -751,41 +741,67 @@ export function UpcomingScreen({ view, setStoredView }: {
       </Sheet>
 
       <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)}>
-        {canPasteTasks && clipboard ? (
+        <PlainScroll style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false}>
+          {canPasteTasks && clipboard ? (
+            <Row
+              icon="clipboard"
+              label={`${clipboardSummaryLabel(clipboard)} 붙여넣기`}
+              detail={pasteLoc || undefined}
+              onPress={() => {
+                setMenuOpen(false);
+                handlePaste();
+              }} />
+          ) : null}
+          {canSelect ? (
+            <Row
+              icon="check-square" label={selecting ? '선택 취소' : '여러 개 선택'}
+              onPress={() => {
+                haptic.tap();
+                setMenuOpen(false);
+                if (selecting) {
+                  clearSelection();
+                  return;
+                }
+                // No day chosen: the whole month is what there is to select from.
+                if (view === 'month' && !monthDay) setMonthAll(true);
+                selection.enter();
+              }} />
+          ) : null}
+          {view === 'week' && !selecting && !isLoading ? (
+            <Row
+              icon="bar-chart-2" label="주간 비교"
+              onPress={() => {
+                haptic.tap();
+                setMenuOpen(false);
+                setComparing(true);
+              }} />
+          ) : null}
+          {/* While 지난 일 is on screen its own button does this. */}
+          {overdue.length > 0 && (view !== 'week' || weekOffset !== 0 || selected) ? (
+            <Row
+              icon="compass" label="여러 날로 나누기" detail={`지난 일 ${overdue.length}`}
+              onPress={() => {
+                haptic.tap();
+                setMenuOpen(false);
+                setShowPlanDay(true);
+              }} />
+          ) : null}
+          {/* The week's own 오늘 is always in view; the month's and the year's scroll away with the calendar. */}
+          {view !== 'week' || !showToday || shortWindow ? (
+            <Row
+              icon="calendar" label="오늘로 이동"
+              onPress={() => {
+                setMenuOpen(false);
+                jumpToToday();
+              }} />
+          ) : null}
           <Row
-            icon="clipboard"
-            label={`${clipboardSummaryLabel(clipboard)} 붙여넣기`}
-            detail={pasteLoc || undefined}
+            icon="search" label="검색"
             onPress={() => {
               setMenuOpen(false);
-              handlePaste();
+              router.push('/search');
             }} />
-        ) : null}
-        {canSelect ? (
-          <Row
-            icon="check-square" label={selecting ? '선택 취소' : '여러 개 선택'}
-            onPress={() => {
-              haptic.tap();
-              setMenuOpen(false);
-              if (selecting) clearSelection();
-              else selection.enter();
-            }} />
-        ) : null}
-        {overdue.length > 0 ? (
-          <Row
-            icon="compass" label="일정 정리"
-            onPress={() => {
-              haptic.tap();
-              setMenuOpen(false);
-              setShowPlanDay(true);
-            }} />
-        ) : null}
-        <Row
-          icon="calendar" label="오늘로 이동"
-          onPress={() => {
-            setMenuOpen(false);
-            jumpToToday();
-          }} />
+        </PlainScroll>
       </Sheet>
 
       <TaskListSheets sheets={sheets} />
@@ -805,6 +821,38 @@ function dayTitle(date: Temporal.PlainDate, now: Temporal.PlainDate): string {
   return label.endsWith('요일') ? `${label} · ${day}` : `${label} · ${day} (${weekdayName(date)})`;
 }
 
+/** `entry`: the hours of a day shown on its own. Beside each other the days are compared in 주간 비교. */
+function DayHeader({ date, today, count, entry, title, onAdd }: {
+  date: Temporal.PlainDate; today: Temporal.PlainDate; count: number;
+  entry?: { real: Task[]; previews: Task[] };
+  /** Makes the title a button. */
+  title?: { label: string; onPress: () => void };
+  onAdd: (date: Temporal.PlainDate) => void;
+}) {
+  const past = Temporal.PlainDate.compare(date, today) < 0;
+  const name = (
+    <>
+      <Txt variant="smallStrong" tone={past ? 'danger' : date.equals(today) ? 'default' : 'muted'} numberOfLines={2}
+        accessibilityRole={title ? undefined : 'header'} style={{ flexShrink: 1 }}>{dayTitle(date, today)}</Txt>
+      <Txt variant="meta" tone="faint" tabular>{count}</Txt>
+    </>
+  );
+  return (
+    <View style={styles.dayCardHeader}>
+      {title ? (
+        <Pressable accessibilityRole="button" accessibilityLabel={title.label} onPress={title.onPress}
+          style={({ pressed }) => [styles.dayCardTitleBtn, pressed && { opacity: 0.6 }]}>
+          {name}
+        </Pressable>
+      ) : <View style={styles.dayCardTitleBtn}>{name}</View>}
+      <View style={styles.dayCardEnd}>
+        {entry ? <DayEstimate entry={entry} /> : null}
+        {past ? null : <AddButton date={date} onPress={() => onAdd(date)} />}
+      </View>
+    </View>
+  );
+}
+
 /** The same `+` as Today's group headings. */
 function AddButton({ date, onPress }: { date: Temporal.PlainDate; onPress: () => void }) {
   const { colors } = useTheme();
@@ -817,6 +865,21 @@ function AddButton({ date, onPress }: { date: Temporal.PlainDate; onPress: () =>
       }}
       style={({ pressed }) => [styles.addBtn, pressed && { backgroundColor: colors.surfaceMuted, opacity: 0.85 }]}>
       <Icon name="plus" size={16} color={colors.textFaint} />
+    </Pressable>
+  );
+}
+
+/** Under a day shown on its own: back to every day of the week or month. */
+function WholeLine({ label, onPress }: { label: string; onPress: () => void }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      onPress={() => {
+        haptic.tap();
+        onPress();
+      }}
+      style={({ pressed }) => [styles.whole, pressed && { opacity: 0.6 }]}>
+      <Txt variant="smallStrong" tone="accent">{label}</Txt>
     </Pressable>
   );
 }
@@ -836,20 +899,22 @@ function EmptyDay({ date, today, onAdd }: {
 
 const styles = StyleSheet.create({
   headerActions: { flexDirection: 'row', alignItems: 'center' },
-  clearDay: { justifyContent: 'center', minHeight: 44 },
-  weekNav: { flexDirection: 'row', alignItems: 'center', gap: space.xs, paddingHorizontal: space.md, paddingBottom: 2 },
-  compareBelow: { alignSelf: 'center', marginBottom: space.xs },
-  compare: { flexDirection: 'row', alignItems: 'center', gap: 4, borderRadius: radius.md,
-    paddingHorizontal: space.sm, minHeight: 32 },
-  todayPill: { minWidth: 44, minHeight: 32, justifyContent: 'center', alignItems: 'center', paddingHorizontal: space.xs, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth },
-  week: { paddingBottom: space.sm },
-  filterBar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: CARD_INSET + space.lg, paddingBottom: space.xs },
-  cards: { gap: CARD_GAP, paddingTop: 2 },
-  calendarCard: { paddingHorizontal: space.xs, paddingVertical: space.xs },
-  dayCardHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.lg, minHeight: 38 },
-  dayCardTitleBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, minWidth: 0 },
+  // The same line as the calendar's own under 월, so nothing moves between the two.
+  weekNav: { flexDirection: 'row', alignItems: 'center', marginBottom: space.xs },
+  weekSide: { flex: 1, minWidth: 40, flexDirection: 'row', alignItems: 'center', gap: space.xs },
+  today: { minHeight: 36, paddingHorizontal: space.sm, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
+  cards: { gap: CARD_GAP },
+  calendarCard: { paddingHorizontal: space.xs, paddingVertical: space.xs, marginBottom: CARD_GAP },
+  // With large text the hours and + go under the name of the day.
+  dayCardHeader: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 6, paddingHorizontal: space.lg },
+  dayCardEnd: { flexDirection: 'row', alignItems: 'center', gap: 6, marginLeft: 'auto' },
+  dayCardTitleBtn: { flexGrow: 1, flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, minWidth: 0 },
   addBtn: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', marginRight: -space.sm },
-  monthBar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: CARD_INSET + space.lg, paddingBottom: CARD_GAP },
+  whole: { minHeight: 44, alignSelf: 'center', justifyContent: 'center', paddingHorizontal: space.lg },
+  later: {
+    flexDirection: 'row', alignItems: 'center', gap: space.xs, minHeight: 48,
+    paddingLeft: CARD_INSET + space.lg, paddingRight: CARD_INSET + space.lg,
+  },
   // A day with nothing on it: one quiet line on the canvas between the cards, no card of its own.
   freeDay: { flexDirection: 'row', alignItems: 'center', minHeight: 44, paddingLeft: CARD_INSET + space.lg, paddingRight: CARD_INSET + space.sm },
 });
@@ -859,7 +924,7 @@ const styles = StyleSheet.create({
  * days in danger red); swipe left/right to change months.
  */
 function MonthView({
-  scrollRef, model, days, listed, visibleTasks: monthVisibleTasks, today: now, timeFormat, month: monthKey, onMonthChange, selected, onSelect, onAdd,
+  scrollRef, model, days, listed, visibleTasks: monthVisibleTasks, today: now, timeFormat, month: monthKey, onMonthChange, selected, shown, onSelect, onAdd,
   refreshing, onRefresh, keyboardActive, onSchedule, onOpenMenu, pasteBanner,
 }: {
   scrollRef: RefObject<ScrollViewInstance | null>;
@@ -871,7 +936,8 @@ function MonthView({
   timeFormat: TimeFormat;
   /** The shown month, "YYYY-MM"; held by the screen so the year view can open a month here. */
   month: string; onMonthChange: (month: Temporal.PlainYearMonth) => void;
-  selected: string | null; onSelect: (day: string | null) => void; onAdd: (date: Temporal.PlainDate) => void;
+  /** `selected` is the day the person chose, `shown` the one listed; null lists the month. */
+  selected: string | null; shown: string | null; onSelect: (day: string | null) => void; onAdd: (date: Temporal.PlainDate) => void;
   refreshing: boolean; onRefresh: () => void;
   keyboardActive: boolean;
   onSchedule: (task: Task) => void;
@@ -880,6 +946,7 @@ function MonthView({
 }) {
   const { colors } = useTheme();
   const selection = useTaskSelectionContext();
+  const batchBarSpace = useBatchBarSpace();
   const picked = useMemo(() => (selected ? Temporal.PlainDate.from(selected) : null), [selected]);
   const month = useMemo(() => Temporal.PlainYearMonth.from(monthKey), [monthKey]);
   const isCurrentMonth = month.equals(now.toPlainYearMonth());
@@ -888,7 +955,7 @@ function MonthView({
   const dayDots = useMemo(() => dotsForDays(days, now.toString()), [days, now]);
 
   const stepMonthDay = useCallback((delta: -1 | 1) => {
-    const base = picked ?? now;
+    const base = shown ? Temporal.PlainDate.from(shown) : now;
     const next = base.add({ days: delta });
     const nextMonth = next.toPlainYearMonth();
     if (nextMonth.toString() !== monthKey) {
@@ -896,7 +963,7 @@ function MonthView({
     }
     onSelect(next.toString());
     haptic.tap();
-  }, [monthKey, now, onMonthChange, onSelect, picked]);
+  }, [monthKey, now, onMonthChange, onSelect, shown]);
 
   const cursor = useListCursor(monthVisibleTasks, taskIdOf, {
     enabled: keyboardActive,
@@ -957,8 +1024,6 @@ function MonthView({
     onAfter: onAfterMonthKey,
   });
 
-  const title = (date: Temporal.PlainDate) => dayTitle(date, now);
-
   return (
     <>
     <ScreenKeyboardAvoid scroll={scrollRef}>
@@ -966,7 +1031,7 @@ function MonthView({
         ref={scrollRef}
         onScrollBeginDrag={closeActiveSwipe}
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ paddingBottom: selection?.selecting ? 180 : FAB_CLEARANCE, flexGrow: 1 }}
+        contentContainerStyle={{ paddingBottom: selection?.selecting ? batchBarSpace : FAB_CLEARANCE, flexGrow: 1 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} colors={[colors.accent]} />}>
         <SectionCard style={styles.calendarCard}>
           <MonthCalendar
@@ -980,20 +1045,6 @@ function MonthView({
               }
             }} />
         </SectionCard>
-        <View style={styles.monthBar}>
-          <View style={{ flex: 1 }} />
-          {picked ? (
-            <Pressable
-              accessibilityRole="button" accessibilityLabel={`${monthLabel} 전체 보기`} hitSlop={10}
-              onPress={() => {
-                haptic.tap();
-                onSelect(null);
-              }}
-              style={({ pressed }) => [styles.clearDay, pressed && { opacity: 0.6 }]}>
-              <Txt variant="smallStrong" tone="accent">전체 보기</Txt>
-            </Pressable>
-          ) : null}
-        </View>
         {pasteBanner}
         {listed.length === 0 ? (
           <EmptyTaskCard title={`${isCurrentMonth ? '이번 달' : monthLabel} 할 일이 없어요.`} />
@@ -1002,17 +1053,12 @@ function MonthView({
             {listed.map((key) => {
               const date = Temporal.PlainDate.from(key);
               const entry = days.get(key) ?? { real: [], previews: [] };
-              const canAdd = Temporal.PlainDate.compare(date, now) >= 0;
               if (!entry.real.length && !entry.previews.length) return <EmptyDay key={key} date={date} today={now} onAdd={onAdd} />;
               return (
                 <SectionCard
-                  key={key} title={title(date)} count={entry.real.length + entry.previews.length}
-                  titleTone={Temporal.PlainDate.compare(date, now) < 0 ? 'danger' : undefined}
-                  action={(
-                    <>
-                      <DayEstimate entry={entry} />
-                      {canAdd ? <AddButton date={date} onPress={() => onAdd(date)} /> : null}
-                    </>
+                  key={key}
+                  header={(
+                    <DayHeader date={date} today={now} count={entry.real.length + entry.previews.length} entry={shown ? entry : undefined} onAdd={onAdd} />
                   )}>
                   {entry.real.length ? <TaskRows staticLayout model={model} tasks={entry.real} hideDate focusedTaskId={cursor.focusedId} /> : null}
                   {entry.real.length > 0 && entry.previews.length > 0 ? <Divider inset={space.lg} /> : null}
@@ -1022,6 +1068,7 @@ function MonthView({
                 </SectionCard>
               );
             })}
+            {shown ? <WholeLine label={`${monthLabel} 전체 보기`} onPress={() => onSelect(null)} /> : null}
           </View>
         )}
       </ScrollView>

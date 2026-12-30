@@ -23,6 +23,7 @@ node scripts/preview/run.mjs --shots scripts/preview/feedback-shots.mjs  # 스�
 node scripts/preview/run.mjs --shots scripts/preview/review-shots.mjs --only review-summary,review-summary-large  # 실수노트, long summary, 원문 and fix plan at normal and 320 dp large type
 node scripts/preview/run.mjs --shots scripts/preview/workout-shots.mjs  # 운동, eight tabs, timers, focused fields with simulated keyboard space
 node scripts/preview/run.mjs --shots scripts/preview/workout-register-shots.mjs --out scripts/preview/out/register/light  # 운동 추가: five in a row, default rest, kill, live, sizes
+node scripts/preview/run.mjs --shots scripts/preview/workout-calm-shots.mjs --out scripts/preview/out/workout-calm/light  # 운동 at rest: rows of each menu, what moved, 복제 and 삭제; also with --dark
 node scripts/preview/run.mjs --shots scripts/preview/workout-batch1-shots.mjs --out scripts/preview/out/batch1/light  # swap, records, finish and rest at 320/360 dp, normal and double text
 node scripts/preview/run.mjs --skip-build --dark --shots scripts/preview/workout-batch1-shots.mjs --out scripts/preview/out/batch1/dark
 node scripts/preview/run.mjs --skip-build --shots scripts/preview/workout-render-shots.mjs  # assert commit counts, interval cleanup and timestamp recovery
@@ -44,6 +45,7 @@ node scripts/preview/run.mjs --shots scripts/preview/calm-focus-shots.mjs  # 집
 node scripts/preview/run.mjs --shots scripts/preview/ai-routine-shots.mjs  # 에일리: break ideas, run lengths and an app per subject, applied and undone
 node scripts/preview/run.mjs --shots scripts/preview/resolution-shots.mjs  # 하루의 다짐: card, 오늘의 한 줄, 이번 주의 말, 깨달음 적기, drafts after a restart
 node scripts/preview/run.mjs --shots scripts/preview/voice-shots.mjs  # 말로 쓰기 in seven boxes at 360 and 320 dp large type, the notice, every message, undo
+node scripts/preview/run.mjs --shots scripts/preview/plan-calm-shots.mjs  # 예정 and 여러 날로 나누기: what stands there at rest, where the rest went, and each choice with its undo
 node scripts/preview/run.mjs --shots my-shots.mjs   # a different shot list (same format as shots.mjs)
 ```
 

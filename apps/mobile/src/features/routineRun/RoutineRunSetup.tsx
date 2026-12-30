@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 
 import { Button, Chip, Divider, Icon, Row, Segmented, Sheet, Txt } from '@/components/ui';
 import { useHabits } from '@/data/habits';
@@ -26,6 +26,8 @@ export interface RoutineRunSetupProps {
   onChange: (patch: RunSetup) => void;
   habitName?: string;
   excludeHabitId?: string;
+  /** False where the line that opens it already says 루틴 실행. */
+  heading?: boolean;
 }
 
 type RunMode = 'manual' | 'timer' | 'pomodoro';
@@ -118,8 +120,9 @@ export function draftToSubject(draft: SubjectDraft): { subject: PomodoroSubject 
  * How a habit behaves in a routine run: optional Android launch app, clear 3-way run mode
  * (직접 완료 · 타이머 · 뽀모도로), custom focus/rest durations, and interleaved multi-subject rotation.
  */
-export function RoutineRunSetup({ value, onChange, habitName, excludeHabitId }: RoutineRunSetupProps) {
+export function RoutineRunSetup({ value, onChange, habitName, excludeHabitId, heading = true }: RoutineRunSetupProps) {
   const { colors } = useTheme();
+  const { width, fontScale } = useWindowDimensions();
   const saved = routineDurations.useValue();
   const [activeSheet, setActiveSheet] = useState<ActiveSheet>(null);
   const [rotationExpanded, setRotationExpanded] = useState(false);
@@ -299,7 +302,7 @@ export function RoutineRunSetup({ value, onChange, habitName, excludeHabitId }: 
 
   return (
     <View style={{ gap: space.md }}>
-      <Txt variant="eyebrow" tone="muted" accessibilityRole="header">루틴 실행</Txt>
+      {heading ? <Txt variant="eyebrow" tone="muted" accessibilityRole="header">루틴 실행</Txt> : null}
 
       {showTopAppRow ? (
         <>
@@ -343,7 +346,7 @@ export function RoutineRunSetup({ value, onChange, habitName, excludeHabitId }: 
         </>
       ) : null}
 
-      <Segmented
+      <Segmented tall wrap={width / fontScale < 300}
         value={mode}
         onChange={handleModeChange}
         options={[

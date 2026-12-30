@@ -202,7 +202,7 @@ export function RoutineEditor(props: WorkoutEditorProps) {
 }
 
 function ReadyRoutine(props: WorkoutEditorProps & { readable: boolean }) {
-  const { owner, focused, plans, tips, logs, programs, close } = props;
+  const { owner, focused, plans, tips, logs, programs, close, manage } = props;
   const [edit] = useState(() => start(props, props.readable));
   const [discard, ask] = useState(false);
   const mounted = useRef(false);
@@ -217,7 +217,7 @@ function ReadyRoutine(props: WorkoutEditorProps & { readable: boolean }) {
   return <>
     <Editor initial={edit.initial} details={edit.details} links={edit.links} onRoutineEdit={edit.change}
       unfinished={edit.unfinished} onNewExercise={edit.newExercise}
-      {...{ focused, plans, tips, logs, journal }} view={programs.view}
+      {...{ focused, plans, tips, logs, journal }} manage={manage && { ...manage, remove: () => { edit.keep(); return manage.remove(); }, resumed: edit.resumed }} view={programs.view}
       openWeeks={name => programs.weeks(name)}
       persistTip={(name, text, prior) => accessWorkouts(owner, book => saveTip(book, name, text, prior)).then(() => {})}
       close={async () => { edit.keep(); close(); }}

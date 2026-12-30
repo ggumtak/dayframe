@@ -8,7 +8,7 @@ export default [
   { name: 'day-panel-narrow', path: overview, viewport: narrow },
   { name: 'effects', path: '/appearance' },
   { name: 'date-plan', path: '/inbox?scope=all&filter=undated&at=1', steps: [tap('날짜 정리')] },
-  { name: 'week-load', path: '/upcoming', steps: [tap('주간 비교')] },
+  { name: 'week-load', path: '/upcoming', steps: [tap('더 보기'), tap('주간 비교')] },
   { name: 'remaining', path: '/habits?remaining=1&at=1' },
   { name: 'start-small', path: '/focus' },
   { name: 'review-day', path: '/diary', steps: [tap('하루 돌아보기')] },

@@ -3,7 +3,7 @@ import { stepCopy } from '@/features/habitSteps/copy';
 import { HabitSteps } from '@/features/habitSteps/HabitSteps';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Platform, Pressable, type ScrollViewInstance, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
+import { Pressable, type ScrollViewInstance, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle } from 'react-native-svg';
@@ -12,15 +12,12 @@ import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { type DayMark, MonthCalendar } from '@/components/MonthCalendar';
 import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import {
-  Button, Card, Divider, EmptyState, Header, Icon, IconButton, Loading, Row, safeBack, Screen, SectionCard, Segmented, Sheet, Txt,
+  Button, Card, Divider, EmptyState, Header, Icon, IconButton, Loading, Row, safeBack, Screen, SectionCard, Sheet, Txt,
 } from '@/components/ui';
 import { requireHabitDay, useHabitActions, useHabitDetails, useHabitLogs, useHabits, useHabitStats } from '@/data/habits';
 import { HabitHistoryRetry } from '@/features/habits/HabitHistoryRetry';
 import { copyHabitsToClipboard } from '@/features/clipboard/itemClipboard';
-import { habitDaysLabel, habitDaysList } from '@/features/dayType/model';
-import { dayTypes } from '@/features/dayType/store';
 import { useDayTypeFreezes } from '@/features/dayType/useDayTypeFreezes';
-import { WAKE } from '@/features/habits/chain';
 import { checkInLabel, checkInMessage, habitDateLabel, nextCheckIn } from '@/features/habits/checkIn';
 import { habitLook, startDateLabel } from '@/features/habits/display';
 import { dayMet, dayTarget, logsByDate, periodProgress } from '@/features/habits/goal';
@@ -28,29 +25,27 @@ import { HabitAvatar } from '@/features/habits/HabitAvatar';
 import { HabitWeek, showHabitUndoToast } from '@/features/habits/HabitCard';
 import { changeHabitGoal } from '@/features/habits/habitGoalChange';
 import { type HabitLook, HabitLookPicker, QuoteField } from '@/features/habits/HabitLookPicker';
-import { getHabitMetaMap, HABIT_TIME_GROUPS, relinkUnarchivedHabit, setHabitMeta, useHabitMetaMap } from '@/features/habits/habitMeta';
+import {
+  GoalFields, goalLabel, HabitSettingFolds, type HabitSettingPart, SettingFold, SettingLine, useHabitSettingWords,
+} from '@/features/habits/HabitForm';
+import { getHabitMetaMap, relinkUnarchivedHabit, setHabitMeta, useHabitMetaMap } from '@/features/habits/habitMeta';
 import { Heatmap } from '@/features/habits/Heatmap';
 import { habitPriority } from '@/features/habits/priority';
 import { mergeQuotes } from '@/features/sync/bothTexts';
 import { priorityShortcut, taskA11yLabel } from '@/features/tasks/priority';
 import { PriorityMark } from '@/features/tasks/PriorityMark';
-import { PriorityPicker } from '@/features/tasks/PriorityPicker';
-import { habitTimeGroup } from '@/features/habits/layout';
-import { weekdaysLabel } from '@/features/habits/schedule';
 import { maxDayCount } from '@/features/habits/todayList';
-import { HabitDaysPicker, HabitWeekdaysPicker, StartCondition } from '@/features/habits/StartCondition';
 import { AssistantButton, useAssistantSource } from '@/features/ai/assistantSource';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useScreenContext, useScreenFocused } from '@/features/keyboard';
 import { useReminderOverrides } from '@/features/reminders/overrides';
-import { HabitReminderChips } from '@/features/reminders/ReminderChips';
+import { saveHabitReminder } from '@/features/reminders/ReminderChips';
 import { PracticeRow } from '@/features/growth/GrowthBridge';
 import { useFocusPrefs } from '@/features/focus/prefs';
-import { minutesLabel, normalizePomodoro } from '@/features/routineRun/durations';
 import type { LongBreakRule } from '@/features/routineRun/plan';
 import { HabitAppRows } from '@/features/appLink/AppLink';
-import { RoutineRunSetup } from '@/features/routineRun/RoutineRunSetup';
 import { routineRunsAvailable, startSingleRoutineRun } from '@/features/routineRun/run';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { onBack } from '@/lib/back';
 import { useLogicalTodayKey } from '@/lib/clock';
 import { deviceTimeZone, logicalToday, type PlainDate, Temporal } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
@@ -59,16 +54,16 @@ import type { HabitCadence, HabitLog, HabitLogStatus, Priority } from '@/lib/sha
 import { showToast } from '@/lib/toast';
 import { CARD_INSET, priorityTone, radius, space, type, useTheme } from '@/theme';
 
-const RING_SIZE = 48;
-const RING_STROKE = 3.5;
+const RING_SIZE = 64;
+const RING_STROKE = 4;
 const RING_THIN = 1.5;
 
 /** One compact stat column inside the top summary card. */
 function Stat({ label, value }: { label: string; value: string }) {
   return (
     <View style={styles.statCell} accessible accessibilityLabel={`${label} ${value}`}>
-      <Txt variant="heading" tabular numberOfLines={1}>{value}</Txt>
-      <Txt variant="meta" tone="faint" numberOfLines={1}>{label}</Txt>
+      <Txt variant="heading" tabular>{value}</Txt>
+      <Txt variant="meta" tone="faint">{label}</Txt>
     </View>
   );
 }
@@ -122,12 +117,23 @@ function DetailCheckInRing({
         )}
       </Svg>
       {done ? (
-        <Icon name="check" size={22} color={priority === 4 ? colors.accent : colors.onAccent} />
-      ) : target > 1 ? (
-        <Txt variant="smallStrong" tone="muted" tabular>{progress}/{target}</Txt>
+        <Icon name="check" size={28} color={priority === 4 ? colors.accent : colors.onAccent} />
       ) : (
-        <Icon name="plus" size={19} color={colors.textMuted} />
+        <Icon name="plus" size={24} color={colors.textMuted} />
       )}
+    </Pressable>
+  );
+}
+
+/** One of two equal quiet buttons. It also holds the other's label, unseen, so both are as wide and go on two lines together. */
+function Half({ label, beside, onPress }: { label: string; beside: string; onPress: () => void }) {
+  const { colors } = useTheme();
+  return (
+    <Pressable
+      accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
+      style={({ pressed }) => [styles.half, { backgroundColor: pressed ? colors.border : colors.surfaceMuted }]}>
+      <Txt variant="bodyStrong" style={{ textAlign: 'center' }}>{label}</Txt>
+      <View style={styles.beside}><Txt variant="bodyStrong">{beside}</Txt></View>
     </Pressable>
   );
 }
@@ -138,11 +144,10 @@ export default function HabitDetail() {
   const { colors } = useTheme();
   const { fontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const { custom: customDayKinds, hiddenBuiltins } = dayTypes.useValue();
   const prefs = usePersonalPrefs();
   const isFocused = useScreenFocused();
   useScreenContext('habit-detail', isFocused);
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, part } = useLocalSearchParams<{ id: string; part?: 'goal' | HabitSettingPart }>();
   const { data: habits, isLoading } = useHabits();
   useAssistantSource(isFocused, { screen: 'habitDetail', habitIds: [id], view: '습관 상세 · 제목과 아이콘 / 목표 / 반복 / 알림 / 기록' });
   const { data: logs } = useHabitLogs(id);
@@ -151,7 +156,10 @@ export default function HabitDetail() {
   const reminderOverrides = useReminderOverrides();
   const actions = useHabitActions();
   const habit = habits?.find((item) => item.id === id);
-  const [tab, setTab] = useState<'settings' | 'records'>('settings');
+  // The page is today's record and what came before; 습관 설정 lies over it. A link can open it on one of its parts.
+  // An archived habit has no such parts; what a link has to show there is 보관 해제, on the record.
+  const [chosen, setSettingUp] = useState<boolean | null>(null);
+  const settingUp = chosen ?? (!!part && !habit?.archived_at);
   const [name, setName] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
   // The look being edited in the sheet; null while the sheet is closed.
@@ -176,6 +184,22 @@ export default function HabitDetail() {
     setDraftTarget(habit.target_count);
     setSavingGoal(false);
   }
+
+  const linked = chosen === null && (part === 'days' || part === 'run');
+  const openSettings = (open: boolean) => {
+    setSettingUp(open);
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+  };
+  const leave = () => {
+    if (settingUp && !linked) openSettings(false);
+    else safeBack();
+  };
+  useEffect(() => (settingUp && !linked && isFocused ? onBack(() => {
+    setSettingUp(false);
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+    return true;
+  }) : undefined), [settingUp, linked, isFocused]);
+  const settingWords = useHabitSettingWords(habitMeta[id] ?? {}, id);
 
   const zoneDay = useLogicalTodayKey(prefs.dayStartHour, habit?.timezone);
   const day = useMemo(
@@ -346,7 +370,7 @@ export default function HabitDetail() {
         haptic.success();
         sayDone(`‘${targetHabit.name}’ 목표를 ${nextCadence === 'daily' ? '매일' : '매주'} ${nextTarget}회로 바꿨어요.`);
         if (mountedRef.current) {
-          router.replace({ pathname: '/habit/[id]', params: { id: result.id } });
+          router.replace({ pathname: '/habit/[id]', params: { id: result.id, part: 'goal' } });
         }
       } else if (mountedRef.current) {
         setDraftCadence(targetHabit.cadence);
@@ -368,7 +392,8 @@ export default function HabitDetail() {
         if (!event.repeat) setHabitMeta(habit.id, { priority: nextPriority });
         return true;
       }
-      if (matchesCombo(event, 'space') || matchesCombo(event, 'x')) {
+      // Not from 습관 설정, where today's record is out of sight.
+      if (!settingUp && (matchesCombo(event, 'space') || matchesCombo(event, 'x'))) {
         if (!event.repeat) toggle(day);
         return true;
       }
@@ -394,7 +419,7 @@ export default function HabitDetail() {
         return true;
       }
       if (matchesCombo(event, 'escape') || matchesCombo(event, 'backspace')) {
-        if (!event.repeat) safeBack();
+        if (!event.repeat) leave();
         return true;
       }
       return false;
@@ -494,8 +519,7 @@ export default function HabitDetail() {
             ? `이번 주 ${todayProgress}/${habit.target_count}회${weeklyGoalMet ? ' 달성' : ''}`
             : '오늘 기록 전';
 
-  const cadenceSummary = (weekly ? '매주' : '매일') + ` ${habit.target_count}회`
-    + (rate !== null && rate !== undefined ? ` · 달성률 ${Math.round(rate * 100)}%` : '');
+  const goal = goalLabel(habit.cadence, habit.target_count);
 
   const meta = habitMeta[habit.id];
   const priority = habitPriority(meta);
@@ -534,52 +558,33 @@ export default function HabitDetail() {
     );
   };
 
-  const knownIds = new Set((habits ?? []).map((item) => item.id));
-  const resolvedGroup = habitTimeGroup(habit.id, (key) => habitMeta[key], knownIds);
-  const groupLabel = HABIT_TIME_GROUPS.find((item) => item.key === resolvedGroup)?.label ?? '언제든';
-  const parentHabit = meta?.after && meta.after !== WAKE ? (habits ?? []).find((item) => item.id === meta.after) : undefined;
-  const pomodoro = meta?.pomodoro ? normalizePomodoro(meta.pomodoro) : null;
-  const runSummary = pomodoro
-    ? pomodoro.subjects && pomodoro.subjects.length >= 2
-      ? `${pomodoro.focus}/${pomodoro.rest} 번갈아 ${pomodoro.subjects.length}과목`
-      : `${pomodoro.focus}/${pomodoro.rest} 뽀모도로`
-    : meta?.minutes
-      ? minutesLabel(meta.minutes)
-      : '';
-  // On 설정 the 시간대 row right below already says the group.
-  const settingItems = [
-    meta?.after === WAKE ? '기상 후' : parentHabit ? `↳ ${parentHabit.name}` : '',
-    habitDaysList(meta?.days).length > 0 ? habitDaysLabel(meta?.days, customDayKinds, hiddenBuiltins) : '',
-    weekdaysLabel(meta?.weekdays, prefs.startOfWeek),
-    runSummary,
-    meta?.appLabel ?? '',
-  ].filter(Boolean);
-  const summaryItems = [groupLabel, ...settingItems];
   const goalMax = draftCadence === 'weekly' ? 7 : Math.max(20, habit.target_count);
   const goalDirty = draftCadence !== habit.cadence || draftTarget !== habit.target_count;
-  const canDecreaseGoal = draftTarget > 1 && !savingGoal;
-  const canIncreaseGoal = draftTarget < goalMax && !savingGoal;
 
   return (
     <Screen>
       <Header
         right={<AssistantButton />}
-        title={habit.name}
         wrapTitle={fontScale > 1.3}
-        titlePrefix={<PriorityMark priority={priority} />}
-        titleLabel={taskA11yLabel(`${habit.name}, 이름 바꾸기`, priority)}
-        onTitlePress={() => {
-          haptic.tap();
-          setName(habit.name);
-        }}
-        left={(
+        {...settingUp ? {
+          title: '습관 설정', subtitle: habit.name, wrapDate: true, left: <IconButton name="arrow-left" label="뒤로" onPress={leave} />,
+        } : {
+          title: habit.name,
+          titlePrefix: <PriorityMark priority={priority} />,
+          titleLabel: taskA11yLabel(`${habit.name}, 이름 바꾸기`, priority),
+          onTitlePress: () => {
+            haptic.tap();
+            setName(habit.name);
+          },
+          left: (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.xs }}>
             <IconButton name="arrow-left" label="뒤로" onPress={safeBack} />
             <Pressable accessibilityRole="button" accessibilityLabel="아이콘과 응원 문구 바꾸기" onPress={openLook} hitSlop={4}>
               <HabitAvatar name={habit.name} emoji={look.emoji} size={40} />
             </Pressable>
           </View>
-        )} />
+          ),
+        }} />
       <ScreenKeyboardAvoid scroll={scrollRef}>
         <ScrollView
           ref={scrollRef}
@@ -591,319 +596,171 @@ export default function HabitDetail() {
           }}
           keyboardShouldPersistTaps="handled">
           <HabitHistoryRetry details={singleDetails} />
-          {!habit.archived_at ? <PracticeRow day={todayIso} target={{ kind: 'habit', id: habit.id }} /> : null}
-          <Card style={{ gap: space.md }}>
-            {!habit.archived_at ? (
-              <>
-                <View style={styles.heroRow}>
-                  <View style={styles.heroText}>
-                    <Txt variant="bodyStrong" tone={todayDone ? 'accent' : 'default'} tabular numberOfLines={1}>
-                      {todayStatusHeadline}
-                    </Txt>
-                    {meta?.quote ? (
-                      <Txt variant="small" tone="muted">“{meta.quote}”</Txt>
-                    ) : null}
-                    <Txt variant="meta" tone="faint" tabular numberOfLines={2}>{cadenceSummary}</Txt>
-                  </View>
-                  <DetailCheckInRing priority={priority}
-                    progress={todayCount}
-                    target={dayTarget(habit)}
-                    done={todayDone}
-                    label={taskA11yLabel(checkInLabel(habit, todayDone, weeklyGoalMet), priority)}
-                    onPress={checkInToday}
-                    onLongPress={() => {
-                      haptic.medium();
-                      setDaySheetDate(day);
-                    }}
-                  />
-                </View>
-                {singleDetails.get(habit.id)?.logsMissing ? null : (
-                  <HabitWeek
-                    habit={habit} logs={logs ?? NO_LOGS} day={day} weekdays={meta?.weekdays} startOfWeek={prefs.startOfWeek}
-                    onAdjustDay={(date) => setDaySheetDate(Temporal.PlainDate.from(date))} />
-                )}
-                <View style={styles.heroActions}>
-                  <Pressable accessibilityRole="button" onPress={openFocus} style={({ pressed }) => [
-                    styles.heroAction, { borderColor: colors.control }, pressed && { backgroundColor: colors.surfaceMuted }]}>
-                    <Txt variant="smallStrong" tone="accent">집중 시작</Txt>
-                  </Pressable>
-                  <Pressable accessibilityRole="button"
+          {/* 습관 설정 only hides the record: a step being written there is still there when one comes back. */}
+          <View style={settingUp ? styles.hidden : styles.page}>
+            {!habit.archived_at ? <PracticeRow day={todayIso} target={{ kind: 'habit', id: habit.id }} /> : null}
+            <SectionCard flush>
+              {habit.archived_at ? (
+                <View style={styles.hero}>
+                  {meta?.quote ? <Txt variant="small" tone="muted">“{meta.quote}”</Txt> : null}
+                  <Button
+                    label="보관 해제" icon="rotate-ccw"
                     onPress={() => {
+                      haptic.success();
+                      const targetId = habit.id;
+                      const targetName = habit.name;
+                      const liveIds = new Set((habits ?? []).filter((item) => !item.archived_at).map((item) => item.id));
+                      relinkUnarchivedHabit(targetId, liveIds);
+                      actions.unarchive(targetId);
+                      showToast(`‘${targetName}’ 습관 보관을 해제했어요.`, {
+                        actionLabel: '실행 취소',
+                        onAction: () => {
+                          haptic.light();
+                          actions.archive(targetId);
+                        },
+                      });
+                      safeBack();
+                    }} />
+                </View>
+              ) : (
+                <View style={styles.hero}>
+                  <View style={styles.heroRow}>
+                    <View style={styles.heroText}>
+                      <Txt variant="heading" tone={todayDone ? 'accent' : 'default'} tabular>{todayStatusHeadline}</Txt>
+                      {rate !== null && rate !== undefined ? (
+                        <Txt variant="small" tone="muted" tabular>달성률 {Math.round(rate * 100)}%</Txt>
+                      ) : null}
+                      {meta?.quote ? <Txt variant="small" tone="muted">“{meta.quote}”</Txt> : null}
+                    </View>
+                    <DetailCheckInRing priority={priority}
+                      progress={todayCount}
+                      target={dayTarget(habit)}
+                      done={todayDone}
+                      label={taskA11yLabel(checkInLabel(habit, todayDone, weeklyGoalMet), priority)}
+                      onPress={checkInToday}
+                      onLongPress={() => {
+                        haptic.medium();
+                        setDaySheetDate(day);
+                      }}
+                    />
+                  </View>
+                  {singleDetails.get(habit.id)?.logsMissing ? null : (
+                    <HabitWeek
+                      habit={habit} logs={logs ?? NO_LOGS} day={day} weekdays={meta?.weekdays} startOfWeek={prefs.startOfWeek}
+                      onAdjustDay={(date) => setDaySheetDate(Temporal.PlainDate.from(date))} />
+                  )}
+                  <View style={styles.pair}>
+                    <Half label="집중 시작" beside="오늘 기록 바꾸기" onPress={openFocus} />
+                    <Half label="오늘 기록 바꾸기" beside="집중 시작" onPress={() => {
                       haptic.tap();
                       setDaySheetDate(day);
-                    }}
-                    style={({ pressed }) => [
-                      styles.heroAction, { borderColor: colors.control }, pressed && { backgroundColor: colors.surfaceMuted }]}>
-                    <Txt variant="smallStrong" tone="accent">오늘 기록 바꾸기</Txt>
-                  </Pressable>
-                </View>
-                <Divider />
-              </>
-            ) : meta?.quote ? (
-              <Txt variant="small" tone="muted">“{meta.quote}”</Txt>
-            ) : null}
-
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`현재 연속 ${stats?.current_streak ?? 0}${unit}, 최장 연속 ${stats?.longest_streak ?? 0}${unit}, 총 완료 ${totalCompleted}${unit}, 기록 보기`}
-              onPress={() => {
-                haptic.tap();
-                setTab('records');
-              }}
-              style={({ pressed }) => [styles.statsRow, pressed && { opacity: 0.6 }]}>
-              <Stat label="현재 연속" value={(stats?.current_streak ?? 0) + unit} />
-              <Stat label="최장 연속" value={(stats?.longest_streak ?? 0) + unit} />
-              <Stat label="총 완료" value={totalCompleted + unit} />
-            </Pressable>
-
-            {habit.archived_at ? null : tab === 'settings' ? (settingItems.length ? (
-              <Txt variant="small" tone="muted" numberOfLines={2}>{settingItems.join(' · ')}</Txt>
-            ) : null) : (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`습관 설정: ${summaryItems.join(', ')}`}
-                onPress={() => {
-                  haptic.tap();
-                  setTab('settings');
-                }}
-                style={({ pressed }) => [
-                  styles.summaryBar,
-                  {
-                    backgroundColor: pressed ? colors.border : colors.surfaceMuted,
-                  },
-                ]}>
-                <Icon name="sliders" size={13} color={colors.textMuted} />
-                <Txt variant="small" tone="muted" numberOfLines={1} style={{ flex: 1 }}>
-                  {summaryItems.join(' · ')}
-                </Txt>
-                <Icon name="chevron-right" size={14} color={colors.textFaint} />
-              </Pressable>
-            )}
-          </Card>
-
-          <Card><HabitSteps habit={habit} date={todayIso} full /></Card>
-          <Segmented
-            value={tab}
-            onChange={setTab}
-            options={[{ value: 'settings', label: '설정' }, { value: 'records', label: '기록' }]}
-          />
-
-          {tab === 'records' ? (
-            <>
-              <Card style={{ gap: space.md }}>
-                <Txt variant="eyebrow" tone="muted" accessibilityRole="header">최근 17주</Txt>
-                <Heatmap habit={habit} logs={logs ?? []} today={day} />
-              </Card>
-
-              <Card style={{ gap: space.sm }}>
-                <Txt variant="eyebrow" tone="muted" accessibilityRole="header">달력</Txt>
-                <MonthCalendar
-                  initial={day}
-                  today={day}
-                  marks={marks}
-                  min={Temporal.PlainDate.from(habit.start_date)}
-                  max={day}
-                  onSelect={handleDaySelect}
-                  onLongPress={(date) => setDaySheetDate(date)}
-                  onMonthChange={setShownMonth}
-                />
-                {monthFrozen.length > 0 || monthSkipped.length > 0 ? (
-                  <View style={{ gap: space.xs, paddingTop: space.xs }}>
-                    <Divider />
-                    <View style={styles.statusSummary}>
-                      {monthFrozen.map((iso) => {
-                        const parsed = Temporal.PlainDate.from(iso);
-                        return (
-                          <Pressable
-                            key={'f:' + iso}
-                            accessibilityRole="button"
-                            accessibilityLabel={`${parsed.month}월 ${parsed.day}일 쉬어감, 눌러서 바꾸기`}
-                            onPress={() => {
-                              haptic.tap();
-                              setDaySheetDate(parsed);
-                            }}
-                            style={[styles.statusTag, { borderColor: colors.border }]}>
-                            <Icon name="pause" size={11} color={colors.textFaint} />
-                            <Txt variant="meta" tone="muted" tabular>{parsed.month}/{parsed.day} 쉬어감</Txt>
-                          </Pressable>
-                        );
-                      })}
-                      {monthSkipped.map((iso) => {
-                        const parsed = Temporal.PlainDate.from(iso);
-                        return (
-                          <Pressable
-                            key={'s:' + iso}
-                            accessibilityRole="button"
-                            accessibilityLabel={`${parsed.month}월 ${parsed.day}일 건너뜀, 눌러서 바꾸기`}
-                            onPress={() => {
-                              haptic.tap();
-                              setDaySheetDate(parsed);
-                            }}
-                            style={[styles.statusTag, { borderColor: colors.border, borderStyle: 'dashed' }]}>
-                            <Icon name="minus" size={11} color={colors.textFaint} />
-                            <Txt variant="meta" tone="muted" tabular>{parsed.month}/{parsed.day} 건너뜀</Txt>
-                          </Pressable>
-                        );
-                      })}
-                    </View>
+                    }} />
                   </View>
-                ) : null}
-              </Card>
+                </View>
+              )}
+              <View style={styles.inset}><HabitAppRows habitId={habit.id} /></View>
+              <Divider inset={space.lg} />
+              <SettingLine
+                title="습관 설정" value={habit.archived_at ? goal : `${goal} · ${settingWords.summary}`} onPress={() => openSettings(true)} />
+            </SectionCard>
 
-              <Txt variant="meta" tone="faint" tabular style={{ paddingHorizontal: space.xs }}>
-                {(habit.cadence === 'daily' ? '매일' : '매주') + ` ${habit.target_count}회 · ${startDateLabel(habit.start_date, day.year)}`}
-              </Txt>
-            </>
-          ) : (
-            <>
-              {!habit.archived_at ? (
-                <>
-                  <Card style={{ gap: space.md }}>
-                    <PriorityPicker value={priority} onChange={priority => setHabitMeta(habit.id, { priority })} />
-                    <View style={{ gap: space.sm }}>
-                      <Txt variant="eyebrow" tone="muted" accessibilityRole="header">주기</Txt>
-                      <Segmented<HabitCadence>
-                        value={draftCadence}
-                        onChange={handleCadenceChange}
-                        options={[{ value: 'daily', label: '매일' }, { value: 'weekly', label: '매주' }]}
-                      />
-                    </View>
-                    <Divider />
-                    <View style={styles.targetRow}>
-                      <Txt variant="eyebrow" tone="muted" accessibilityRole="header" style={{ flex: 1 }}>목표</Txt>
-                      <View style={styles.targetControls}>
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel="목표 줄이기"
-                          accessibilityState={{ disabled: !canDecreaseGoal }}
-                          disabled={!canDecreaseGoal}
-                          hitSlop={8}
-                          onPress={() => {
-                            haptic.tap();
-                            setDraftTarget((current) => Math.max(1, current - 1));
-                          }}
-                          style={({ pressed }) => [
-                            styles.stepperBtn,
-                            {
-                              backgroundColor: colors.surfaceMuted,
-                              opacity: !canDecreaseGoal ? 0.35 : pressed ? 0.7 : 1,
-                            },
-                          ]}>
-                          <Icon name="minus" size={20} color={canDecreaseGoal ? colors.text : colors.textFaint} />
-                        </Pressable>
-                        <Txt variant="heading" tabular style={styles.targetValue} accessibilityLiveRegion="polite">
-                          {draftTarget}회
-                        </Txt>
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel="목표 늘리기"
-                          accessibilityState={{ disabled: !canIncreaseGoal }}
-                          disabled={!canIncreaseGoal}
-                          hitSlop={8}
-                          onPress={() => {
-                            haptic.tap();
-                            setDraftTarget((current) => Math.min(goalMax, current + 1));
-                          }}
-                          style={({ pressed }) => [
-                            styles.stepperBtn,
-                            {
-                              backgroundColor: colors.surfaceMuted,
-                              opacity: !canIncreaseGoal ? 0.35 : pressed ? 0.7 : 1,
-                            },
-                          ]}>
-                          <Icon name="plus" size={20} color={canIncreaseGoal ? colors.text : colors.textFaint} />
-                        </Pressable>
+            <Card><HabitSteps habit={habit} date={todayIso} full /></Card>
+
+            <SectionCard flush>
+              <View style={styles.record}>
+                <View style={styles.statsRow}>
+                  <Stat label="현재 연속" value={(stats?.current_streak ?? 0) + unit} />
+                  <Stat label="최장 연속" value={(stats?.longest_streak ?? 0) + unit} />
+                  <Stat label="총 완료" value={totalCompleted + unit} />
+                </View>
+                <Heatmap habit={habit} logs={logs ?? []} today={day} />
+              </View>
+              <SettingFold title="지난 기록 바꾸기" value={startDateLabel(habit.start_date, day.year)}>
+                <View style={{ gap: space.sm }}>
+                  <MonthCalendar
+                    initial={day}
+                    today={day}
+                    marks={marks}
+                    min={Temporal.PlainDate.from(habit.start_date)}
+                    max={day}
+                    onSelect={handleDaySelect}
+                    onLongPress={(date) => setDaySheetDate(date)}
+                    onMonthChange={setShownMonth}
+                  />
+                  {monthFrozen.length > 0 || monthSkipped.length > 0 ? (
+                    <View style={{ gap: space.xs, paddingTop: space.xs }}>
+                      <Divider />
+                      <View style={styles.statusSummary}>
+                        {monthFrozen.map((iso) => {
+                          const parsed = Temporal.PlainDate.from(iso);
+                          return (
+                            <Pressable
+                              key={'f:' + iso}
+                              accessibilityRole="button"
+                              accessibilityLabel={`${parsed.month}월 ${parsed.day}일 쉬어감, 눌러서 바꾸기`}
+                              onPress={() => {
+                                haptic.tap();
+                                setDaySheetDate(parsed);
+                              }}
+                              style={[styles.statusTag, { borderColor: colors.border }]}>
+                              <Icon name="pause" size={11} color={colors.textFaint} />
+                              <Txt variant="meta" tone="muted" tabular>{parsed.month}/{parsed.day} 쉬어감</Txt>
+                            </Pressable>
+                          );
+                        })}
+                        {monthSkipped.map((iso) => {
+                          const parsed = Temporal.PlainDate.from(iso);
+                          return (
+                            <Pressable
+                              key={'s:' + iso}
+                              accessibilityRole="button"
+                              accessibilityLabel={`${parsed.month}월 ${parsed.day}일 건너뜀, 눌러서 바꾸기`}
+                              onPress={() => {
+                                haptic.tap();
+                                setDaySheetDate(parsed);
+                              }}
+                              style={[styles.statusTag, { borderColor: colors.border, borderStyle: 'dashed' }]}>
+                              <Icon name="minus" size={11} color={colors.textFaint} />
+                              <Txt variant="meta" tone="muted" tabular>{parsed.month}/{parsed.day} 건너뜀</Txt>
+                            </Pressable>
+                          );
+                        })}
                       </View>
                     </View>
+                  ) : null}
+                </View>
+              </SettingFold>
+            </SectionCard>
+          </View>
+
+          {settingUp ? (
+            <>
+              {habit.archived_at ? null : (
+                <SectionCard flush>
+                  <SettingFold title="목표" value={goalLabel(draftCadence, draftTarget)} first startOpen={part === 'goal'} held={goalDirty || savingGoal}>
+                    <GoalFields
+                      cadence={draftCadence} target={draftTarget} max={goalMax} disabled={savingGoal}
+                      onCadence={handleCadenceChange} onTarget={setDraftTarget} />
                     {goalDirty ? (
                       <View style={styles.goalActions}>
-                        <Button
-                          label="취소"
-                          kind="ghost"
-                          disabled={savingGoal}
-                          onPress={resetGoalDraft}
-                          style={styles.goalActionBtn}
-                        />
-                        <Button
-                          label="적용"
-                          kind="primary"
-                          loading={savingGoal}
-                          onPress={applyGoal}
-                          style={styles.goalActionBtn}
-                        />
+                        <Button label="취소" kind="secondary" disabled={savingGoal} onPress={resetGoalDraft} style={{ flex: 1 }} />
+                        <Button label="적용" loading={savingGoal} onPress={applyGoal} style={{ flex: 1 }} />
                       </View>
                     ) : null}
-                  </Card>
-
-                  <Card style={{ gap: space.md }}>
-                    <HabitDaysPicker value={habitMeta[habit.id]?.days} onChange={(days) => setHabitMeta(habit.id, { days })} />
-                    <Divider />
-                    <HabitWeekdaysPicker
-                      value={habitMeta[habit.id]?.weekdays}
-                      days={habitMeta[habit.id]?.days}
-                      cadence={draftCadence}
-                      target={draftTarget}
-                      onChange={(weekdays) => setHabitMeta(habit.id, { weekdays })}
-                    />
-                  </Card>
-
-                  <Card style={{ gap: space.md }}>
-                    <StartCondition
-                      id={habit.id}
-                      time={habitMeta[habit.id]?.timeOfDay ?? 'anytime'}
-                      after={habitMeta[habit.id]?.after}
-                      days={habitMeta[habit.id]?.days}
-                      onChange={(timeOfDay, after) => setHabitMeta(habit.id, { timeOfDay, after })}
-                    />
-                  </Card>
-
-                  {Platform.OS === 'android' ? (
-                    <Card style={{ gap: space.sm }}>
-                      <Txt variant="eyebrow" tone="muted" accessibilityRole="header">알림</Txt>
-                      <HabitReminderChips habitId={habit.id} />
-                    </Card>
-                  ) : null}
-
-                  <Card style={{ gap: space.md }}>
-                    <RoutineRunSetup
-                      value={habitMeta[habit.id] ?? {}}
-                      habitName={habit.name}
-                      excludeHabitId={habit.id}
-                      onChange={({ app, appLabel, minutes, pomodoro: nextPomo }) =>
-                        setHabitMeta(habit.id, { app, appLabel, minutes, pomodoro: nextPomo })}
-                    />
-                  </Card>
-                </>
-              ) : null}
+                  </SettingFold>
+                  <HabitSettingFolds
+                    id={habit.id} name={habit.name} meta={meta ?? {}} cadence={draftCadence} target={draftTarget}
+                    reminder={reminderOverrides.habits[habit.id]} startOpen={linked ? part : undefined}
+                    onChange={(patch) => setHabitMeta(habit.id, patch)}
+                    onReminder={(time) => saveHabitReminder(habit.id, time)} />
+                </SectionCard>
+              )}
 
               <SectionCard flush>
-                <View style={styles.actionRows}>
-                  {habit.archived_at ? (
-                    <Row
-                      icon="rotate-ccw" label="보관 해제"
-                      onPress={() => {
-                        haptic.success();
-                        const targetId = habit.id;
-                        const targetName = habit.name;
-                        const liveIds = new Set((habits ?? []).filter((item) => !item.archived_at).map((item) => item.id));
-                        relinkUnarchivedHabit(targetId, liveIds);
-                        actions.unarchive(targetId);
-                        showToast(`‘${targetName}’ 습관 보관을 해제했어요.`, {
-                          actionLabel: '실행 취소',
-                          onAction: () => {
-                            haptic.light();
-                            actions.archive(targetId);
-                          },
-                        });
-                        safeBack();
-                      }} />
-                  ) : null}
-                  <HabitAppRows habitId={habit.id} />
+                <View style={styles.inset}>
                   <Row icon="smile" label="아이콘과 응원 문구" onPress={openLook} />
                   <Row
-                    icon="copy"
-                    label="습관 복사"
-                    detail="다른 시간대·날에 붙여넣기"
+                    icon="copy" label="습관 복사" detail="다른 시간대·날에 붙여넣기" detailBelow
                     onPress={() => copyHabitsToClipboard([habit], getHabitMetaMap(), (hid) => reminderOverrides.habits[hid] ?? null)}
                   />
                   {habit.archived_at ? null : (
@@ -927,12 +784,8 @@ export default function HabitDetail() {
                   <Row icon="trash-2" label="삭제" tone="danger" onPress={() => setConfirm(true)} />
                 </View>
               </SectionCard>
-
-              <Txt variant="meta" tone="faint" tabular style={{ paddingHorizontal: space.xs }}>
-                {(habit.cadence === 'daily' ? '매일' : '매주') + ` ${habit.target_count}회 · ${startDateLabel(habit.start_date, day.year)}`}
-              </Txt>
             </>
-          )}
+          ) : null}
         </ScrollView>
       </ScreenKeyboardAvoid>
 
@@ -1107,21 +960,22 @@ export default function HabitDetail() {
 }
 
 const styles = StyleSheet.create({
-  heroActions: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
-  heroAction: {
-    minHeight: 48, flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space.md,
-    borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.pill,
+  page: { gap: space.md },
+  hidden: { display: 'none' },
+  hero: { gap: space.lg, paddingHorizontal: space.lg, paddingTop: space.sm, paddingBottom: space.md },
+  pair: { flexDirection: 'row', flexWrap: 'wrap', gap: space.md },
+  half: {
+    flexGrow: 1, minHeight: 52, paddingHorizontal: space.xs, paddingVertical: space.sm, borderRadius: radius.md,
+    alignItems: 'center', justifyContent: 'center',
   },
+  beside: { height: 0, overflow: 'hidden', opacity: 0 },
+  inset: { paddingHorizontal: space.lg },
+  record: { gap: space.lg, paddingHorizontal: space.lg, paddingTop: space.sm, paddingBottom: space.sm },
   heroRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   heroText: { flex: 1, minWidth: 0, gap: 2 },
   ringBtn: { width: RING_SIZE, height: RING_SIZE, alignItems: 'center', justifyContent: 'center' },
-  statsRow: { flexDirection: 'row', gap: space.sm },
-  statCell: { flex: 1, gap: 2, minWidth: 0 },
-  summaryBar: {
-    flexDirection: 'row', alignItems: 'center', gap: space.sm,
-    paddingHorizontal: space.md, paddingVertical: 10, borderRadius: radius.md,
-  },
-  actionRows: { paddingHorizontal: space.lg },
+  statsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
+  statCell: { flexGrow: 1, gap: 2 },
   statusSummary: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingTop: space.xs },
   statusTag: {
     flexDirection: 'row', alignItems: 'center', gap: 4,
@@ -1134,9 +988,5 @@ const styles = StyleSheet.create({
   stepperBtn: {
     width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center',
   },
-  targetRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
-  targetControls: { flexDirection: 'row', alignItems: 'center', gap: space.md },
-  targetValue: { minWidth: 52, textAlign: 'center' },
-  goalActions: { flexDirection: 'row', gap: space.sm, paddingTop: space.xs },
-  goalActionBtn: { flex: 1, minHeight: 42 },
+  goalActions: { flexDirection: 'row', gap: space.md },
 });

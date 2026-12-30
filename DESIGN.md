@@ -65,19 +65,21 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
 ## Layout: app bars, cards, drawer (화면 구조)
 
 - **App bar** (`Header` in `components/ui.tsx`) uses one 52 dp line with a 20 dp bold title and optional date and
-  day type. The right side holds screen actions and ends with 설정 when space allows (on 할 일 it is in the drawer). 할 일 · 목록 · 예정 start with
+  day type. The right side holds screen actions and ends with 설정 when space allows (on 할 일, 목록 and 예정 it is in the drawer). 할 일 · 목록 · 예정 start with
   ☰ to open the drawer. Pushed screens start with a back arrow. On 할 일 the date opens the picker and `오늘`
   shows only on another day. The day type opens its picker and a long press opens the calendar of days.
   A sideways swipe on the bar moves one day and a swipe on 예정's week strip moves one week. ← / → moves a day and T returns to today.
-  The week strip is on 예정. The selected date has a filled circle, today has an outline when unselected, and
+  예정's week strip is a card with the month calendar's top line (`‹` range, `오늘` when away, `›`). The selected date has a filled circle, today has an outline when unselected, and
   solid, hollow and red dots indicate open tasks, repeat previews and overdue tasks. The month picker uses the same dots.
   Below 할 일's bar one line says how much of the whole day is done, habits shown as list rows included (`3/10 완료`, over `하루 한눈에 ›`, which it opens),
   `지난 일 2` while there is any, and has one named button for the other view (`시간표`, there `목록`). On wide tablets the
   timeline already sits beside the list and the button is gone. 습관 has
-  `전체 · 출근하는 날 · 쉬는 날` under ⋯ → 보기, a view filter that says so in one line above the list while it is on.
+  `할 날 보기` in ⋯, one tile that unfolds 전체 · 출근하는 날 · 쉬는 날, a view filter that says so in one line above the list while it is on.
 - **Navigation and capture**: the selected bottom tab has a tinted icon background and bold label. Segmented controls
-  give the current option a distinct surface. Quick add pairs each toolbar icon with a short label and shows the number
-  of tasks on the add button for multi-line entry. The 연속 switch applies only to the current sheet. 예정
+  give the current option a distinct surface. Quick add rests on four equal
+  places: 일정, 목록, 더 보기 and 추가. A tile shows its value and opens its choices above it; anything else that is set shows as a pill with ✕.
+  The add button carries the number of tasks for multi-line entry. 연속 추가 applies only to the current sheet. 검색 rests on recent searches
+  and three rows; all filters are in one sheet, one kind at a time. 예정
   uses a header + button to keep controls clear on short screens. The default bar shows 할 일 · 목록 · 예정 · 습관 · 집중 · 성장 · 운동 · 기록.
   At normal scale all eight fit at 360 and 412 dp. At 320 dp 목록 and 기록 move to 더. If labels or 44 dp wide targets
   no longer fit, 더 lists the overflow in the saved order. Hidden tabs stay hidden.
@@ -98,7 +100,7 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
 - **할 일** (route `index`, one day at a time, today on every start and after the day rolls over): one job, finishing the
   next thing. Under the summary line: `차례로 시작` (a run through the whole list) · 지난 일 when unfolded · one sortable
   list from edge to edge (habit rows share the same drag order) · then one quiet 48 dp line each, only while true:
-  `습관 5개 남음` (above or below, by setting; opens 습관), `읽을 책 153쪽까지` (`오늘 분량 완료` once read), `오늘 피드백` (in the evening, once written, on past
+  `습관 5개 남음` (above or below, by setting; opens 습관), `읽을 책 153쪽까지` (`오늘 분량 완료` once read), `오늘 돌아보기` (in the evening, once written, on past
   days, or asked for in 하루 한눈에; it unfolds the same autosaving field), `완료한 일 3개`. Text is 20, 16 and 13 only, rows are at least
   56 dp, and the + at the bottom right is the one filled button. Every open row has its check, its title and one grey line, and
   its own start button in one column at the right: ▶, or the word 시작 on the one row the day recommends
@@ -108,19 +110,22 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   **⋯ asks one thing, how the list looks**: three equal tiles for the views, three for 시간대 · 정렬 · 그룹 with what each is set to
   (one unfolds at a time), then 여러 개 선택 and 공유. **하루 한눈에 is the day as a whole**: how much is left, the next task with
   집중 시작, up to three equal counts that open their lists, then two to a line what fits the day: 오늘 정리 · 남은 일 내일로 (asks which part
-  while 시간대 is on) · 오늘 돌아보기 · 일기에 남기기 · 하루의 다짐 정하기 while none is chosen.
+  when the chosen 시간대 has tasks) · 오늘 돌아보기 · 일기에 남기기 · 하루의 다짐 정하기 while none is chosen and its
+  morning line is not on the list.
   검색 and 설정 are in the drawer, where habits stand is in 설정 → 할 일. A day ahead shows its habits faint and not checkable; a
   past day checks them in for that date. 출근 / 쉬는 날 of any date = what was set for it, else the usual week (설정 → 할 일 ·
   시간 기준 → 출근하는 요일), else 월–금 출근 (`dayKindOn`). Grouped views get one card per group, plus 핵심 and 저녁 cards. Selection hides the habits and 완료 cards.
   목록, 예정 (one card per day with tasks; empty days are one quiet line between cards), 검색, 완료한 일 and 설정 follow
   the same canvas and cards. The habit circles wrap into more rows with a count of hidden habits and an explicit
   expand or collapse button. 기록 한눈에 보기 shows achieved counts above the daily bars.
-- **집중** does one thing: one session. Before a start it holds the four named modes, the clock (its one sheet has the
-  length, the sets and the breaks), a grey line that says what the next press runs, the last three lengths used, one line for
+- **집중** does one thing: one session. Before a start it holds the four named modes, the clock (its one sheet has
+  the length, and two boxes, 반복 횟수 and 휴식, that open in place), a grey line that says what the next press runs, the last three lengths used, one line for
   what it is for, 집중 시작, and today's time. While it runs there is ⋯, what it is for, 일시정지, `+5분` and 완료; 취소 takes the
   place of `+5분` while paused. At most 16 pressable things before a start and 5 while it runs, the box and subtasks of a
   linked task aside, in 20, 16 and 13 only beside the clock (`calm-focus-shots.mjs` counts both). Suggestions wait in
   the sheet of `무엇에 집중할까요?` and never link themselves. The daily goal, the week and the records are on 집중 기록.
+  While it runs ⋯ holds what changes this session and four places; the rest is in 집중 설정. 명상 has the same shape: clock, three lengths,
+  할 일·습관, 소리, start.
 - **성장** starts with a seed and one name. The branch uses the chosen accent and a fixed leaf layout. Rest days
   leave it intact. Resume from the last written cue, see one weekly commitment and compare dated records under
   처음과 지금. Keep measurements neutral. Linked practice details stay local to the app's views. The calendar
@@ -146,12 +151,14 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   a place with a name: press a finished set for its kind and RPE, 오늘 컨디션 is in 운동 마치기, and a long text is one line named after what
   it holds (`비고 · 지난번 메모`) that opens with a press and folds again with the next rest.
   Home shows the next routine once, in its own card with all its exercises and 시작. The list below skips it and keeps
-  the saved numbers. 자유 운동 · 프로그램 · 최고 무게 are three equal outlined keys. Rows carry a name and one line of counts, not exercise names.
+  the saved numbers. `자유 운동 시작` is a text key under 시작. 프로그램, 최고 무게, 순서 바꾸기 and 전체 루틴 are named rows with their value in one card
+  after the list. A routine is copied or deleted at the end of its page, a record deleted there too. Rows carry a name and one line of counts, not exercise names.
   Only a past 자유 운동 also shows its first exercises, because they all have the same name.
   A folded exercise is one name (up to two lines) and one line: sets done and the next target, or the result when finished.
   한 줄 메모 shows on it once a set is done or a line is written. The whole title folds and opens the card, so a stray press never swaps an exercise.
-  ⋮ opens beside the button and includes 교체, 메모 기록 and 팁 편집.
-  An open exercise reads note → sets → `세트 추가 · 최근 기록 · 교체 · 모두 완료` → 한 줄 메모. 모두 완료 is on the current exercise only and asks first. The 비고 shows whole, each week on its own
+  ⋮ opens beside the button and holds at most seven rows: 운동 바꾸기, 휴식 타이머, 모두 완료, then 흐름 · 메모 · 팁, 세트 정리 and 묶음 운동 as pages of
+  the same menu, 운동 삭제 last. In a running workout only an open exercise has it.
+  An open exercise reads note → sets → `세트 추가 · 최근 기록` → 한 줄 메모. 모두 완료 is in ⋮ of the current exercise only and asks first. The 비고 shows whole, each week on its own
   line (`notes.ts`), because the app does not know which week it is and must not guess. Weeks that share a plan (`1·4주`) stay together, and a line that can
   be read in two ways stays whole. Past six lines, or with a 팁 or 지난번 메모 over two, the text folds behind a press. Text is never cut without that press. The routine editor puts 비고, 팁 and 대체 운동 below the sets.
   Sets are a grid: 세트 · 지난번 · kg · 회 · 완료. 지난번 stays put while typing, and has an accent outline when a press fills in different numbers.
@@ -164,7 +171,7 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   added with 되돌리기 in its title row, so nothing below moves down under a second press, and closes only on ✕ or Back. A new exercise has 3 sets and the 기본 휴식, a known one the sets and rest of last time (shown at
   the right of its row). The 기본 휴식 stands under the label of the rest, and changes only on `n초를 기본으로 저장`, which shows when the rest differs. It never touches exercises already there.
   A half-typed exercise stays, and the 운동 추가 key shows its name. A folded exercise in the routine editor shows its sets and rest.
-  Starting asks nothing: 오늘 컨디션 is a line above the first card (`기록하기` · `수정하기`) and in 운동 마치기. Edit a session line in 운동 기록.
+  Starting asks nothing: 오늘 컨디션 is a line above the first card until it is written, then only in 운동 마치기. Edit a session line in 운동 기록.
   최근 기록 opens up to three dates, kg×회, gaps and memos.
   A swap leaves checked sets and their memo under the performed name. The picker previews the replacement
   and offers 지난 값 사용. While typing, the rest is one row with the same three controls.
@@ -182,26 +189,35 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   local 화면 찾기 and the prompt. Recent conversations and a two-column grid of tools follow. The composer
   shows the source and a one-request writing attachment. Edits have selectable previews and deletes have a separate confirmation.
 - **기록** uses a fixed `관찰일기 · 실수노트 · 우정잉 일기` strip. 모아보기 opens 깨달음 or 버킷리스트.
-  관찰일기 puts the current time first on its writing toolbar; the other keys say what they write or do (`->` · `새줄 ->` · `목록` · `내리기`). Every date on the records screens is written `12월 18일 (금)`, with the year only from another year and the weekday left out where it is tight. `AI랑 읽기` sits beside 하루 돌아보기 as the same outline pill, text only. An empty page offers `AI 주제 받기` under its grey words until the first letter. 깨달음 can show one 다짐 at the start of the scrollable 할 일 list across time filters.
+  관찰일기 at rest has one filled button, `10:00 기록 남기기`. The writing keys (time, `->`, `줄바꿈 ->`, `목록`, `내리기`) come with the cursor, in a bar that
+  keeps its height and shows the live count. Search, topics and AI랑 읽기 are in ⋯. Two empty days or more are one line that opens. Every date on the records screens is written `12월 18일 (금)`, with the year only from another year and the weekday left out where it is tight. An empty page offers `AI 주제 받기` under its grey words until the first letter. 깨달음 can show one 다짐 at the start of the scrollable 할 일 list across time filters.
   버킷리스트 uses the 기록 app bar and keeps wishes in the chosen order. 우정잉 일기 replaces the original editor with a black
   cover (`redaction`) and light writing (`onRedaction`). Only saved rewrites appear in search and count in the last
   seven days. 우정잉 일기는 하루에 여러 편을 쓴 순서대로 보여 주며, 원문은 글마다 그 자리에서 열고 날짜나 화면을 벗어나면 다시 가린다.
   고마웠던 건은 짧은 질문을 곁들이고, 오늘의 행복 기준은 글 수와 별개로 날짜마다 한 줄을 자동 저장한다.
   실수노트 links to the most recent unfinished review from the previous eight weeks.
   이번 주 메모 belongs to the selected Sun–Sat week, 지난 메모 folds earlier notes, and AI summaries expand beyond two lines independently of 원문.
-- **모든 기록 검색** (`features/records`): one link row at the top of 검색 (it carries the words over) and a row in 모아보기. Results are grouped by kind, four rows first;
+- **모든 기록 검색** (`features/records`): one row in 검색, above the results while searching (it carries the words over) and a row in 모아보기. Results are grouped by kind, four rows first;
   a result opens the exact entry with a back arrow to the same words. 우정잉 일기 shows saved rewrites only, never originals. Nothing is written or fetched.
 - **Task detail** (`app/task/[id].tsx`): app bar (← · list/section, or ↑ parent for a subtask · 에일리 · ⋯) → meta line (checkbox ·
-  one `날짜 · 시간 · 반복` button that opens the date sheet, which also holds duration, alert and repeat · the priority
-  flag on the right, opening the four-colour picker) → title (20 px bold) and note, link chips, then chips only for what
-  is set beyond those (상위 할 일로 분리 for a subtask, 핵심, an own alert, @tags) → 하위 작업 card (`하위 작업 2/5`, a 3 dp
-  progress line, rows with a small checkbox, inline rename, ≡ grip and ⋯; add field; 완료한 작업 fold) → bottom toolbar
-  (`@ 태그` · 소요 시간 · 시작 조건 · 집중), which sits on the keyboard when it is up and above the navigation bar when
-  it is not. ⋯ holds 오늘의 핵심, 복제, AI로 쪼개기, 체크리스트 복사 · 템플릿, 체크 모두 해제 and 삭제.
+  one `날짜 · 시간 · 반복` button that opens the date sheet · the priority flag on the right; `이번만 건너뛰기` under it for a repeat) →
+  title (20 px bold), note and link chips, then chips only for what is set → `추가 설정`, a closed fold that names what it holds (태그, 소요
+  시간, 먼저 끝낼 일, 진행 방식, 뽀모도로) → 하위 작업 card (`하위 작업 2/5`, a 3 dp progress line, rows with a small checkbox, inline rename, ≡ grip
+  and ⋯; add field; 완료한 하위 작업 fold) → `집중 시작`, the one filled button, hidden while the keyboard is up. ⋯: 오늘의 핵심 and 오늘 저녁
+  tiles, AI로 쪼개기, 복사 · 복제, 삭제.
+- **Selection bar**: the same six buttons for one task and for many (완료 · 일정 · 우선순위 · 옮기기 · 더 보기 · 삭제). **일정 바꾸기**: days, calendar, then
+  tiles with the value of 시간 and 반복; a value is cleared inside its own page.
+- **목록** has one tool line: `필터 전체 ⌄` at the left, progress and 하나씩 정리 / 날짜 정리 at the right. A list's switches are in 목록 수정.
+- **예정** lists seven days, later ones behind one line; the month lists one day until 전체 보기. **여러 날로 나누기**: one line per task with its
+  proposed day, and that day opens the others. The four actions for all tasks stay below the list.
+- **A habit's page** is its record: today, the week, two equal keys, one line `습관 설정` with the goal and time, then the past. **새 습관** asks for
+  the name (five ideas behind `이름 예시`) and the goal; the rest is `추가 설정`, one line each with its value (`HabitForm.tsx`, shared by both). 습관's ⋯: the tile 할 날 보기, 오늘 남은 습관, 루틴 시작, 순서
+  바꾸기, 여러 개 선택, 번갈아 집중 만들기, and 보관한 습관 while there are any.
 - **Drawer** (`components/AppDrawer.tsx`): ☰ on 할 일 · 목록 · 예정 (and the command palette) slides it in from the
-  left over the scrim, 84 % of the width up to 320 dp, on `surfaceElevated` with a lift. Top: account (→ 계정) · 검색 ·
-  설정. Then the smart lists (할 일 n · 다음 7일 · 미분류 n · 전체 n · 매트릭스 · 완료한 일), 목록 (each list's own icon in its
-  colour, open count; `새 목록 추가`), 태그 (`@이름`, 관리 → `TagManageSheet`, delete asks first) and 저장된 필터. The row
+  left over the scrim, 84 % of the width up to 320 dp, on `surfaceElevated` with a lift. Top: account (→ 계정) and
+  설정 by name, then 검색 as a full-width button. Then 목록 (전체, 미분류, each list with its own icon in its colour and its open count; `새 목록`
+  in the heading), 우선순위표, 완료한 일, and 태그 and 저장된 필터 folded with their counts. Tabs are not repeated; `앞으로 7일` appears only while 예정
+  is hidden. 태그 관리 (`TagManageSheet`, delete asks first) is the last row of 태그, or its own row without tags. The row
   for the screen in front is marked with `accentSoft`. Counts come from the cached queries the screens use. It closes on
   the scrim, a swipe left on the panel, Android back, Esc and after every tap; there is no edge swipe to open it (the
   left edge belongs to row swipes and the system back gesture). Lists open through 목록's own route params, so they work
@@ -252,13 +268,14 @@ The owner's standing rule: no screen, sheet or menu may show too much or ask for
    goes to the screen that asks it.
 2. **Count before you build.** At rest a menu has at most 8 things to press in at most 3 groups; a ninth may stand there only while something is
    going on (`루틴 시작` during a run). A screen, or a sheet that is one of its own (하루 한눈에), has at most 11 controls beside its rows
-   and tabs. More means something has to leave, not that the text gets smaller.
+   and tabs, before anything is unfolded. More means something has to leave, not that the text gets smaller.
 3. **A new row replaces one.** Nothing is added to a full menu. Never list what already has a door in the drawer, the tab bar,
    the header or the row itself. A set of views is the exception: it is shown whole, with the current one marked.
 4. **At its moment.** What is true only for a while (evening, a copy waiting, nothing chosen yet) is one line while it is true.
 5. **Show the value, hide the options.** A choice shows what it is set to and unfolds its options on a tap, one choice at a time.
    What is set once lives in 설정.
-6. **Equal things look equal.** Buttons side by side have one width, height and shape. At most one filled button. The action used
+6. **Equal things look equal.** Two buttons side by side have one width, height and shape; three or more may take the
+   width their words need, at one height. At most one filled button. The action used
    most, or asked for by the owner, gets the easiest place (모두 삭제: the right half, one tap, with undo).
 7. **One fact once.** No number, name or explanation twice on a screen. Help text only where a first use fails without it.
 8. **Nothing gets lost.** When something leaves a screen, the pull request says where it lives now, and a screen check taps it there.

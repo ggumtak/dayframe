@@ -1,13 +1,11 @@
-// What the left drawer lists, built from data the screens already hold (no request of its own): the smart lists with
-// the same counts 오늘 and 목록 show, every list in 목록's order, the tags and the saved filters.
+// What the left drawer lists, built from data the screens already hold (no request of its own): the lists of
+// 목록 in its order and with its counts, what is opened less often, the tags and the saved filters.
 
 import type { Project, Tag, Task } from '../../lib/shared';
 import type { SavedFilter } from '../tasks/savedFiltersLogic.ts';
-import { splitToday } from '../tasks/todayList.ts';
 
 /** Where a drawer row goes. `scope` is a 목록 tab scope: `all`, `inbox`, a list id or `view:<saved filter id>`. */
 export type DrawerTarget =
-  | { kind: 'today' }
   | { kind: 'upcoming' }
   | { kind: 'matrix' }
   | { kind: 'completed' }
@@ -27,8 +25,9 @@ export interface DrawerItem {
 }
 
 export interface DrawerSections {
-  smart: DrawerItem[];
+  /** 전체, 미분류 and every list. */
   lists: DrawerItem[];
+  more: DrawerItem[];
   tags: DrawerItem[];
   filters: DrawerItem[];
 }
@@ -73,32 +72,32 @@ export function drawerSections(input: {
   projectMeta: Readonly<Record<string, DrawerProjectMeta | undefined>>;
   tags: readonly Tag[];
   savedFilters: readonly SavedFilter[];
-  nowMs: number;
-  dayStartHour: number;
+  /** Tabs left out of the bar: a screen whose tab is in sight needs no row here. */
+  hiddenTabs?: readonly string[];
 }): DrawerSections {
-  const { tasks, projects, projectMeta, tags, savedFilters, nowMs, dayStartHour } = input;
+  const { tasks, projects, projectMeta, tags, savedFilters, hiddenTabs } = input;
   const roots = openRoots(tasks);
   const counts = listCounts(roots);
-  // 오늘's own split: what is past its day plus what is due today (the number the 오늘 list holds).
-  const today = splitToday(tasks, () => 0, nowMs, dayStartHour);
 
-  const smart: DrawerItem[] = [
-    { key: 'today', label: '할 일', icon: 'sun', count: today.overdue.length + today.due.length, target: { kind: 'today' } },
-    { key: 'upcoming', label: '앞으로 7일', icon: 'calendar', target: { kind: 'upcoming' } },
-    { key: 'inbox', label: '미분류', icon: 'inbox', count: counts.get(null) ?? 0, target: { kind: 'scope', scope: 'inbox' } },
+  const lists: DrawerItem[] = [
     { key: 'all', label: '전체', icon: 'layers', count: roots.length, target: { kind: 'scope', scope: 'all' } },
+    { key: 'inbox', label: '미분류', icon: 'inbox', count: counts.get(null) ?? 0, target: { kind: 'scope', scope: 'inbox' } },
+    ...orderProjects(projects, projectMeta).map((project): DrawerItem => ({
+      key: 'list:' + project.id,
+      label: project.name,
+      icon: projectMeta[project.id]?.icon ?? 'hash',
+      color: projectMeta[project.id]?.color,
+      count: counts.get(project.id) ?? 0,
+      target: { kind: 'scope', scope: project.id },
+    })),
+  ];
+
+  const more: DrawerItem[] = [
+    ...(hiddenTabs?.includes('upcoming')
+      ? [{ key: 'upcoming', label: '앞으로 7일', icon: 'calendar', target: { kind: 'upcoming' } } satisfies DrawerItem] : []),
     { key: 'matrix', label: '우선순위표', icon: 'grid', target: { kind: 'matrix' } },
     { key: 'completed', label: '완료한 일', icon: 'check-circle', target: { kind: 'completed' } },
   ];
-
-  const lists = orderProjects(projects, projectMeta).map((project): DrawerItem => ({
-    key: 'list:' + project.id,
-    label: project.name,
-    icon: projectMeta[project.id]?.icon ?? 'hash',
-    color: projectMeta[project.id]?.color,
-    count: counts.get(project.id) ?? 0,
-    target: { kind: 'scope', scope: project.id },
-  }));
 
   const tagItems = [...tags]
     .sort((a, b) => a.name.localeCompare(b.name, 'ko'))
@@ -111,7 +110,7 @@ export function drawerSections(input: {
     target: { kind: 'scope', scope: VIEW_PREFIX + filter.id },
   }));
 
-  return { smart, lists, tags: tagItems, filters };
+  return { lists, more, tags: tagItems, filters };
 }
 
 /** Formats a tag name as a search query token, quoting names that contain whitespace or punctuation. */
@@ -139,7 +138,7 @@ export function activeDrawerKey(
   known?: ActiveDrawerOptions,
 ): string | null {
   if (route === 'completed') return 'completed';
-  if (route === 'index') return todayView === 'matrix' ? 'matrix' : 'today';
+  if (route === 'index') return todayView === 'matrix' ? 'matrix' : null;
   if (route === 'upcoming') return 'upcoming';
   if (route !== 'inbox') return null;
   const scope = listScope ?? 'inbox';

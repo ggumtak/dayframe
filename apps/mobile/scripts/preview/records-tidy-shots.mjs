@@ -211,7 +211,7 @@ export default [
     ];
   }),
   { ...shared, name: 'records-back', path: '/diary?section=rewrite', steps: [
-    tap('노트함'), tap('버킷리스트'), tap('노트함으로 돌아가기'), tap('우정잉 일기'), tap('우정잉 일기 검색'),
+    tap('노트함'), tap('버킷리스트'), tap('노트함으로 돌아가기'), tap('우정잉 일기'), tap('더 보기'), tap('우정잉 일기 검색'),
   ] },
   { ...shared, name: 'records-saved', path: '/diary', storage: { ...storage, 'dayframe-diary-section': 'insight' },
     steps: [tap('노트함으로 돌아가기'), strip, tap('관찰일기'), tap('더 보기'), expect('AI 주제 받기')] },

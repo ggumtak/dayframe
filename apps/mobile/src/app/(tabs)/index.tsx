@@ -45,6 +45,7 @@ import { RoutineBar } from '@/features/routineRun/RoutineBar';
 import { useRoutineRun } from '@/features/routineRun/run';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { SelectionBatchBar } from '@/features/tasks/BatchBar';
+import { useBatchBarSpace } from '@/features/tasks/batchBarSpace';
 import { groupDoneToday } from '@/features/tasks/doneGrouping';
 import { DoneToday, openDoneToday } from '@/features/tasks/DoneToday';
 import { useOverdueDelete } from '@/features/tasks/DeleteOverdueSheet';
@@ -141,6 +142,7 @@ function Aside({ off, children }: { off: boolean; children: ReactNode }) {
  * the list looks.
  */
 export default function Today() {
+  const batchBarSpace = useBatchBarSpace();
   const { colors } = useTheme();
   const { reduced } = useMotion();
   const isFocused = useScreenFocused();
@@ -948,7 +950,7 @@ export default function Today() {
         onLayout={onScrollLayout}
         onContentSizeChange={onContentSizeChange}
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ paddingBottom: selecting ? 180 : FAB_CLEARANCE, flexGrow: 1 }}
+        contentContainerStyle={{ paddingBottom: selecting ? batchBarSpace : FAB_CLEARANCE, flexGrow: 1 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} enabled={scrollEnabled} tintColor={colors.accent} colors={[colors.accent]} />}>
         {isToday ? <TodayResolution /> : null}
         {/* 지난 일 · (habits above) · 할 일 (one sortable list) · quiet lines: 습관, 읽을 책, 피드백, 완료한 일.

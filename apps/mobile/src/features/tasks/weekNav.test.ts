@@ -3,8 +3,9 @@ import { test } from 'node:test';
 
 import { Temporal } from '@js-temporal/polyfill';
 
+import { keepSelected } from './batchUndo.ts';
 import { dayWord } from './todayList.ts';
-import { startOfWeekOf, weekDays, weekOffsetOf, weekRangeLabel } from './weekNav.ts';
+import { monthDayShown, startOfWeekOf, weekDays, weekOffsetOf, weekRangeLabel } from './weekNav.ts';
 
 const d = (value: string) => Temporal.PlainDate.from(value);
 const keys = (days: Temporal.PlainDate[]) => days.map((day) => day.toString());
@@ -84,4 +85,25 @@ test('할 일\'s date strip shows the week of the selected day and pages as the 
 test('the day word for 할 일: 오늘, 내일, 모레, 어제, else the date', () => {
   const day = Temporal.PlainDate.from('2026-12-05');
   assert.deepEqual([0, 1, 2, -1, 3, -2].map((offset) => dayWord(day, offset)), ['오늘', '내일', '모레', '어제', '12월 5일', '12월 5일']);
+});
+
+test('월 lists the chosen day, else today, else the day the month opened on', () => {
+  const at = { all: false, chosen: null, opened: null, month: '2026-12', today: '2026-12-30' };
+  assert.equal(monthDayShown(at), '2026-12-30');
+  assert.equal(monthDayShown({ ...at, chosen: '2026-12-04' }), '2026-12-04');
+  assert.equal(monthDayShown({ ...at, month: '2027-01', opened: '2027-01-12' }), '2027-01-12');
+  // Nothing on the month, or a day left over from another one: the month itself.
+  assert.equal(monthDayShown({ ...at, month: '2027-01' }), null);
+  assert.equal(monthDayShown({ ...at, month: '2027-02', opened: '2027-01-12' }), null);
+  assert.equal(monthDayShown({ ...at, all: true, chosen: '2026-12-04' }), null);
+});
+
+test('only what is itself a row stays selected', () => {
+  const selected = new Set(['a', 'child', 'b']);
+  // Selecting hides subtasks: a child does not stay because its parent is a row.
+  assert.deepEqual([...keepSelected(selected, ['a', 'c'])!], ['a']);
+  assert.deepEqual([...keepSelected(selected, [])!], []);
+  // Nothing left the list: the same set, so nothing is drawn again.
+  assert.equal(keepSelected(selected, ['c', 'b', 'child', 'a']), selected);
+  assert.equal(keepSelected(null, ['a']), null);
 });
