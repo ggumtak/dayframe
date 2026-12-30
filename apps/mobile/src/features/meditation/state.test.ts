@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { prepareInsert } from '../../lib/backupAccess.ts';
 import { writes } from '../../data/keys.ts';
 import { conflicts, refreshPlan } from './pending.ts';
-import { bellTimes } from './copy.ts';
+import { bellTimes, minuteChoices, soundLine } from './copy.ts';
 import { completed, type Receipt, reconcile, waiting } from './settlement.ts';
 import { changeSettings, defaults, exportMeditation, importMeditation, isMeditation, meditationId, meditationKey,
   mergeSettings, readMeditation, settings } from './state.ts';
@@ -48,6 +48,24 @@ test('the bells of a session leave out the end, and an interval too long for it 
   assert.equal(bellTimes(5, 12), '5, 10분에 중간 종소리가 2번 울려요');
   assert.equal(bellTimes(1, 10), '1, 2, 3, 4…분에 중간 종소리가 9번 울려요');
   for (const [interval, total] of [[0, 10], [10, 10], [11, 10]] as const) assert.equal(bellTimes(interval, total), undefined);
+});
+
+test('the page names only bells that will ring', () => {
+  const s = { ...defaults, durationMinutes: 5, intervalBellMinutes: 5, endBell: false };
+  assert.equal(soundLine('빗소리', 5, s), '빗소리');
+  assert.equal(soundLine('빗소리', 5, { ...s, endBell: true }), '빗소리 · 마무리 종');
+  assert.equal(soundLine('빗소리', 5, { ...s, durationMinutes: 6 }), '빗소리 · 5분마다 종');
+  assert.equal(soundLine('빗소리', 5, s, 10), '빗소리 · 5분마다 종', 'a session that was made longer');
+  assert.equal(soundLine('빗소리', 5, { ...s, endBell: true }, 10, 0), '빗소리', 'bells without volume');
+});
+
+test('minutes that were typed in stay among the choices, also after 끝까지 이어짐 took their place', () => {
+  const fade = [2, 4, 6, 10, 0];
+  assert.deepEqual(minuteChoices(fade, 17), [2, 4, 6, 10, 17, 0]);
+  assert.deepEqual(minuteChoices(fade, 5), [2, 4, 5, 6, 10, 0]);
+  assert.deepEqual(minuteChoices([0, 1, 3, 5, 10], 7), [0, 1, 3, 5, 7, 10]);
+  assert.deepEqual(minuteChoices([5, 10], 7), [5, 7, 10]);
+  for (const other of [0, 4]) assert.equal(minuteChoices(fade, other), fade);
 });
 
 test('tagged net minutes round trip, no short or interrupted credit', () => {

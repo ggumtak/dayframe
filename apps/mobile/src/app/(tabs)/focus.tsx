@@ -12,7 +12,7 @@ import { Checkbox } from '@/components/Checkbox';
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { MenuLink, MenuTiles, useMenuStack, ValueBox } from '@/components/MenuParts';
 import {
-  Button, Chip, Divider, Header, Icon, IconButton, type IconName, Row, Screen, Segmented, Sheet, Txt,
+  Button, Chip, Divider, Header, Icon, IconButton, type IconName, Row, Screen, Sheet, Txt,
 } from '@/components/ui';
 import { useFocusSessions } from '@/data/focus';
 import { periodProgress, requireHabitDay, useHabitActions, useHabitLogs, useHabits } from '@/data/habits';
@@ -1136,8 +1136,14 @@ export default function Focus() {
                       onPress={() => setConfigBox(configBox === 'rest' ? null : 'rest')} />
                   </MenuTiles>
                   {configBox === 'sets' ? (
-                    <Segmented wrap={stackConfig} value={String(setCount ?? 0)} onChange={(count) => focusSetCount.set(Number(count) || null)}
-                      options={[{ value: '0', label: '계속 반복' }, ...SET_COUNTS.map((count) => ({ value: String(count), label: `${count}세트` }))]} />
+                    <View style={[styles.sheetChips, !stackConfig && styles.setChips]} accessibilityRole="radiogroup" accessibilityLabel="반복 횟수">
+                      {[null, ...SET_COUNTS].map((count) => (
+                        <Chip
+                          key={count ?? 0} radio label={count ? `${count}세트` : '계속 반복'} selected={setCount === count}
+                          style={[styles.sheetLength, stackConfig ? styles.sheetLengthLarge : styles.setChip]}
+                          onPress={() => focusSetCount.set(count)} />
+                      ))}
+                    </View>
                   ) : configBox === 'rest' ? (
                     <>
                       <MinuteControl
@@ -1317,6 +1323,9 @@ const styles = StyleSheet.create({
   // Four on one line, equally wide; as wide as their words where large text needs two lines.
   sheetLength: { minHeight: 48, minWidth: 64, paddingHorizontal: space.sm, flexGrow: 1, flexBasis: 64, justifyContent: 'center' },
   sheetLengthLarge: { flexBasis: 'auto' },
+  // Five on one line, as wide as their words.
+  setChips: { gap: 6 },
+  setChip: { flexBasis: 'auto', minWidth: 48, paddingHorizontal: 6 },
   targetRow: { alignSelf: 'stretch', borderTopWidth: StyleSheet.hairlineWidth, borderBottomWidth: StyleSheet.hairlineWidth },
   targetLine: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   targetName: { flex: 1, minWidth: 0, minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingVertical: space.sm },

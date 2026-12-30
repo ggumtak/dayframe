@@ -1,6 +1,6 @@
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { type FlatList, type ScrollViewInstance, StyleSheet, View } from 'react-native';
+import { type FlatList, ScrollView, type ScrollViewInstance, StyleSheet, View } from 'react-native';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { MenuTile, MenuTiles } from '@/components/MenuParts';
@@ -60,6 +60,7 @@ export default function DiaryTab() {
   const linkWeek = params.section === 'mistake' && params.week && parsePlainDate(params.week)?.dayOfWeek === 6 ? params.week : null;
   const [pinnedWeekSatIso, setPinnedWeekSatIso] = useState<string | null>(linkWeek);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [menuDateIso, setMenuDateIso] = useState('');
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [handoffOpen, setHandoffOpen] = useState(params.handoff === '1');
@@ -201,8 +202,10 @@ export default function DiaryTab() {
   const diaryMap = useDiaryMap();
   const mistakeStore = useMistakeStore();
   const insightList = insights.useValue();
-  const hasCurrentDiary = Boolean(diaryMap[targetDiaryDateIso]?.content.trim());
-  const hasCurrentDiaryEntry = hasCurrentDiary || Boolean(diaryMap[targetDiaryDateIso]?.otherTexts?.length);
+  const menuDay = parsePlainDate(menuDateIso);
+  const menuDayLabel = menuDay ? formatDiaryDay(menuDay, today, false) : '';
+  const hasMenuDiary = Boolean(diaryMap[menuDateIso]?.content.trim());
+  const hasMenuDiaryEntry = hasMenuDiary || Boolean(diaryMap[menuDateIso]?.otherTexts?.length);
   const activeWeekEntries = useMemo(
     () => mistakesForWeek(mistakeStore, activeWeekSatIso),
     [mistakeStore, activeWeekSatIso],
@@ -254,9 +257,11 @@ export default function DiaryTab() {
     thoughtActionsRef.current?.flush();
     mistakeFlushRef.current?.();
     haptic.tap();
-    if (activeSection === 'rewrite') rewriteActionsRef.current?.openMenu();
-    else setMenuOpen(true);
-  }, [activeSection]);
+    if (activeSection === 'rewrite') return rewriteActionsRef.current?.openMenu();
+    // The day on the screen now. The page may still be moving behind the menu.
+    setMenuDateIso(targetDiaryDateIso);
+    setMenuOpen(true);
+  }, [activeSection, targetDiaryDateIso]);
 
   // Hide ⋯ when the active section has no menu actions (empty insight list or empty current mistake week).
   const insightCount = insightList.length;
@@ -417,7 +422,7 @@ export default function DiaryTab() {
       <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)} title={activeSection === 'thought' ? undefined : TAB_LABELS.diary}>
         {menuOpen ? (
           activeSection === 'thought' ? (
-            <>
+            <ScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false}>
               <View style={styles.menuTiles}>
                 <MenuTiles>
                   <MenuTile icon="search" label="일기 검색" onPress={() => {
@@ -434,15 +439,16 @@ export default function DiaryTab() {
                   }} />
                 </MenuTiles>
               </View>
-              {hasCurrentDiary ? (
+              {hasMenuDiary ? (
                 <Row
                   icon="copy"
                   label="본문 복사"
-                  detail={`${(diaryMap[targetDiaryDateIso]?.content.length ?? 0).toLocaleString('en-US')}자`}
+                  detail={`${menuDayLabel} · ${(diaryMap[menuDateIso]?.content.length ?? 0).toLocaleString('en-US')}자`}
+                  detailBelow
                   onPress={() => {
                     setMenuOpen(false);
                     thoughtActionsRef.current?.flush();
-                    const content = getDiaryMap()[targetDiaryDateIso]?.content ?? '';
+                    const content = getDiaryMap()[menuDateIso]?.content ?? '';
                     void copyText(content, '일기를 복사했어요.');
                   }}
                 />
@@ -451,21 +457,23 @@ export default function DiaryTab() {
                 setMenuOpen(false);
                 router.push('/settings');
               }} />
-              {hasCurrentDiaryEntry ? (
+              {hasMenuDiaryEntry ? (
                 <>
                   <Divider />
                   <Row
                     icon="trash-2"
                     label="이 날짜 일기 삭제"
+                    detail={menuDayLabel}
+                    detailBelow
                     tone="danger"
                     onPress={() => {
                       setMenuOpen(false);
-                      setDeleteTargetDateIso(targetDiaryDateIso);
+                      setDeleteTargetDateIso(menuDateIso);
                     }}
                   />
                 </>
               ) : null}
-            </>
+            </ScrollView>
           ) : activeSection === 'insight' ? (
             <>
               {insightSelecting || insightCount > 0 ? (

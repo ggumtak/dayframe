@@ -64,9 +64,15 @@ export function bellTimes(interval: number, total: number) {
   const times = Array.from({ length: Math.min(count, 4) }, (_, i) => (i + 1) * interval).join(', ');
   return times + (count > 4 ? '…' : '') + '분에 중간 종소리가 ' + count + '번 울려요';
 }
-/** 소리 on the page: the sound, and the bells that will ring with it. */
-export function soundLine(name: string, interval: number, s: Meditation, bellVolume = s.bellVolume) {
-  const bell = !bellVolume ? '' : interval ? interval + '분마다 종' : s.endBell ? '마무리 종' : '';
+/** The usual minutes of a choice, with another value that stands or was left just now in its place among them. */
+export function minuteChoices(usual: readonly number[], other: number) {
+  if (!other || usual.includes(other)) return usual;
+  const minutes = [...usual.filter(Boolean), other].sort((a, b) => a - b);
+  return !usual.includes(0) ? minutes : usual[0] ? [...minutes, 0] : [0, ...minutes];
+}
+/** 소리 on the page: the sound, and the bells that will ring with it in a session of `total` minutes. */
+export function soundLine(name: string, interval: number, s: Meditation, total = s.durationMinutes, bellVolume = s.bellVolume) {
+  const bell = !bellVolume ? '' : bellTimes(interval, total) ? interval + '분마다 종' : s.endBell ? '마무리 종' : '';
   return bell ? name + ' · ' + bell : name;
 }
 export function bells(s: Meditation) {

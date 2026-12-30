@@ -74,11 +74,17 @@ export default [
     tap('종소리, 5분마다 · 마무리 종'), snap('bells'), check(page => page.getByText('10분', { exact: true }).filter({ visible: true }).last().click()), { wait: 500 },
     tap('소리 작아지는 때, 4분 뒤 작아짐'), snap('fade'), check(page => page.getByText('끝까지 이어짐', { exact: true }).filter({ visible: true }).last().click()), { wait: 500 },
     see('끝까지 이어짐'), { press: 'Escape' }, { wait: 600 }, check(async page => { await visible(page, '소리, 시냇물 소리 · 마무리 종').or(visible(page, '소리, 시냇물 소리 · 10분마다 종')).waitFor({ timeout: 3000 }); })] },
+  // Minutes that were typed in are offered again after 끝까지 이어짐 took their place.
+  { ...base, name: 'med-fade-own', steps: [tab('명상'), tap(SOUND), tap('소리 작아지는 때, 4분 뒤 작아짐'), { fill: { label: '직접 입력', value: '17' } }, tap2('저장'),
+    tap('소리 작아지는 때, 17분 뒤 작아짐'), tap2('끝까지 이어짐'), tap('소리 작아지는 때, 끝까지 이어짐'), snap('offered'), tap2('17분'),
+    tap('소리 작아지는 때, 17분 뒤 작아짐')] },
+  // A middle bell as long as the session never rings, so the page does not promise it.
+  { ...base, name: 'med-bells-none', steps: [tab('명상'), tap('5분'), check(async page => { await visible(page, '소리, 빗소리 · 마무리 종').waitFor({ timeout: 3000 }); })] },
   { ...narrow, name: 'med-sound-320-large', steps: [tab('명상'), tap(SOUND), calm(5, true)] },
   { ...base, name: 'med-link', steps: [tab('명상'), tap(LINK), snap('list')] },
   // The time sheet: one length, four usual ones, two boxes.
   { ...base, name: 'time', steps: [tap(dial), calm(10), equal('15분', '25분', '30분', '50분'), equal('반복 횟수, 계속 반복', '휴식, 5분 · 긴 15분')] },
-  { ...base, name: 'time-sets', steps: [tap(dial), tap('반복 횟수, 계속 반복'), snap('open'), tap('4세트'), check(async page => { await visible(page, '반복 횟수, 4세트').waitFor({ timeout: 3000 }); }), tap2('완료'), see('25분 · 4세트 · 휴식 5분')] },
+  { ...base, name: 'time-sets', steps: [tap(dial), tap('반복 횟수, 계속 반복'), snap('open'), radios('반복 횟수', 5, 1), tap('4세트'), check(async page => { await visible(page, '반복 횟수, 4세트').waitFor({ timeout: 3000 }); }), tap2('완료'), see('25분 · 4세트 · 휴식 5분')] },
   { ...base, name: 'time-rest', steps: [tap(dial), tap('휴식, 5분 · 긴 15분'), check(async page => {
     for (const label of ['짧은 휴식', '긴 휴식', '긴 휴식 주기', '휴식 후 자동 시작']) await page.getByText(label, { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 3000 });
   }), equal('긴 휴식 주기 2세트', '긴 휴식 주기 3세트', '긴 휴식 주기 4세트', '긴 휴식 주기 6세트')] },
@@ -89,6 +95,16 @@ export default [
   { ...narrow, name: 'run-menu-320-large', steps: [tap('집중 시작'), tap(MORE), calm(6, true)] },
   { ...base, name: 'run-moved', steps: [tap('집중 시작'), tap(MORE), tap('집중 설정'), at('/settings/focus'), see('하루 집중 목표'), see('쉬는 시간에 할 것')] },
 ];
+
+/** One choice of a few, with a name for all of them: radios of 48 dp on `lines` lines. */
+function radios(name, many, lines) {
+  return check(async page => {
+    const boxes = await Promise.all((await page.getByRole('radiogroup', { name, exact: true }).getByRole('radio').all()).map(radio => radio.boundingBox()));
+    assert.equal(boxes.length, many);
+    assert.ok(boxes.every(b => b.height >= 48 && b.width >= 48), 'small choices');
+    assert.equal(new Set(boxes.map(b => Math.round(b.y))).size, lines, 'on other lines');
+  });
+}
 
 /** The last button of an open sheet, by the word on it. */
 function tap2(name) {

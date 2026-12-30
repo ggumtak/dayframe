@@ -187,6 +187,34 @@ export function foldEmptyDays(dates: readonly string[], keep: (iso: string) => b
   return folded;
 }
 
+/**
+ * The one day that the page is at: what its date says and what the keys, 본문 복사 and 삭제 act on. The day somebody is in
+ * (`active`) while it is in view, else the first day in view that has an editor, and today when there is none: never a
+ * day that is out of sight.
+ */
+export function diaryDayInView(
+  inView: readonly string[], active: string, folded: { has: (iso: string) => boolean }, today: string,
+): string {
+  const days = inView.filter((iso) => !folded.has(iso));
+  return days.includes(active) ? active : days[0] ?? today;
+}
+
+/**
+ * 기록 남기기. A cursor whose keyboard was put away needs a fresh focus to bring that back, and the blur before it makes
+ * the page forget which day was written in: the day is decided first, and that one gets the words.
+ */
+export function startDiaryWriting({ day, input, keyboardAway, write }: {
+  day: () => string;
+  input: (iso: string) => { isFocused: () => boolean; blur: () => void } | null | undefined;
+  keyboardAway: boolean;
+  write: (iso: string) => void;
+}): void {
+  const iso = day();
+  const box = input(iso);
+  if (keyboardAway && box?.isFocused()) box.blur();
+  write(iso);
+}
+
 /** The days of a folded run in words: "12월 24일~28일", "11월 28일~12월 3일". */
 export function formatDaySpan(fromIso: string, toIso: string, today: Temporal.PlainDate): string {
   const from = Temporal.PlainDate.from(fromIso), to = Temporal.PlainDate.from(toIso);
