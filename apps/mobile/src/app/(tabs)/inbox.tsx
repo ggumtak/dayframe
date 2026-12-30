@@ -67,7 +67,6 @@ import { showToast } from '@/lib/toast';
 import { CARD_GAP, CARD_INSET, radius, space, type, useTheme } from '@/theme';
 
 type Scope = 'all' | 'inbox' | string;
-type ListFlags = { checklistMode?: boolean; pinned?: boolean; checkOnlyDefault?: boolean; showProgress?: boolean };
 type SortMode = 'manual' | 'smart' | 'schedule' | 'priority' | 'title';
 type ListFilter = 'all' | 'due' | 'undated' | 'priority' | 'checklist';
 
@@ -187,8 +186,6 @@ export default function Inbox() {
   const [projectName, setProjectName] = useState('');
   const [projectColor, setProjectColor] = useState<string>(PROJECT_COLORS[0]);
   const [projectIcon, setProjectIcon] = useState<IconName>('hash');
-  /** Only the switches moved in 목록 수정, so a change made on another device meanwhile is not written back. */
-  const [projectFlags, setProjectFlags] = useState<ListFlags>({});
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   const [sectionEditor, setSectionEditor] = useState<{ mode: 'create' } | { mode: 'rename'; section: Section } | null>(null);
@@ -518,7 +515,6 @@ export default function Inbox() {
     const meta = projectMeta[selected.id];
     setProjectColor(meta?.color ?? PROJECT_COLORS[0]);
     setProjectIcon(meta?.icon ?? 'hash');
-    setProjectFlags({});
     setEditor({ mode: 'rename', id: selected.id });
   };
 
@@ -541,7 +537,7 @@ export default function Inbox() {
       else showToast(`인터넷에 연결되면 #${trimmed} 목록이 표시돼요.`, { why: 'unseen' });
     } else {
       projectActions.rename(editor.id, trimmed);
-      patchProjectMeta(editor.id, { color: chosenColor, icon: chosenIcon, ...projectFlags });
+      patchProjectMeta(editor.id, { color: chosenColor, icon: chosenIcon });
       sayDone(`#${trimmed} 목록을 수정했어요.`);
     }
     setEditor(null);
@@ -1758,10 +1754,11 @@ export default function Inbox() {
                 <View key={flag} style={styles.flagRow}>
                   <Txt style={{ flex: 1 }}>{label}</Txt>
                   <AppSwitch
-                    label={label} value={projectFlags[flag] ?? now}
+                    label={label} value={now}
                     onValueChange={(on) => {
+                      if (editor?.mode !== 'rename') return;
                       haptic.tap();
-                      setProjectFlags((flags) => ({ ...flags, [flag]: on }));
+                      patchProjectMeta(editor.id, { [flag]: on });
                     }} />
                 </View>
               ))}
