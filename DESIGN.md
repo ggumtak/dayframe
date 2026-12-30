@@ -76,8 +76,10 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   timeline already sits beside the list and the button is gone. 습관 has
   `할 날 보기` in ⋯, one tile that unfolds 전체 · 출근하는 날 · 쉬는 날, a view filter that says so in one line above the list while it is on.
 - **Navigation and capture**: the selected bottom tab has a tinted icon background and bold label. Segmented controls
-  give the current option a distinct surface. Quick add pairs each toolbar icon with a short label and shows the number
-  of tasks on the add button for multi-line entry. The 연속 switch applies only to the current sheet. 예정
+  give the current option a distinct surface. Quick add rests on four equal
+  places: 일정, 목록, 더 보기 and 추가. A tile shows its value and opens its choices above it; anything else that is set shows as a pill with ✕.
+  The add button carries the number of tasks for multi-line entry. 연속 추가 applies only to the current sheet. 검색 rests on recent searches
+  and three rows; all filters are in one sheet, one kind at a time. 예정
   uses a header + button to keep controls clear on short screens. The default bar shows 할 일 · 목록 · 예정 · 습관 · 집중 · 성장 · 운동 · 기록.
   At normal scale all eight fit at 360 and 412 dp. At 320 dp 목록 and 기록 move to 더. If labels or 44 dp wide targets
   no longer fit, 더 lists the overflow in the saved order. Hidden tabs stay hidden.
@@ -192,7 +194,7 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   고마웠던 건은 짧은 질문을 곁들이고, 오늘의 행복 기준은 글 수와 별개로 날짜마다 한 줄을 자동 저장한다.
   실수노트 links to the most recent unfinished review from the previous eight weeks.
   이번 주 메모 belongs to the selected Sun–Sat week, 지난 메모 folds earlier notes, and AI summaries expand beyond two lines independently of 원문.
-- **모든 기록 검색** (`features/records`): one link row at the top of 검색 (it carries the words over) and a row in 모아보기. Results are grouped by kind, four rows first;
+- **모든 기록 검색** (`features/records`): one row in 검색, above the results while searching (it carries the words over) and a row in 모아보기. Results are grouped by kind, four rows first;
   a result opens the exact entry with a back arrow to the same words. 우정잉 일기 shows saved rewrites only, never originals. Nothing is written or fetched.
 - **Task detail** (`app/task/[id].tsx`): app bar (← · list/section, or ↑ parent for a subtask · 에일리 · ⋯) → meta line (checkbox ·
   one `날짜 · 시간 · 반복` button that opens the date sheet · the priority flag on the right; `이번만 건너뛰기` under it for a repeat) →
