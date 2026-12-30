@@ -393,6 +393,54 @@ function ScheduleContent({ visible, task: opened, startAt, onClose, onPick }: {
     setPane(pane === 'duration' ? 'time' : 'main');
   }, [pane, timeText, typedMinutes, stageMinutes]);
 
+  /** The time being typed goes along to 소요 시간; one that can't be read stays, marked, as with 적용. */
+  const openDuration = () => {
+    if (timeText !== null) {
+      if (typedMinutes === null) {
+        haptic.warning();
+        setTimeError(true);
+        return;
+      }
+      stageMinutes(typedMinutes);
+      setTimeText(null);
+      setTimeError(false);
+    }
+    setPane('duration');
+  };
+
+  // The two clears save at once, with an undo, and come back to the days. The 종일 and 없음 choices wait for 적용.
+  const clearTime = () => {
+    if (!current || initialMinutes === null) return;
+    haptic.tap();
+    setTimeText(null);
+    setTimeError(false);
+    const before = restoredSchedule(task);
+    for (const patch of seriesPatches(task, {
+      due_at: instantFor(current, null, task.timezone),
+      all_day: true,
+      ...(task.recurrence_rule ? { recurrence_local_time: null } : {}),
+    })) actions.update(task.id, patch);
+    setMinutes(null);
+    setPane('main');
+    showToast('시간을 지웠어요.', {
+      actionLabel: '실행 취소',
+      onAction: () => { for (const patch of before) actions.update(task.id, patch); },
+    });
+  };
+
+  const clearDuration = () => {
+    if (initialDuration === null) return;
+    haptic.tap();
+    const before = task.duration_minutes;
+    actions.update(task.id, { duration_minutes: null });
+    setDuration(null);
+    setPane('main');
+    showToast('소요 시간을 지웠어요.', {
+      actionLabel: '실행 취소',
+      onAction: () => actions.update(task.id, { duration_minutes: before }),
+    });
+  };
+
   const clearRepeat = () => {
     if (!task.recurrence_rule) return;
     haptic.tap();
@@ -593,7 +641,7 @@ function ScheduleContent({ visible, task: opened, startAt, onClose, onPick }: {
   );
 
   return (
-    <Sheet visible={visible} onClose={pane === 'main' || (pane === 'time' && startAt !== undefined) ? onClose : back}>
+    <Sheet visible={visible} onClose={onClose} onBack={pane === 'main' || (pane === 'time' && startAt !== undefined) ? undefined : back}>
       {/* The main pane stays mounted while another is shown, so coming back keeps the calendar's month and the chosen time. */}
       <ScrollView
         style={[{ maxHeight: height * 0.8 }, pane !== 'main' && styles.hidden]}
@@ -613,7 +661,7 @@ function ScheduleContent({ visible, task: opened, startAt, onClose, onPick }: {
             ) : null}
           </Tiles>
           {timeChanged || durationChanged ? <Button label={stagedButtonLabel} onPress={applyStaged} /> : null}
-          {current ? <Button kind="ghost" label="날짜 없음" onPress={() => choose(null)} style={styles.noDate} /> : null}
+          {current ? <Button kind="ghost" label="날짜 없음" onPress={() => choose(null)} style={styles.clear} /> : null}
         </View>
       </ScrollView>
 
@@ -714,8 +762,9 @@ function ScheduleContent({ visible, task: opened, startAt, onClose, onPick }: {
 
             <Row
               icon="watch" label="소요 시간" detail={durationLabel} trailing={<Icon name="chevron-right" size={18} color={colors.textFaint} />}
-              onPress={() => setPane('duration')} />
+              onPress={openDuration} />
             <Button label={current ? '적용' : '오늘로 적용'} onPress={commitTimePane} />
+            {current && initialMinutes !== null ? <Button kind="ghost" label="시간 지우기" onPress={clearTime} style={styles.clear} /> : null}
           </View>
         </ScrollView>
       ) : null}
@@ -736,6 +785,7 @@ function ScheduleContent({ visible, task: opened, startAt, onClose, onPick }: {
               ))}
             </View>
             <Button label="적용" onPress={commitDurationPane} />
+            {initialDuration !== null ? <Button kind="ghost" label="소요 시간 지우기" onPress={clearDuration} style={styles.clear} /> : null}
           </View>
         </ScrollView>
       ) : null}
@@ -779,7 +829,7 @@ function ScheduleContent({ visible, task: opened, startAt, onClose, onPick }: {
 
 const styles = StyleSheet.create({
   main: { gap: space.md },
-  noDate: { alignSelf: 'center', minHeight: 44 },
+  clear: { alignSelf: 'center', minHeight: 44 },
   paneChips: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   adjustCard: { padding: space.md, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, gap: space.md },
   adjustCenter: { alignItems: 'center', justifyContent: 'center', gap: 2, minHeight: 48 },

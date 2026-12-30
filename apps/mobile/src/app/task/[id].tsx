@@ -373,6 +373,7 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
   const [completedSubsOverride, setCompletedSubsOverride] = useState<boolean | null>(null);
   const [done, setDone] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const skippedAt = useRef(0);
   const titleInput = useRef<TextInputInstance>(null);
   const notesInput = useRef<TextInputInstance>(null);
   const subtaskInput = useRef<TextInputInstance>(null);
@@ -859,6 +860,9 @@ function TaskEditor({ task, onExiting }: { task: Task; onExiting: () => void }) 
   };
 
   const skipRecurrence = () => {
+    // The line stays where it was, so a double tap would skip two and leave an undo for one.
+    if (Date.now() - skippedAt.current < 1000) return;
+    skippedAt.current = Date.now();
     const latest = flushEdits();
     setSheet(null);
     flow.skipOccurrence(latest);
