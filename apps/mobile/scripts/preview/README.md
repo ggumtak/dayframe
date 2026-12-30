@@ -45,6 +45,7 @@ node scripts/preview/run.mjs --shots scripts/preview/calm-focus-shots.mjs  # 집
 node scripts/preview/run.mjs --shots scripts/preview/ai-routine-shots.mjs  # 에일리: break ideas, run lengths and an app per subject, applied and undone
 node scripts/preview/run.mjs --shots scripts/preview/resolution-shots.mjs  # 하루의 다짐: card, 오늘의 한 줄, 이번 주의 말, 깨달음 적기, drafts after a restart
 node scripts/preview/run.mjs --shots scripts/preview/voice-shots.mjs  # 말로 쓰기 in seven boxes at 360 and 320 dp large type, the notice, every message, undo
+node scripts/preview/run.mjs --shots scripts/preview/plan-calm-shots.mjs  # 예정 and 여러 날로 나누기: what stands there at rest, where the rest went, and each choice with its undo
 node scripts/preview/run.mjs --shots my-shots.mjs   # a different shot list (same format as shots.mjs)
 ```
 

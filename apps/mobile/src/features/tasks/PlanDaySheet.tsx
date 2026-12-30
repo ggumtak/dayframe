@@ -1,8 +1,9 @@
 import { router } from 'expo-router';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { AiIcon } from '@/components/AiIcon';
+import { Checkbox } from '@/components/Checkbox';
 import { Button, Chip, Icon, Segmented, Sheet, Txt } from '@/components/ui';
 import { AI_ROUTES } from '@/features/ai/routes';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler, useListCursor } from '@/features/keyboard';
@@ -42,9 +43,9 @@ interface PlanDaySheetProps {
 }
 
 /**
- * 오늘 정리, the local daily planner: spreads 지난 일 over the coming days without overloading any of them, triages
- * each one in a tap, and suggests what to take on today. Every move is one toast with one undo, and the undo moves a
- * repeating task's occurrence back without touching its series.
+ * 오늘 정리, the local daily planner: spreads 지난 일 over the coming days without overloading any of them, shows the
+ * day it proposes for each one (that day opens the others), and suggests what to take on today. Every move is one toast
+ * with one undo, and the undo moves a repeating task's occurrence back without touching its series.
  */
 export function PlanDaySheet(props: PlanDaySheetProps) {
   const selecting = !!useTaskSelectionContext()?.selecting;
@@ -70,7 +71,11 @@ function PlanDaySheetInner({
   const { colors } = useTheme();
   const flow = useTaskFlow();
   const { dayStartHour, timeFormat } = usePersonalPrefs();
+  const { width, fontScale } = useWindowDimensions();
+  // Large text on a small screen: the day goes under the title.
+  const narrow = width / Math.max(1, fontScale) < 260;
   const scrollRef = useRef<ScrollViewInstance>(null);
+  const [choosing, setChoosing] = useState<string | null>(null);
   const nowMs = useMinute() * 60_000;
   const zone = deviceTimeZone();
   const nowInstant = useMemo(() => Temporal.Instant.fromEpochMilliseconds(nowMs), [nowMs]);
@@ -244,6 +249,7 @@ function PlanDaySheetInner({
     });
   };
 
+  const moveLabel = `${balanced.size}개 나눠 옮기기`;
   const tomorrow = now.add({ days: 1 });
   const nextMonday = now.add({ days: 8 - now.dayOfWeek });
   const activeTab = overdue.length === 0 ? 'suggest' : tab;
@@ -251,7 +257,7 @@ function PlanDaySheetInner({
   const cursor = useListCursor(activeItems, itemTaskId, {
     enabled: visible,
     scrollRef,
-    estimatedRowHeight: activeTab === 'overdue' ? 96 : 60,
+    estimatedRowHeight: activeTab === 'overdue' ? 56 : 60,
   });
 
   useKeyHandler(
@@ -319,124 +325,117 @@ function PlanDaySheetInner({
 
   return (
     <>
-      {plannedMinutes > 0 ? (
-        <View style={[styles.plannedPill, { backgroundColor: colors.surfaceMuted }]}>
-          <Icon name="clock" size={13} color={colors.textFaint} />
-          <Txt variant="caption" tone="muted" tabular>{`예정 ${formatDurationMinutes(plannedMinutes)}`}</Txt>
-        </View>
-      ) : null}
       {overdue.length > 0 ? (
         <View style={{ marginBottom: space.md }}>
           <Segmented<'overdue' | 'suggest'>
             value={activeTab} onChange={setTab}
             options={[
-              { value: 'overdue', label: `지난 일 ${overdue.length}`, icon: 'alert-circle' },
-              { value: 'suggest', label: `추천 ${suggestions.length}`, icon: 'star' },
+              { value: 'overdue', label: `지난 일 ${overdue.length}` },
+              { value: 'suggest', label: `추천 ${suggestions.length}` },
             ]} />
         </View>
       ) : null}
 
-      <ScrollView ref={scrollRef} style={{ maxHeight: 460 }} contentContainerStyle={{ gap: space.md, paddingBottom: space.sm }}>
+      <ScrollView ref={scrollRef} style={styles.scroll} contentContainerStyle={activeTab === 'suggest' && styles.suggestList}>
         {activeTab === 'overdue' ? (
           <>
-            <View style={[styles.banner, { backgroundColor: colors.surfaceMuted }]}>
-              <View style={styles.bannerHeader}>
-                <Icon name="zap" size={14} color={colors.textMuted} />
-                <Txt variant="smallStrong" style={{ flex: 1 }}>자동 나누기</Txt>
-              </View>
-              <View style={styles.bannerActions}>
-                <Button label={`${balanced.size}개 나눠 옮기기`} disabled={!balanced.size} onPress={applyBalanced} style={{ flexGrow: 1, minHeight: 44 }} />
-                <Button label="모두 오늘로" kind="secondary" onPress={applyAllToday} style={{ flexGrow: 1, minHeight: 44 }} />
-              </View>
-            </View>
-
-            {proposals.map(({ task }) => {
+            {proposals.map(({ task }, index) => {
               const targetDate = balanced.get(task.id);
               const targetLabel = targetDate ? formatDate(targetDate, now) : '직접 선택';
-              const showProposedChip = targetDate && Temporal.PlainDate.compare(targetDate, now) !== 0
-                && Temporal.PlainDate.compare(targetDate, tomorrow) !== 0;
-              const showNextMondayChip = !targetDate || !showProposedChip || Temporal.PlainDate.compare(targetDate, nextMonday) !== 0;
+              const open = choosing === task.id;
+              const choices: { label: string; date: PlainDate | null }[] = [
+                { label: '오늘', date: now }, { label: '내일', date: tomorrow }, { label: '다음 주', date: nextMonday }, { label: '날짜 없음', date: null },
+              ];
+              if (targetDate && !choices.some(({ date }) => date?.equals(targetDate))) choices.splice(2, 0, { label: targetLabel, date: targetDate });
+              const perLine = narrow ? 2 : choices.length > 4 ? 3 : 4;
               return (
                 <View
                   key={task.id}
                   style={[
-                    styles.item,
-                    { borderBottomColor: colors.border },
+                    index > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
                     cursor.focusedId === task.id && { backgroundColor: colors.accentSoft, borderRadius: radius.sm },
                   ]}>
-                  <Pressable
-                    accessibilityRole="button" accessibilityLabel={task.title + ' 자세히 보기'}
-                    onPress={() => openTask(task)}
-                    style={({ pressed }) => [styles.itemHeader, { opacity: pressed ? 0.6 : 1 }]}>
-                    <Txt variant="taskTitle" numberOfLines={1} style={{ flex: 1 }}>
-                      <PriorityMark priority={task.priority} />
-                      {task.title}
-                    </Txt>
-                    <Txt variant="smallStrong" tone={targetDate ? 'default' : 'muted'}>
-                      → {targetLabel}
-                    </Txt>
-                  </Pressable>
-                  <View style={styles.chipRow}>
-                    <Chip
-                      icon="sun" label="오늘"
-                      onPress={() => rescheduleWithUndo(task, now, '오늘')} />
-                    <Chip
-                      icon="sunrise" label="내일"
-                      onPress={() => rescheduleWithUndo(task, tomorrow, '내일')} />
-                    {showProposedChip ? (
-                      <Chip
-                        icon="zap" label={targetLabel} tone="set"
-                        onPress={() => rescheduleWithUndo(task, targetDate, targetLabel)} />
-                    ) : null}
-                    {showNextMondayChip ? (
-                      <Chip
-                        icon="arrow-right" label="다음 주"
-                        onPress={() => rescheduleWithUndo(task, nextMonday, '다음 주')} />
-                    ) : null}
-                    <Chip
-                      icon="inbox" label="날짜 없음"
-                      onPress={() => {
-                        haptic.tap();
-                        flow.reschedule(task, null);
-                      }} />
-                    <Chip
-                      icon="check" label="완료"
+                  <View style={styles.item}>
+                    <Checkbox checked={false} size={20} priority={task.priority} label={task.title + ' 완료'} hitSlop={12}
                       onPress={() => {
                         haptic.success();
                         flow.complete(task);
                       }} />
+                    <View style={narrow ? styles.itemStacked : styles.itemLine}>
+                      <Pressable
+                        accessibilityRole="button" accessibilityLabel={task.title + ' 자세히 보기'}
+                        onPress={() => openTask(task)}
+                        style={({ pressed }) => [styles.itemTitle, !narrow && { flex: 1 }, { opacity: pressed ? 0.6 : 1 }]}>
+                        <Txt variant="taskTitle" numberOfLines={2}>
+                          <PriorityMark priority={task.priority} />
+                          {task.title}
+                        </Txt>
+                      </Pressable>
+                      <Pressable
+                        accessibilityRole="button" accessibilityState={{ expanded: open }}
+                        accessibilityLabel={targetDate ? `${task.title}, ${targetLabel} 추천, 다른 날짜 선택` : `${task.title}, 날짜 직접 선택`}
+                        onPress={() => {
+                          haptic.tap();
+                          setChoosing(open ? null : task.id);
+                        }}
+                        style={({ pressed }) => [styles.itemDay, { opacity: pressed ? 0.6 : 1 }]}>
+                        <Txt variant="smallStrong" tone={targetDate ? 'accent' : 'muted'}>{targetLabel}</Txt>
+                        <Icon name={open ? 'chevron-up' : 'chevron-down'} size={16} color={colors.textFaint} />
+                      </Pressable>
+                    </View>
                   </View>
+                  {open ? (
+                    <View style={styles.choices}>
+                      {Array.from({ length: Math.ceil(choices.length / perLine) }, (_, line) => (
+                        <View key={line} style={styles.choiceLine}>
+                          {choices.slice(line * perLine, (line + 1) * perLine).map(({ label, date }) => (
+                            <Chip key={label} label={label} selected={!!date && !!targetDate?.equals(date)} style={styles.choice}
+                              onPress={() => {
+                                if (date) {
+                                  rescheduleWithUndo(task, date, label);
+                                  return;
+                                }
+                                haptic.tap();
+                                flow.reschedule(task, null);
+                              }} />
+                          ))}
+                        </View>
+                      ))}
+                    </View>
+                  ) : null}
                 </View>
               );
             })}
           </>
         ) : (
           <>
+            {plannedMinutes > 0 ? (
+              <Txt variant="small" tone="muted" tabular>{`오늘 예정 ${formatDurationMinutes(plannedMinutes)}`}</Txt>
+            ) : null}
             {autoSlotPlan.length > 0 ? (
               <View style={[styles.banner, { backgroundColor: colors.surfaceMuted }]}>
                 <View style={styles.bannerHeader}>
-                  <Icon name="clock" size={14} color={colors.textMuted} />
                   <Txt variant="smallStrong" style={{ flex: 1 }}>빈 시간에 넣기</Txt>
-                  <Txt variant="caption" tone="faint" tabular>{autoSlotPlan.length}개</Txt>
+                  <Txt variant="small" tone="faint" tabular>{autoSlotPlan.length}개</Txt>
                 </View>
                 <View style={{ gap: 3 }}>
                   {autoSlotPlan.slice(0, 3).map((item) => (
                     <View key={item.task.id} style={styles.slotPreviewRow}>
-                      <Txt variant="caption" tone="accent" tabular style={{ minWidth: 56 }}>
+                      <Txt variant="small" tone="muted" tabular style={{ minWidth: 68 }}>
                         {formatTime(item.minutes, timeFormat)}
                       </Txt>
-                      <Txt variant="caption" tone="muted" numberOfLines={1} style={{ flex: 1 }}>
+                      <Txt variant="small" numberOfLines={1} style={{ flex: 1 }}>
                         {item.task.title}
                       </Txt>
                     </View>
                   ))}
                   {autoSlotPlan.length > 3 ? (
-                    <Txt variant="caption" tone="faint" tabular>
+                    <Txt variant="small" tone="faint" tabular>
                       +{autoSlotPlan.length - 3}
                     </Txt>
                   ) : null}
                 </View>
-                <Button label="자동으로 넣기" icon="clock" onPress={applyAutoSlots} style={{ minHeight: 38, marginTop: 2 }} />
+                <Button label="자동으로 넣기" onPress={applyAutoSlots} style={[styles.action, { marginTop: space.xs }]} />
               </View>
             ) : null}
 
@@ -450,7 +449,7 @@ function PlanDaySheetInner({
                     ? `${progress.completed}/${progress.total}`
                     : null;
                   const durationLabel = task.duration_minutes ? formatDurationMinutes(task.duration_minutes) : null;
-                  const hasMeta = !!(dateLabel || progressLabel || durationLabel);
+                  const meta = [dateLabel, durationLabel, progressLabel].filter(Boolean).join(' · ');
                   return (
                     <View
                       key={task.id}
@@ -467,28 +466,7 @@ function PlanDaySheetInner({
                           <PriorityMark priority={task.priority} />
                           {task.title}
                         </Txt>
-                        {hasMeta ? (
-                          <View style={styles.suggestMeta}>
-                            {dateLabel ? (
-                              <View style={styles.metaChip}>
-                                <Icon name="calendar" size={11} color={colors.textFaint} />
-                                <Txt variant="caption" tone="muted">{dateLabel}</Txt>
-                              </View>
-                            ) : null}
-                            {durationLabel ? (
-                              <View style={styles.metaChip}>
-                                <Icon name="clock" size={11} color={colors.textFaint} />
-                                <Txt variant="caption" tone="muted" tabular>{durationLabel}</Txt>
-                              </View>
-                            ) : null}
-                            {progressLabel ? (
-                              <View style={styles.metaChip}>
-                                <Icon name="check-square" size={11} color={colors.textFaint} />
-                                <Txt variant="caption" tone="muted" tabular>{progressLabel}</Txt>
-                              </View>
-                            ) : null}
-                          </View>
-                        ) : null}
+                        {meta ? <Txt variant="small" tone="muted" tabular>{meta}</Txt> : null}
                       </Pressable>
                       <Pressable
                         accessibilityRole="button" accessibilityLabel={task.title + ' 오늘로 옮기기'}
@@ -510,38 +488,67 @@ function PlanDaySheetInner({
           </>
         )}
       </ScrollView>
-      {activeTab === 'overdue' ? deletes : null}
-      <Button
-        label="AI 하루 계획" leading={<AiIcon size={16} color={colors.text} />} kind="secondary" style={{ marginTop: space.sm }}
-        onPress={() => {
-          onClose();
-          router.push(AI_ROUTES.plan);
-        }} />
+      {activeTab === 'overdue' ? (
+        <>
+          <View style={styles.move}>
+            <Half beside="모두 오늘로">
+              <Button label={moveLabel} disabled={!balanced.size} onPress={applyBalanced} style={styles.action} />
+            </Half>
+            <Half beside={moveLabel}>
+              <Button label="모두 오늘로" kind="secondary" onPress={applyAllToday} style={styles.action} />
+            </Half>
+          </View>
+          {deletes}
+        </>
+      ) : (
+        <Button
+          label="AI 하루 계획" leading={<AiIcon size={16} color={colors.text} />} kind="secondary" style={[styles.action, { marginTop: space.md }]}
+          onPress={() => {
+            onClose();
+            router.push(AI_ROUTES.plan);
+          }} />
+      )}
     </>
   );
 }
 
+/** As wide as the longer of the two labels, so both halves stay equal and go under each other together (`OverdueBar`). */
+function Half({ beside, children }: { beside: string; children: ReactNode }) {
+  return (
+    <View style={styles.half}>
+      {children}
+      <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.beside}><Txt variant="bodyStrong">{beside}</Txt></View>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
-  plannedPill: {
-    flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start',
-    paddingHorizontal: 10, paddingVertical: 5, borderRadius: radius.pill, marginBottom: space.sm,
-  },
+  // It gives way to the buttons below, which are always in view.
+  scroll: { maxHeight: 460, flexShrink: 1 },
+  suggestList: { gap: space.md, paddingBottom: space.sm },
   banner: { borderRadius: radius.md, padding: space.md, gap: space.sm },
   bannerHeader: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  bannerActions: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   slotPreviewRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
-  item: { borderBottomWidth: StyleSheet.hairlineWidth, paddingHorizontal: space.xs, paddingTop: space.xs, paddingBottom: space.md, gap: space.sm },
-  itemHeader: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
-  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  item: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 56, paddingHorizontal: space.xs },
+  itemLine: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  itemStacked: { flex: 1, minWidth: 0, paddingVertical: space.xs },
+  itemTitle: { minHeight: 48, justifyContent: 'center' },
+  itemDay: { flexDirection: 'row', alignItems: 'center', gap: space.xs, minHeight: 48, paddingLeft: space.xs },
+  choices: { gap: space.sm, paddingHorizontal: space.xs, paddingBottom: space.md },
+  choiceLine: { flexDirection: 'row', gap: space.sm },
+  choice: { flex: 1, minHeight: 44, justifyContent: 'center', paddingHorizontal: space.xs, borderRadius: radius.md },
+  // The same shape as 선택 삭제 and 모두 삭제 below, so the four stand in one grid.
+  move: { flexDirection: 'row', flexWrap: 'wrap', gap: space.md, marginTop: space.md },
+  half: { flexGrow: 1 },
+  beside: { height: 0, overflow: 'hidden', opacity: 0, paddingHorizontal: space.sm },
+  action: { minHeight: 52, borderRadius: radius.md, paddingHorizontal: space.sm },
   suggestRow: {
-    flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.xs, paddingVertical: 10,
+    flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.xs, paddingVertical: space.sm,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  suggestLead: { flex: 1, gap: 3 },
-  suggestMeta: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
-  metaChip: { flexDirection: 'row', alignItems: 'center', gap: 3 },
+  suggestLead: { flex: 1, gap: 2, minHeight: 44, justifyContent: 'center' },
   emptySuggest: { paddingVertical: space.xl, alignItems: 'center', gap: space.sm },
   addPill: {
-    flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 12, height: 34, borderRadius: radius.pill,
+    flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 12, minHeight: 44, borderRadius: radius.md,
   },
 });
