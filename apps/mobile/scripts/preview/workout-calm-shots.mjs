@@ -110,6 +110,7 @@ shot('routine-copy', [wait(), tap('하체 A 노을 수정'), wait(), { fill: { l
   check(async page => assert.equal(await page.getByLabel('루틴 이름', { exact: true }).inputValue(), '하체 A 새벽'))], ['360', '320L']);
 shot('record', [wait(), tap('기록'), wait(), snap('list'), tap('상체 A 별빛 기록 열기'), wait(), bottom, wait(), snap('end'),
   check(async page => assert.equal(await page.getByLabel('루틴 복제', { exact: true }).count(), 0)),
-  tap('기록 삭제'), wait(), snap('ask'), last('삭제'), wait(700), check(async page => assert.ok((await text(page)).includes('운동 기록을 삭제했어요.'))),
+  tap('기록 삭제'), wait(), snap('ask'),
+  check(async page => assert.match(await text(page), /(어제|그제|일 \(.\)) (오전|오후) \d+:\d\d 상체 A 별빛 기록을 삭제할까요\?/)), last('삭제'), wait(700), check(async page => assert.ok((await text(page)).includes('운동 기록을 삭제했어요.'))),
   last('실행 취소'), wait(), offers('상체 A 별빛 기록 열기')], ['360', '320L']);
 export default shots;

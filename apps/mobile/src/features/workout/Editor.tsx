@@ -87,8 +87,8 @@ function exerciseNames(entries: Entry[]) {
   return names;
 }
 
-/** What is done with the whole of a saved routine or record, as it was saved. `remove` closes the editor once it is gone. */
-export type Manage = { name: string; copy?: () => void; remove: () => void; resumed?: boolean };
+/** What is done with the whole of a saved routine or record, as it was opened. `remove` closes the editor once it is gone, and says whether it is. */
+export type Manage = { name: string; copy?: () => void; remove: () => Promise<boolean>; resumed?: boolean };
 
 export function Editor({ initial, running, focused, logs, plans, tips, persistTip, journal, commit, close, retry, onRoutineEdit, links,
   unfinished, onNewExercise, details, view, program, openWeeks, guide, today, condition, top, manage }: {
@@ -523,6 +523,17 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
   function cancel(then?: () => void) {
     if (fresh()) void own.end((_value, where) => close(where)).then(then, () => { /* It says so. */ });
   }
+  // Until the storage has answered nothing else is done with the page, and Back does not leave it.
+  const removing = useRef(false);
+  function drop() {
+    if (!manage || !fresh()) return;
+    removing.current = true;
+    void own.end(async () => {
+      if (await manage.remove()) return;
+      removing.current = false;
+      void own.update(now => ({ ...now, ending: false }));
+    });
+  }
   useEffect(() => {
     if (!focused) return;
     const show = Keyboard.addListener('keyboardDidShow', () => showKeyboard(true));
@@ -534,6 +545,7 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
   useEffect(() => {
     if (!focused) return;
     return onBack(() => {
+      if (removing.current) return true;
       if (overlay.current?.dismissMenu()) return true;
       if (memoInput.current?.isFocused()) memoInput.current.blur();
       else if (pad) hidePad();
@@ -797,7 +809,7 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
         ListFooterComponent={live ? d.blocks.length ? tools : undefined : manage && <View style={[styles.row, { gap: space.sm }]}>
           {manage.copy && <Button kind="secondary" label={edited ? '저장된 루틴 복제' : '루틴 복제'} disabled={busy} style={styles.fill} onPress={() => cancel(manage.copy)} />}
           <Button kind="danger" label={past ? '기록 삭제' : '루틴 삭제'} disabled={busy} style={styles.fill}
-            onPress={() => ask({ title: manage.name + (past ? ' 기록을' : ' 루틴을') + ' 삭제할까요?', run: () => { if (fresh()) manage.remove(); } })} />
+            onPress={() => ask({ title: manage.name + (past ? ' 기록을' : ' 루틴을') + ' 삭제할까요?', run: drop })} />
         </View>}
         renderItem={({ item }) => <ExerciseCard group={item} source={live ? initial.source : null} meta={meta} max={view.max} program={program} guide={guide} layout={layout} warmups={warmups}
           rest={item.some(e => expanded.has(e.id)) ? d.rest?.from : undefined}
