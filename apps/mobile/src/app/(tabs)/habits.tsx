@@ -12,7 +12,9 @@ import {
 } from '@/components/ui';
 import { requireHabitDay, useHabitActions, useHabitDetails, useHabits } from '@/data/habits';
 import { HabitHistoryRetry } from '@/features/habits/HabitHistoryRetry';
-import { pasteHabitsFromClipboard, pasteLocationLabel, useItemClipboard } from '@/features/clipboard/itemClipboard';
+import {
+  clipboardSummaryLabel, pasteHabitsFromClipboard, pasteLocationLabel, useItemClipboard,
+} from '@/features/clipboard/itemClipboard';
 import { PasteBanner } from '@/features/clipboard/PasteBanner';
 import { DayKindPickerSheet, useDayKindToggle } from '@/features/dayType/DayKindChip';
 import { DayKindCalendarSheet, DayKindManageSheet } from '@/features/dayType/DayKindSettings';
@@ -574,9 +576,9 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
     }
   }, [isLoading, anchor, latchedRunKey, activeRunKey, runnerItems.length]);
 
-  // Groups with any open habit can run as a routine.
-  const routineGroups = groupedHabits.map(group => ({ key: group.key, open: group.items.filter(h => !isSettledToday(h)).length }))
-    .filter(group => group.open);
+  // Groups with any open habit can run as a routine. Only the menu and its chooser show them, so only they count.
+  const routineGroups = menuOpen || routinesOpen
+    ? groupedHabits.map(group => ({ key: group.key, open: group.items.filter(h => !isSettledToday(h)).length })).filter(group => group.open) : [];
   // The 기상 루틴 (habits chained after waking up) checks all of today's habits regardless of view filter.
   const wakeHabitIds = useMemo(() => {
     const roots = todayAllHabits.filter((habit) => todayAllLinks[habit.id]?.after === WAKE).map((habit) => habit.id);
@@ -1288,6 +1290,12 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
       <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)}>
         {menuOpen ? (
           <ScrollView style={{ flexGrow: 0 }}>
+            {/* Otherwise the line above the list pastes; while selecting it is away. */}
+            {selecting && clipboard?.kind === 'habits' ? (
+              <Row
+                icon="clipboard" label={`${clipboardSummaryLabel(clipboard)} 붙여넣기`} detail={pasteLoc || undefined}
+                onPress={() => fromMenu(() => pasteHabits())} />
+            ) : null}
             {dayKinds.length > 0 && liveHabits.length > 0 ? (
               <View style={[styles.kindTile, { backgroundColor: colors.surfaceMuted }]}>
                 <Pressable
@@ -1308,7 +1316,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
                     {[{ id: 'all', label: '전체' }, ...dayKinds].map((opt) => (
                       <Chip
                         key={opt.id} radio label={opt.label} accessibilityLabel={opt.id === 'all' ? '모든 습관 보기' : `${opt.label} 습관 보기`}
-                        selected={kindFilter === opt.id} style={styles.tallChip}
+                        selected={kindFilter === opt.id} style={[styles.tallChip, styles.kindChoice]}
                         onPress={() => fromMenu(() => {
                           haptic.tap();
                           setRemainingDay(null);
@@ -1326,7 +1334,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
               })} />
             ) : null}
             {routineNames.length ? (
-              <Row icon="play" label="루틴 시작" detail={routineNames.join(' · ')} onPress={() => fromMenu(openRoutines)} />
+              <Row icon="play" label="루틴 시작" detail={routineNames.join(' · ')} detailBelow={width / fontScale < 300} onPress={() => fromMenu(openRoutines)} />
             ) : null}
             {placed.length > 1 ? (
               <Row
@@ -1495,6 +1503,7 @@ const styles = StyleSheet.create({
   },
   kindTile: { borderRadius: radius.md, marginBottom: space.sm },
   kindHead: { minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingHorizontal: space.md, paddingVertical: space.sm },
+  kindChoice: { paddingHorizontal: space.lg },
   kindChoices: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, paddingHorizontal: space.md, paddingBottom: space.md },
   cardRows: { paddingHorizontal: space.lg },
   selectableRow: {

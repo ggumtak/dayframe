@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { Button, Chip, Divider, Icon, Row, Segmented, Sheet, Txt } from '@/components/ui';
 import { useHabits } from '@/data/habits';
@@ -43,6 +43,7 @@ export function StartCondition(props: {
   const { colors } = useTheme();
   const { data: habits } = useHabits();
   const { startOfWeek } = usePersonalPrefs();
+  const { width, fontScale } = useWindowDimensions();
   const { custom: customDayKinds, hiddenBuiltins } = dayTypes.useValue();
   const links = useHabitMetaMap();
   const [picking, setPicking] = useState(false);
@@ -102,7 +103,7 @@ export function StartCondition(props: {
     <View style={{ gap: space.md }}>
       <View style={{ gap: space.sm }}>
         <Txt variant="eyebrow" tone="muted" accessibilityRole="header">시간대</Txt>
-        <Segmented<HabitTimeOfDay>
+        <Segmented<HabitTimeOfDay> tall wrap={width / fontScale < 300}
           value={resolvedTime}
           options={TIME_SEGMENT_OPTIONS}
           onChange={onTimePress}
@@ -269,6 +270,7 @@ const DAY_SEGMENT_OPTIONS: { value: DaySegmentValue; label: string }[] = [
  */
 export function HabitDaysPicker({ value, onChange }: { value: HabitMeta['days']; onChange: (days: HabitMeta['days']) => void }) {
   const { colors } = useTheme();
+  const { width, fontScale } = useWindowDimensions();
   const { custom, hiddenBuiltins } = dayTypes.useValue();
   const [manageOpen, setManageOpen] = useState(false);
   const options = allDayKinds(custom, hiddenBuiltins);
@@ -309,7 +311,7 @@ export function HabitDaysPicker({ value, onChange }: { value: HabitMeta['days'];
     return (
       <View style={{ gap: space.sm }}>
         {header}
-        <Segmented<DaySegmentValue>
+        <Segmented<DaySegmentValue> tall wrap={width / fontScale < 300}
           value={segmentValue}
           options={DAY_SEGMENT_OPTIONS}
           onChange={(next) => onChange(next === 'all' ? undefined : next)}

@@ -157,7 +157,9 @@ export default function HabitDetail() {
   const actions = useHabitActions();
   const habit = habits?.find((item) => item.id === id);
   // The page is today's record and what came before; 습관 설정 lies over it. A link can open it on one of its parts.
-  const [settingUp, setSettingUp] = useState(!!part);
+  // An archived habit has no such parts; what a link has to show there is 보관 해제, on the record.
+  const [chosen, setSettingUp] = useState<boolean | null>(null);
+  const settingUp = chosen ?? (!!part && !habit?.archived_at);
   const [name, setName] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
   // The look being edited in the sheet; null while the sheet is closed.
@@ -183,7 +185,7 @@ export default function HabitDetail() {
     setSavingGoal(false);
   }
 
-  const linked = part === 'days' || part === 'run';
+  const linked = chosen === null && (part === 'days' || part === 'run');
   const openSettings = (open: boolean) => {
     setSettingUp(open);
     scrollRef.current?.scrollTo({ y: 0, animated: false });
@@ -390,7 +392,8 @@ export default function HabitDetail() {
         if (!event.repeat) setHabitMeta(habit.id, { priority: nextPriority });
         return true;
       }
-      if (matchesCombo(event, 'space') || matchesCombo(event, 'x')) {
+      // Not from 습관 설정, where today's record is out of sight.
+      if (!settingUp && (matchesCombo(event, 'space') || matchesCombo(event, 'x'))) {
         if (!event.repeat) toggle(day);
         return true;
       }
