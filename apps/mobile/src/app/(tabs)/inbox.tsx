@@ -24,7 +24,9 @@ import {
   useSectionActions, useSections, useSubtaskProgress, useTagNames, useTaskActions, useTaskIndex,
   savePositions,
 } from '@/data/tasks';
-import { pasteLocationLabel, pasteTasksFromClipboard, useItemClipboard } from '@/features/clipboard/itemClipboard';
+import {
+  clipboardSummaryLabel, pasteLocationLabel, pasteTasksFromClipboard, useItemClipboard,
+} from '@/features/clipboard/itemClipboard';
 import { PasteBanner } from '@/features/clipboard/PasteBanner';
 import {
   type HardwareKeyEvent, KEY_PRIORITY, matchesCombo, useAddShortcut, useKeyHandler, useListCursor, useScreenContext, useScreenFocused, useTaskShortcuts,
@@ -774,6 +776,8 @@ export default function Inbox() {
 
   // ☰, 에일리 and ⋯ leave little room for long names at larger text sizes.
   const { width, fontScale } = useWindowDimensions();
+  // One row of colours where each gets 44, otherwise two.
+  const swatchWidth = (width - space.lg * 2) / LIST_COLORS.length < 44 ? '25%' : `${100 / LIST_COLORS.length}%` as const;
   const separateTitle = !!(selected || activeSavedFilter) && title.length * 20 * fontScale > width - 160;
   const chipLimit = Math.max(5, Math.floor((width - 150) / (13 * Math.max(1, fontScale))));
   const shortName = (name: string) => name.length > chipLimit ? Array.from(name).slice(0, chipLimit - 1).join('').trimEnd() + '…' : name;
@@ -1042,10 +1046,10 @@ export default function Inbox() {
       {projectProgress || canFilter ? (
         <View style={styles.toolRow}>
           {canFilter ? (
-            <View style={[styles.filterBox, filterOn && { backgroundColor: colors.accentSoft }]}>
+            <View style={styles.filterBox}>
+              {filterOn ? <View style={[styles.filterFill, { backgroundColor: colors.accentSoft }]} /> : null}
               <Pressable
                 accessibilityRole="button" accessibilityLabel={`필터, ${filterLabel}${filterCounts[listFilter] ? ` ${filterCounts[listFilter]}개` : ''}`}
-                hitSlop={filterOn ? { top: 4, bottom: 4 } : undefined}
                 onPress={() => {
                   haptic.tap();
                   setPickingFilter(true);
@@ -1059,7 +1063,7 @@ export default function Inbox() {
               </Pressable>
               {filterOn ? (
                 <Pressable
-                  accessibilityRole="button" accessibilityLabel="필터 해제" hitSlop={{ top: 4, bottom: 4 }}
+                  accessibilityRole="button" accessibilityLabel="필터 해제"
                   onPress={() => {
                     haptic.tap();
                     selectFilter('all');
@@ -1307,6 +1311,15 @@ export default function Inbox() {
       <SelectionBatchBar selection={selection} inView={visibleTasks} />
 
       <Sheet visible={listMenu} onClose={() => setListMenu(false)}>
+        {/* Rows for what the screen itself does not offer just now: the paste bar, 하나씩 정리 and 필터 each stand there otherwise. */}
+        {selecting && canPasteTasks && clipboard ? (
+          <Row
+            icon="clipboard" label={`${clipboardSummaryLabel(clipboard)} 붙여넣기`} detail={pasteLoc || undefined}
+            onPress={() => {
+              setListMenu(false);
+              handlePaste();
+            }} />
+        ) : null}
         <Row
           icon="sliders" label="정렬"
           detail={activeSavedFilter && sort === 'manual' ? sortLabels.schedule : sortLabels[sort]}
@@ -1322,6 +1335,22 @@ export default function Inbox() {
               setListMenu(false);
               if (selecting) clearSelection();
               else selection.enter();
+            }} />
+        ) : null}
+        {effectiveScope === 'inbox' && scopeRoots.length >= 2 && (selecting || !offerTriage) ? (
+          <Row
+            icon="zap" label="미분류 정리"
+            onPress={() => {
+              setListMenu(false);
+              openTriage();
+            }} />
+        ) : null}
+        {savedFilters.length > 0 && !canFilter ? (
+          <Row
+            icon="filter" label="저장된 필터"
+            onPress={() => {
+              setListMenu(false);
+              setPickingSavedFilter(true);
             }} />
         ) : null}
         <Row
@@ -1349,29 +1378,31 @@ export default function Inbox() {
       </Sheet>
 
       <Sheet visible={pickingFilter} onClose={() => setPickingFilter(false)} title="필터">
-        {filterOptions.map((option) => (
-          <Row
-            key={option.value} label={option.label} radioChecked={listFilter === option.value}
-            detail={filterCounts[option.value] ? `${filterCounts[option.value]}개` : undefined}
-            trailing={<View style={styles.checkSlot}>{listFilter === option.value ? <Icon name="check" size={18} color={colors.accentText} /> : null}</View>}
-            onPress={() => {
-              haptic.tap();
-              setPickingFilter(false);
-              selectFilter(option.value);
-            }} />
-        ))}
-        {savedFilters.length > 0 ? (
-          <>
-            <Divider style={{ marginVertical: space.xs }} />
+        <PlainScroll style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false}>
+          {filterOptions.map((option) => (
             <Row
-              label="저장된 필터" detail={`${savedFilters.length}개`}
-              trailing={<View style={styles.checkSlot}><Icon name="chevron-right" size={18} color={colors.textFaint} /></View>}
+              key={option.value} label={option.label} radioChecked={listFilter === option.value}
+              detail={filterCounts[option.value] ? `${filterCounts[option.value]}개` : undefined}
+              trailing={<View style={styles.checkSlot}>{listFilter === option.value ? <Icon name="check" size={18} color={colors.accentText} /> : null}</View>}
               onPress={() => {
+                haptic.tap();
                 setPickingFilter(false);
-                setPickingSavedFilter(true);
+                selectFilter(option.value);
               }} />
-          </>
-        ) : null}
+          ))}
+          {savedFilters.length > 0 ? (
+            <>
+              <Divider style={{ marginVertical: space.xs }} />
+              <Row
+                label="저장된 필터" detail={`${savedFilters.length}개`}
+                trailing={<View style={styles.checkSlot}><Icon name="chevron-right" size={18} color={colors.textFaint} /></View>}
+                onPress={() => {
+                  setPickingFilter(false);
+                  setPickingSavedFilter(true);
+                }} />
+            </>
+          ) : null}
+        </PlainScroll>
       </Sheet>
 
       <Sheet visible={pickingSavedFilter} onClose={() => setPickingSavedFilter(false)} title="저장된 필터">
@@ -1581,20 +1612,22 @@ export default function Inbox() {
       </Sheet>
 
       <Sheet visible={projectMenu && !!selected} onClose={() => setProjectMenu(false)} title={selected ? '#' + selected.name : ''}>
-        <Row icon="edit-2" label="목록 수정" onPress={openRename} />
-        <Row icon="plus" label="섹션 추가" onPress={openCreateSection} />
-        {canMoveProjectUp || canMoveProjectDown ? (
-          <OrderRow
-            onUp={canMoveProjectUp ? () => moveSelectedProject(-1) : undefined}
-            onDown={canMoveProjectDown ? () => moveSelectedProject(1) : undefined} />
-        ) : null}
-        <Divider style={{ marginVertical: space.xs }} />
-        <Row
-          icon="trash-2" label="목록 삭제" tone="danger"
-          onPress={() => {
-            setProjectMenu(false);
-            setConfirmDelete(true);
-          }} />
+        <PlainScroll style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false}>
+          <Row icon="edit-2" label="목록 수정" onPress={openRename} />
+          <Row icon="plus" label="섹션 추가" onPress={openCreateSection} />
+          {canMoveProjectUp || canMoveProjectDown ? (
+            <OrderRow
+              onUp={canMoveProjectUp ? () => moveSelectedProject(-1) : undefined}
+              onDown={canMoveProjectDown ? () => moveSelectedProject(1) : undefined} />
+          ) : null}
+          <Divider style={{ marginVertical: space.xs }} />
+          <Row
+            icon="trash-2" label="목록 삭제" tone="danger"
+            onPress={() => {
+              setProjectMenu(false);
+              setConfirmDelete(true);
+            }} />
+        </PlainScroll>
       </Sheet>
 
       <Sheet visible={savedViewMenu && !!activeSavedFilter} onClose={() => setSavedViewMenu(false)} title={activeSavedFilter?.name ?? ''}>
@@ -1730,7 +1763,7 @@ export default function Inbox() {
                       haptic.tap();
                       setProjectColor(swatch.stored);
                     }}
-                    style={styles.swatchCell}>
+                    style={[styles.swatchCell, { width: swatchWidth }]}>
                     <View style={[styles.swatch, { backgroundColor: isDark ? swatch.dark : swatch.light, borderColor: active ? colors.text : 'transparent' }]}>
                       {active ? <Icon name="check" size={14} color={colors.background} /> : null}
                     </View>
@@ -1887,10 +1920,12 @@ const styles = StyleSheet.create({
   lastDate: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingBottom: space.sm, minHeight: 38 },
   railItem: { minHeight: 44, justifyContent: 'center' },
   toolRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: space.md, minHeight: 44, paddingHorizontal: CARD_INSET, paddingBottom: 2 },
-  filterBox: { flexDirection: 'row', alignItems: 'center', borderRadius: radius.md, maxWidth: '100%' },
+  filterBox: { flexDirection: 'row', alignItems: 'center', maxWidth: '100%' },
+  // Lower than what can be pressed, so it stays clear of the chips above and the card below.
+  filterFill: { position: 'absolute', left: 0, right: 0, top: 4, bottom: 4, borderRadius: radius.md },
   filterButton: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingHorizontal: space.xs, flexShrink: 1 },
-  filterButtonOn: { minHeight: 36, paddingLeft: space.md },
-  filterClear: { width: 44, height: 36, alignItems: 'center', justifyContent: 'center' },
+  filterButtonOn: { paddingLeft: space.md },
+  filterClear: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   toolEnd: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: space.md, marginLeft: 'auto' },
   progress: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44 },
   tidyButton: { flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 44, paddingLeft: space.xs },
@@ -1904,8 +1939,8 @@ const styles = StyleSheet.create({
     alignItems: 'center', gap: 6, paddingHorizontal: space.xl, paddingTop: space.xl, paddingBottom: space.md,
   },
   input: { minHeight: 48, borderRadius: radius.md, borderWidth: 1, paddingHorizontal: space.md },
-  swatchRow: { flexDirection: 'row' },
-  swatchCell: { flex: 1, height: 44, alignItems: 'center', justifyContent: 'center' },
+  swatchRow: { flexDirection: 'row', flexWrap: 'wrap' },
+  swatchCell: { height: 44, alignItems: 'center', justifyContent: 'center' },
   swatch: { width: 30, height: 30, borderRadius: 15, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
   iconGrid: { flexDirection: 'row', flexWrap: 'wrap', margin: -4 },
   iconCell: { padding: 4 },

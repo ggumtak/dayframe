@@ -63,6 +63,15 @@ const calm = (most, mayCut = /$^/, low = /$^/) => async page => {
   assert.deepEqual(bad.filter(text => !mayCut.test(text)), []);
 };
 const names = async (page, wanted) => assert.deepEqual((await look(page)).presses.map(p => p.name), wanted);
+/** Sizes `calm` leaves out: the colours of a list and the ✕ of the filter are 44 both ways. */
+const roomy = async page => {
+  const boxes = await page.getByLabel(/^(색상 .+|필터 해제)$/).filter({ visible: true }).evaluateAll(all => all.map(el => { const r = el.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; }));
+  assert.ok(boxes.length && boxes.every(([w, h]) => w >= 44 && h >= 44), JSON.stringify(boxes));
+};
+const reach = async (page, locator) => { await locator.filter({ visible: true }).last().scrollIntoViewIfNeeded(); await locator.filter({ visible: true }).last().click({ timeout: 4000 }); await page.waitForTimeout(450); };
+const watchLists = async page => { page.sent = []; page.on('request', r => { if (!['GET', 'OPTIONS'].includes(r.method()) && r.url().includes('/projects')) page.sent.push(r.method()); }); };
+const switches = page => page.getByRole('switch').filter({ visible: true }).evaluateAll(all => all.map(el => el.checked ?? el.getAttribute('aria-checked') === 'true'));
+const openEditor = async page => { await press(page, '더 보기'); await press(page, '목록 관리, ' + WORK); await press(page, '목록 수정'); };
 /** The rail of lists scrolls sideways; task rows and chips keep the sizes the whole app gives them. */
 const RAIL = /^out: |미분류|전체|업무|개인|건강/;
 const ROWS = /./;
@@ -102,14 +111,50 @@ export default [
     page => press(page, '위로 옮기기'), page => press(page, '목록 수정'),
   ), snap('edit'), ...run(
     async page => assert.equal(await named(page, '목록 이름').inputValue(), WORK),
-    page => press(page, '맨 위에 고정'), page => press(page, '취소'),
-    page => page.getByText('· ' + WORK, { exact: false }).count().then(n => assert.equal(n, 0, 'pinned after 취소')),
-    page => press(page, '더 보기'), page => press(page, '목록 관리, ' + WORK), page => press(page, '목록 수정'),
+    roomy,
     page => press(page, '맨 위에 고정'), page => press(page, '진행률 표시'), page => press(page, '저장'),
     page => page.getByText('· ' + WORK, { exact: false }).first().waitFor({ timeout: 4000 }), page => gone(page, '1/6 완료'),
   )] },
+  // Each switch counts at once, as a switch does: Back keeps it, and 저장 (a rename on the server) is not needed for it.
+  { ...base, name: 'lists-switches', steps: run(watchLists, list(WORK), page => page.waitForTimeout(450), openEditor,
+    async page => {
+      const before = await switches(page);
+      assert.deepEqual(before, [false, true, false, false]);
+      for (const box of await page.getByRole('switch').filter({ visible: true }).all()) await box.click();
+      await page.keyboard.press('Escape'); await page.waitForTimeout(500);
+      await gone(page, '목록 이름');
+      await openEditor(page);
+      assert.deepEqual(await switches(page), before.map(on => !on), 'lost on Back');
+      await press(page, '취소');
+      await openEditor(page);
+      assert.deepEqual(await switches(page), before.map(on => !on), 'lost on 취소');
+      assert.deepEqual(page.sent, [], 'a switch wrote to the server');
+      await press(page, '저장');
+      await page.waitForTimeout(600);
+      assert.equal(page.sent.length, 1, '저장 renames once: ' + page.sent);
+    }) },
+  // What the screen does not offer just now waits in ⋯.
+  { ...base, name: 'lists-menu-filtered', steps: run(page => press(page, '필터, 전체 4개'), page => page.getByRole('radio', { name: /^날짜 없음/ }).click(), page => page.waitForTimeout(450), roomy,
+    page => press(page, '더 보기'), calm(5), page => names(page, ['정렬, 직접 정렬', '여러 개 선택', '미분류 정리', '체크리스트 템플릿']),
+    page => press(page, '미분류 정리'), page => page.getByText('1/4', { exact: true }).last().waitFor({ timeout: 4000 }).catch(() => page.getByText('0/4', { exact: true }).last().waitFor({ timeout: 1000 }))) },
+  { ...base, name: 'lists-menu-paste', steps: [{ hold: { text: '휴대폰 사진 백업' } }, wait, ...run(page => press(page, '더 많은 기능'),
+    async page => { if (await page.getByText('복사 · 복제').filter({ visible: true }).count()) await page.getByText('복사 · 복제').last().click(); await page.waitForTimeout(450); },
+    page => page.getByRole('button', { name: /^할 일 복사/ }).filter({ visible: true }).last().click({ timeout: 4000 }), page => page.waitForTimeout(700),
+    page => page.getByRole('button', { name: /붙여넣기/ }).filter({ visible: true }).last().waitFor({ timeout: 4000 }),
+    page => press(page, '더 보기'), async page => assert.equal((await look(page)).presses.filter(p => /붙여넣기/.test(p.name)).length, 0, 'twice on one screen'),
+    page => press(page, '여러 개 선택'), page => press(page, '더 보기'), calm(5),
+    page => page.getByRole('button', { name: /붙여넣기/ }).filter({ visible: true }).last().click({ timeout: 4000 }), page => page.waitForTimeout(700),
+    async page => assert.equal(await page.getByText('휴대폰 사진 백업', { exact: true }).filter({ visible: true }).count(), 2, 'not pasted'))] },
+  { ...base, name: 'lists-menu-empty', prepare: db => { db.tasks = db.tasks.filter(task => task.project_id !== projects[0].id); }, steps: run(
+    page => page.getByRole('button', { name: new RegExp('^' + WORK) }).filter({ visible: true }).first().click(), page => page.waitForTimeout(450),
+    page => press(page, '더 보기'), calm(5), page => page.getByRole('button', { name: /^저장된 필터/ }).last().click(), page => page.waitForTimeout(500),
+    page => page.getByRole('button', { name: /^가장 중요한 일/ }).last().waitFor({ timeout: 4000 })) },
+  // A split screen: the last row of a sheet can still be scrolled to.
+  { ...base, name: 'lists-low', viewport: { width: 360, height: 340 }, steps: run(page => press(page, '필터, 전체 4개'), page => reach(page, page.getByRole('button', { name: /^저장된 필터/ })),
+    page => page.keyboard.press('Escape'), page => page.waitForTimeout(500), list(WORK), page => page.waitForTimeout(450),
+    page => press(page, '더 보기'), page => reach(page, page.getByRole('button', { name: /^목록 관리/ })), page => page.waitForTimeout(450), page => reach(page, page.getByRole('button', { name: '목록 삭제' }))) },
   { ...base, name: 'lists-checklist', steps: run(list(WORK), page => page.waitForTimeout(450),
-    page => press(page, '더 보기'), page => press(page, '목록 관리, ' + WORK), page => press(page, '목록 수정'), page => press(page, '체크리스트 모드'), page => press(page, '저장'),
+    page => press(page, '더 보기'), page => press(page, '목록 관리, ' + WORK), page => press(page, '목록 수정'), page => press(page, '체크리스트 모드'), page => press(page, '취소'),
     page => there(page, '1/6 완료, 체크리스트'), page => page.getByText('체크 모두 해제 (1)').waitFor({ timeout: 4000 })) },
   { ...base, name: 'lists-hold', steps: [{ hold: { label: WORK + ' 5' } }, wait, ...run(page => there(page, '목록 수정'), page => press(page, '목록 삭제'),
     page => page.getByText(`#${WORK} 목록을 삭제할까요?`).first().waitFor({ timeout: 4000 }))] },
@@ -125,7 +170,7 @@ export default [
   { ...base, name: 'lists-new', path: '/inbox?create=1&at=1', steps: run(page => named(page, '목록 이름').waitFor({ timeout: 4000 }), calm(21, /$^/, /색상|목록 이름/), async page => assert.equal(await page.getByRole('switch').count(), 0)) },
   { ...large, name: 'lists-large', steps: [...run(calm(16, RAIL, ROWS)), snap('inbox'), ...run(list(WORK), page => page.waitForTimeout(450)), snap('one'), ...run(
     page => press(page, '필터, 전체 5개'), calm(6)), snap('filter'), { press: 'Escape' }, wait, ...run(
-    page => press(page, '더 보기'), calm(4)), snap('menu'), ...run(page => press(page, '목록 관리, ' + WORK), calm(5)), snap('manage'), ...run(page => press(page, '목록 수정'))] },
+    page => press(page, '더 보기'), calm(4)), snap('menu'), ...run(page => press(page, '목록 관리, ' + WORK), calm(5)), snap('manage'), ...run(page => press(page, '목록 수정'), roomy)] },
 
   { ...base, name: 'drawer', path: '/', steps: [...run(page => press(page, '메뉴 열기'),
     async page => { for (const label of ['설정', '검색', '새 목록 추가', '우선순위표', '완료한 일', '태그 4개 펼치기', '저장된 필터 3개 펼치기']) await there(page, label); },
