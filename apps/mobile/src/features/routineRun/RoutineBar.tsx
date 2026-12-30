@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { memo, type ReactNode, useMemo, useState } from 'react';
+import { memo, type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
@@ -143,12 +143,14 @@ export function RunningRoutineBar() {
  * routine-lock mode (방해금지 · 앱 차단 유지) is actively holding. While a run is going it shows the routine, its live
  * clock, 일시정지, 건너뛰기, 이어서, 완료 and 종료 (with confirmation).
  */
-export function RoutineBar({ wake = true, condensed = false, hidden = false, renderToday }: {
+export function RoutineBar({ wake = true, condensed = false, hidden = false, renderToday, onChooser }: {
   wake?: boolean;
   condensed?: boolean;
   hidden?: boolean;
-  /** Today offers the idle chooser from its ⋯ menu without relocating the active controls. */
-  renderToday?: (openChooser?: () => void) => ReactNode;
+  /** 할 일's own bar and lines, above the running routine's controls. The idle chooser has no line here then. */
+  renderToday?: () => ReactNode;
+  /** With `renderToday`: the way to open the chooser, or null while there is no routine to start. */
+  onChooser?: (open: (() => void) | null) => void;
 }) {
   const { colors } = useTheme();
   const { width, fontScale } = useWindowDimensions();
@@ -277,6 +279,15 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
     pendingCount,
     onLongBreak,
   ]);
+
+  const hasRotations = savedRotations.length > 0 && (appRuns || habits.length > 0);
+  const hasIdleLaunch = wakeOpen > 0 || startable.length > 0 || hasRotations;
+  const openChooser = useCallback(() => {
+    haptic.tap();
+    setChoosing(true);
+  }, []);
+  const offered = !run.active && (hasIdleLaunch || !!lockCue);
+  useEffect(() => { onChooser?.(offered ? openChooser : null); }, [onChooser, offered, openChooser]);
 
   if (hidden) return <>{renderToday?.()}</>;
 
@@ -446,8 +457,6 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
     );
   }
 
-  const hasRotations = savedRotations.length > 0 && (appRuns || habits.length > 0);
-  const hasIdleLaunch = wakeOpen > 0 || startable.length > 0 || hasRotations;
   if (!hasIdleLaunch && !lockCue && !choosing && !rotationSheetOpen && !inAppRotation) {
     return <>{renderToday?.()}</>;
   }
@@ -475,13 +484,9 @@ export function RoutineBar({ wake = true, condensed = false, hidden = false, ren
     </Pressable>
   ) : null;
 
-  const openChooser = () => {
-    haptic.tap();
-    setChoosing(true);
-  };
   return (
     <>
-      {renderToday?.(hasIdleLaunch || lockCue ? openChooser : undefined)}
+      {renderToday?.()}
       {renderToday ? null : hasIdleLaunch ? (
         <View style={[styles.card, condensed && styles.condensedOuter, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           {wakeOpen ? (

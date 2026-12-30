@@ -65,13 +65,13 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
 ## Layout: app bars, cards, drawer (화면 구조)
 
 - **App bar** (`Header` in `components/ui.tsx`) uses one 52 dp line with a 20 dp bold title and optional date and
-  day type. The right side holds screen actions and ends with 설정 when space allows (on 할 일 it is a row in ⋯). 할 일 · 목록 · 예정 start with
+  day type. The right side holds screen actions and ends with 설정 when space allows (on 할 일 it is in the drawer). 할 일 · 목록 · 예정 start with
   ☰ to open the drawer. Pushed screens start with a back arrow. On 할 일 the date opens the picker and `오늘`
   shows only on another day. The day type opens its picker and a long press opens the calendar of days.
   A sideways swipe on the bar moves one day and a swipe on 예정's week strip moves one week. ← / → moves a day and T returns to today.
   The week strip is on 예정. The selected date has a filled circle, today has an outline when unselected, and
   solid, hollow and red dots indicate open tasks, repeat previews and overdue tasks. The month picker uses the same dots.
-  Below 할 일's bar one line says how much of the whole day is done, habits shown as list rows included (`3/10 완료`),
+  Below 할 일's bar one line says how much of the whole day is done, habits shown as list rows included (`3/10 완료`, over `하루 한눈에 ›`, which it opens),
   `지난 일 2` while there is any, and has one named button for the other view (`시간표`, there `목록`). On wide tablets the
   timeline already sits beside the list and the button is gone. 습관 has
   `전체 · 출근하는 날 · 쉬는 날` under ⋯ → 보기, a view filter that says so in one line above the list while it is on.
@@ -96,14 +96,20 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   halves, on lines of their own; nothing is cut or shrunk. Multi-select has `모두 오늘로` and `여러 날로` as the halves. The
   timetable keeps the title's line alone, `모두 오늘로` and `여러 날로` as its words.
 - **할 일** (route `index`, one day at a time, today on every start and after the day rolls over): one job, finishing the
-  next thing. Under the summary line: `위에서부터 시작` (a run through the whole list) · 지난 일 when unfolded · one sortable
+  next thing. Under the summary line: `차례로 시작` (a run through the whole list) · 지난 일 when unfolded · one sortable
   list from edge to edge (habit rows share the same drag order) · then one quiet 48 dp line each, only while true:
   `습관 5개 남음` (above or below, by setting; opens 습관), `읽을 책 153쪽까지` (`오늘 분량 완료` once read), `오늘 피드백` (in the evening, once written, on past
-  days, or asked for in ⋯; it unfolds the same autosaving field), `완료한 일 3개`. Text is 20, 16 and 13 only, rows are at least
+  days, or asked for in 하루 한눈에; it unfolds the same autosaving field), `완료한 일 3개`. Text is 20, 16 and 13 only, rows are at least
   56 dp, and the + at the bottom right is the one filled button. Every open row has its check, its title and one grey line, and
   its own start button in one column at the right: ▶, or the word 시작 on the one row the day recommends
-  (지금 · 다음 · 추천). A task marked for the evening shows a moon. ⋯ names the rest: 하루 한눈에, 매트릭스, 시간대, 검색, 루틴 시작, 오늘 정리,
-  오늘 피드백, 그룹·정렬, 여러 개 선택, 공유, 설정. A day ahead shows its habits faint and not checkable; a
+  (지금 · 다음 · 추천). A task marked for the evening shows a moon. `루틴 시작` ends the line of
+  `차례로 시작` while there is a routine to start. Two more quiet lines come and go with the day: `하루의 다짐 정하기` until noon while
+  none is chosen, and from 18:00 `남은 일 6개 내일로`, which acts at one tap with an undo.
+  **⋯ asks one thing, how the list looks**: three equal tiles for the views, three for 시간대 · 정렬 · 그룹 with what each is set to
+  (one unfolds at a time), then 여러 개 선택 and 공유. **하루 한눈에 is the day as a whole**: how much is left, the next task with
+  집중 시작, up to three equal counts that open their lists, then two to a line what fits the day: 오늘 정리 · 남은 일 내일로 (asks which part
+  while 시간대 is on) · 오늘 돌아보기 · 일기에 남기기 · 하루의 다짐 정하기 while none is chosen.
+  검색 and 설정 are in the drawer, where habits stand is in 설정 → 할 일. A day ahead shows its habits faint and not checkable; a
   past day checks them in for that date. 출근 / 쉬는 날 of any date = what was set for it, else the usual week (설정 → 할 일 ·
   시간 기준 → 출근하는 요일), else 월–금 출근 (`dayKindOn`). Grouped views get one card per group, plus 핵심 and 저녁 cards. Selection hides the habits and 완료 cards.
   목록, 예정 (one card per day with tasks; empty days are one quiet line between cards), 검색, 완료한 일 and 설정 follow
@@ -238,6 +244,28 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   finished tasks (오늘's 완료, 완료한 일, 목록's 완료, 검색's 완료한 일) = `CompletedTaskRow` + `CompletedInspectSheet`
   (`CompletedEntriesCard` for a list card), so they behave the same in all four places.
 
+## One question at a time (고를 게 많은 화면 금지)
+
+The owner's standing rule: no screen, sheet or menu may show too much or ask for too many choices. It applies to every change.
+
+1. **One question.** Every screen, sheet and ⋯ answers one question that can be said in a few words. What answers another question
+   goes to the screen that asks it.
+2. **Count before you build.** At rest a menu has at most 8 things to press in at most 3 groups; a ninth may stand there only while something is
+   going on (`루틴 시작` during a run). A screen, or a sheet that is one of its own (하루 한눈에), has at most 11 controls beside its rows
+   and tabs. More means something has to leave, not that the text gets smaller.
+3. **A new row replaces one.** Nothing is added to a full menu. Never list what already has a door in the drawer, the tab bar,
+   the header or the row itself. A set of views is the exception: it is shown whole, with the current one marked.
+4. **At its moment.** What is true only for a while (evening, a copy waiting, nothing chosen yet) is one line while it is true.
+5. **Show the value, hide the options.** A choice shows what it is set to and unfolds its options on a tap, one choice at a time.
+   What is set once lives in 설정.
+6. **Equal things look equal.** Buttons side by side have one width, height and shape. At most one filled button. The action used
+   most, or asked for by the owner, gets the easiest place (모두 삭제: the right half, one tap, with undo).
+7. **One fact once.** No number, name or explanation twice on a screen. Help text only where a first use fails without it.
+8. **Nothing gets lost.** When something leaves a screen, the pull request says where it lives now, and a screen check taps it there.
+
+Look at how apps on the market solve it first. Lock the count of a changed screen in its check (`today-menu-shots.mjs`,
+`calm-today-shots.mjs`, `calm-focus-shots.mjs`).
+
 ## Vocabulary (용어)
 
 `할 일` (the first tab; 오늘 is a day, not the tab) · `출근하는 날` / `쉬는 날` · `완료한 일` · `직접 정렬` · `우선순위순` · `오늘 정리` (local plan) · `AI 하루 계획` · `AI 비서` (hub) · `AI 비서 설정`
@@ -246,7 +274,7 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
 ## 완료 효과와 하루 동선
 
 - 체크 시 반짝임은 225ms, 실행 취소 안내 안의 에일리는 24프레임을 1초 동안 한 번 표시한다. 안내의 문구와 취소 버튼을 우선하며, 효과가 끝나기 전에도 다음 동작을 받는다. 동작 줄이기와 완료 효과 설정을 따른다. 완료 후 다른 시트를 열면 실행 취소를 시트 위에 표시하고 응원을 다시 재생하지 않는다.
-- 할 일의 ⋯에서 하루 한눈에를 연다. 작은 화면과 큰 글자에서는 다음 할 일 아래에 집중 시작을 배치한다. 지난 날과 앞날에는 오늘의 타이머나 남은 습관을 제안하지 않는다.
+- 할 일의 완료 수(`3/10 완료 · 하루 한눈에`)를 눌러 하루 한눈에를 연다. 작은 화면과 큰 글자에서는 다음 할 일 아래에 집중 시작을 배치한다. 지난 날과 앞날에는 오늘의 타이머나 남은 습관을 제안하지 않는다.
 - 목록과 예정은 날짜별 막대와 예상 시간 표기를 공유한다. 빈 날, 시간 미입력, 반복 예정을 구분한다. 관찰일기의 하루 돌아보기에서는 선택 전까지 본문을 유지한다.
 
 ## Locked in code (코드로 잠금)

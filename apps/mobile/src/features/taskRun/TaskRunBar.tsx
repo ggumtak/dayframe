@@ -25,7 +25,11 @@ import { taskRun } from './store';
  * `byId` comes from Today: a task query of its own, mounted when the first load fails, would start that load again,
  * and Today would swap this bar for its loading state and back without end.
  */
-export function TaskRunBar({ rows, byId }: { rows: readonly Task[]; byId: ReadonlyMap<string, Task> }) {
+export function TaskRunBar({ rows, byId, onRoutine }: {
+  rows: readonly Task[]; byId: ReadonlyMap<string, Task>;
+  /** 루틴 시작 at the end of the line, while there is a routine to start. */
+  onRoutine?: () => void;
+}) {
   const minute = useMinute();
   const { checks } = useTaskKinds();
   const { complete } = useTaskFlow();
@@ -46,14 +50,26 @@ export function TaskRunBar({ rows, byId }: { rows: readonly Task[]; byId: Readon
   const caption = summary ? <Txt variant="small" tone="muted" numberOfLines={2}>{summary}</Txt> : null;
   if (!run) {
     // One quiet line for the whole list; the rows below start one task each.
-    if (!preview.count) return null;
+    if (!preview.count && !onRoutine) return null;
+    const pressed = { backgroundColor: colors.surfaceMuted };
     return (
-      <Pressable accessibilityRole="button" accessibilityLabel={copy.start} onPress={start}
-        style={({ pressed }) => [styles.startLine, pressed && { backgroundColor: colors.surfaceMuted }]}>
-        <View style={styles.startIcon}><Icon name="play" size={16} color={colors.accentText} /></View>
-        <Txt variant="smallStrong" tone="accent" style={styles.shrink}>{copy.start}</Txt>
-        <Txt variant="small" tone="muted" tabular style={styles.shrink}>{copy.count(preview.count)}</Txt>
-      </Pressable>
+      <View style={styles.starts}>
+        {preview.count ? (
+          <Pressable accessibilityRole="button" accessibilityLabel={copy.start} onPress={start}
+            style={(state) => [styles.startLine, styles.startAll, state.pressed && pressed]}>
+            <View style={styles.startIcon}><Icon name="play" size={16} color={colors.accentText} /></View>
+            <Txt variant="smallStrong" tone="accent" style={styles.shrink}>{copy.start}</Txt>
+            <Txt variant="small" tone="muted" tabular style={styles.shrink}>{copy.count(preview.count)}</Txt>
+          </Pressable>
+        ) : null}
+        {onRoutine ? (
+          <Pressable accessibilityRole="button" accessibilityLabel={copy.startRoutine} onPress={onRoutine}
+            style={(state) => [styles.startLine, state.pressed && pressed]}>
+            {preview.count ? null : <View style={styles.startIcon}><Icon name="play" size={16} color={colors.textMuted} /></View>}
+            <Txt variant="smallStrong" tone="muted">{copy.startRoutine}</Txt>
+          </Pressable>
+        ) : null}
+      </View>
     );
   }
   if (!preview.active) return (
@@ -126,6 +142,8 @@ export function TaskRunBar({ rows, byId }: { rows: readonly Task[]; byId: Readon
 }
 
 const styles = StyleSheet.create({
+  starts: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' },
+  startAll: { flexGrow: 1, flexShrink: 1 },
   startLine: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 48, paddingHorizontal: space.lg },
   // The width of the checkboxes below, so the words line up with the titles.
   startIcon: { width: 22, alignItems: 'center' },

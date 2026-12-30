@@ -48,11 +48,11 @@ function instrument() {
 }
 
 const field = page => page.getByLabel(title, { exact: true }).last();
-/** Unfolds the field: from its line under the list once the day is over or something is written, else from ⋯. */
+/** Unfolds the field: from its line under the list once the day is over or something is written, else from 하루 한눈에. */
 const openField = async page => {
   if (await page.locator('textarea[aria-label="' + title + '"]').count()) return;
   const line = page.getByRole('button', { name: new RegExp('^(' + title + '|' + todayTitle + ')$') });
-  if (!await line.count()) await page.getByLabel('더 보기', { exact: true }).last().click({ timeout: 3000 });
+  if (!await line.count()) await page.getByLabel(/^하루 한눈에/).last().click({ timeout: 3000 });
   await line.last().click({ timeout: 3000 });
   await page.locator('textarea[aria-label="' + title + '"]').waitFor({ timeout: 3000 });
 };

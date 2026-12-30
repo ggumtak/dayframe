@@ -17,7 +17,7 @@ const open = createFixtures().tasks.filter((_, i) => [2, 3, 4, 5, 7].includes(i)
 const { habits, habitLogs } = createFixtures();
 const TODAY = new Date(MORNING + 9 * 3600e3).toISOString().slice(0, 10);
 const doneHabits = habits.filter(habit => habitLogs.some(log => log.habit_id === habit.id && log.log_date === TODAY && log.status === 'completed'));
-const FIXED = ['서랍 열기', '더 보기', '할 일 빠른 추가', '시간표 보기', runCopy.start];
+const FIXED = ['서랍 열기', '더 보기', '할 일 빠른 추가', '시간표 보기', runCopy.start, runCopy.startRoutine];
 
 const named = (page, label) => page.getByLabel(label, { exact: true }).filter({ visible: true }).last();
 const press = async (page, label) => { await named(page, label).click({ timeout: 4000 }); await page.waitForTimeout(450); };
@@ -28,8 +28,14 @@ const gone = async (page, label) => assert.equal(await page.getByLabel(label, { 
 const menu = async (page, label) => {
   await press(page, '더 보기');
   // A row reads its detail and count along with its name.
-  await page.getByRole('button', { name: label }).filter({ visible: true }).last().click({ timeout: 4000 });
+  await page.getByLabel(label).filter({ visible: true }).last().click({ timeout: 4000 });
   await page.waitForTimeout(500);
+};
+/** 하루 한눈에, from the day's count, and one of the things in it. */
+const dayPanel = async (page, label) => {
+  await page.getByLabel(/^하루 한눈에/).filter({ visible: true }).last().click({ timeout: 4000 });
+  await page.waitForTimeout(500);
+  if (label) await press(page, label);
 };
 const at = (page, path) => page.waitForFunction(p => location.pathname === p, path, { timeout: 4000 });
 const allHabits = async page => {
@@ -70,11 +76,11 @@ const view = page => page.evaluate(() => {
 
 const calm = async page => {
   const { presses, sizes, wide } = await view(page);
-  const fixed = presses.filter(p => FIXED.includes(p.name) || /^(메뉴|날짜|AI 비서 에일리)|쉬는 날|출근|지난 할 일|서랍|고르기/.test(p.name));
+  const fixed = presses.filter(p => FIXED.includes(p.name) || /^(메뉴|날짜|AI 비서 에일리)|쉬는 날|출근|지난 할 일|서랍|고르기|^하루 한눈에/.test(p.name));
   console.log('\n  pressables', presses.length, 'fixed', fixed.length, 'sizes', Object.keys(sizes).join(' '), '\n  ' + presses.map(p => p.name).join(' | '));
   assert.ok(presses.length <= 30, 'too many pressables: ' + presses.length);
-  // ☰, 날짜, 하루 유형, 에일리, ⋯, 지난 일, 시간표, + and 차례로 시작.
-  assert.ok(fixed.length <= 9, 'too many fixed controls: ' + fixed.length);
+  // ☰, 날짜, 하루 유형, 에일리, ⋯, 하루 한눈에, 지난 일, 시간표, + and 차례로 시작 with 루틴 시작 at its end.
+  assert.ok(fixed.length <= 11, 'too many fixed controls: ' + fixed.length);
   assert.deepEqual(Object.keys(sizes).filter(size => !['20px', '16px', '13px'].includes(size)), [], JSON.stringify(sizes));
   assert.deepEqual(wide, []);
 };
@@ -149,7 +155,7 @@ const day = [
   ]) },
   // Asked for once, focused once: coming back from the timetable leaves the keyboard alone.
   { name: 'calm-feedback-focus', steps: run([
-    page => menu(page, todayTitle),
+    page => dayPanel(page, todayTitle),
     page => page.waitForFunction(() => document.activeElement?.tagName === 'TEXTAREA', undefined, { timeout: 4000 }),
     page => page.evaluate(() => document.activeElement.blur()),
     page => press(page, '시간표 보기'), page => press(page, '목록 보기'), page => page.waitForTimeout(700),
@@ -157,7 +163,7 @@ const day = [
   ]) },
   { name: 'calm-feedback', steps: run([
     page => gone(page, todayTitle),
-    page => menu(page, todayTitle),
+    page => dayPanel(page, todayTitle),
     async page => {
       const field = page.locator('textarea').filter({ visible: true }).last();
       await page.waitForFunction(() => document.activeElement?.tagName === 'TEXTAREA', undefined, { timeout: 4000 });
@@ -176,14 +182,11 @@ const day = [
   ])) },
   { name: 'calm-menu', steps: [{ click: { label: '더 보기' } }, { wait: 500 }, { snap: 'open' }, { press: 'Escape' }, { wait: 400 }, ...run([
     page => menu(page, /^우선순위표/), page => says(page, '나중에'), page => press(page, '목록 보기'),
-    page => menu(page, /^하루 한눈에/), page => says(page, '하루 한눈에'), page => page.keyboard.press('Escape'), page => page.waitForTimeout(400),
+    page => dayPanel(page), page => says(page, '7개 남음'), page => page.keyboard.press('Escape'), page => page.waitForTimeout(400),
     page => pickSlot('저녁')(page), page => row(page, '저녁 운동 30분'),
     page => gone(page, FIRST + ' 완료'),
   ]), { snap: 'evening' }, ...run([
     page => page.getByText('전체 보기', { exact: true }).filter({ visible: true }).first().click(), page => row(page, FIRST),
-    page => menu(page, /^검색/), page => at(page, '/search'),
-    page => page.goBack(), page => at(page, '/'), page => page.waitForTimeout(500),
-    page => menu(page, /^설정/), page => at(page, '/settings'),
   ])] },
   // The connection goes, a task is checked, the app is closed and opened: still checked, and sent once it is back.
   { name: 'calm-offline', steps: run([

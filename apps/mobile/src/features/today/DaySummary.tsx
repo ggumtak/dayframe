@@ -8,12 +8,13 @@ import { radius, space, useTheme } from '@/theme';
 
 import { type TodayView, VIEW_LABELS } from './TodayMenu';
 
-/** One line under the app bar: how much of the day is done, 지난 일 while there is any, and the way to the other view. */
-export function DaySummary({ view, other, onView, dayLabel, remaining, done, estimatedMinutes, previews, overdue }: {
+/** One line under the app bar: how much of the day is done, which opens 하루 한눈에, 지난 일 while there is any, and the other view. */
+export function DaySummary({ view, other, onView, onOverview, dayLabel, remaining, done, estimatedMinutes, previews, overdue }: {
   view: TodayView;
   /** The view its button opens. Left out where that view already stands beside the list. */
   other?: TodayView;
   onView: (view: TodayView) => void;
+  onOverview: () => void;
   dayLabel: string;
   remaining: number;
   done: number;
@@ -32,9 +33,14 @@ export function DaySummary({ view, other, onView, dayLabel, remaining, done, est
     : progress !== null ? `${done}/${remaining + done} 완료` : previews ? title : '';
   return (
     <View style={styles.line}>
-      {shown ? (
-        <Txt variant="smallStrong" tabular accessibilityLabel={view === 'matrix' ? undefined : spoken}>{shown}</Txt>
-      ) : null}
+      <Pressable accessibilityRole="button" accessibilityLabel={['하루 한눈에', view === 'matrix' ? shown : '', spoken].filter(Boolean).join(', ')}
+        onPress={() => { haptic.tap(); onOverview(); }} style={({ pressed }) => [styles.day, pressed && styles.pressed]}>
+        {shown ? <Txt variant="smallStrong" tabular>{shown}</Txt> : null}
+        <View style={styles.door}>
+          <Txt variant={shown ? 'small' : 'smallStrong'} tone="muted">하루 한눈에</Txt>
+          <Icon name="chevron-right" size={13} color={colors.textMuted} />
+        </View>
+      </Pressable>
       {overdue?.count ? (
         <Pressable accessibilityRole="button" accessibilityLabel={`지난 할 일 ${overdue.count}개 ${overdue.opensSheet ? '정리' : '펼치기'}`}
           aria-expanded={overdue.opensSheet ? undefined : false} onPress={() => { haptic.tap(); overdue.onPress(); }}
@@ -57,6 +63,8 @@ export function DaySummary({ view, other, onView, dayLabel, remaining, done, est
 
 const styles = StyleSheet.create({
   line: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: space.lg, minHeight: 48, paddingHorizontal: space.lg, paddingBottom: space.xs },
+  day: { minHeight: 48, justifyContent: 'center' },
+  door: { flexDirection: 'row', alignItems: 'center', gap: 2 },
   past: { flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 48 },
   gap: { flex: 1 },
   view: { minHeight: 36, paddingHorizontal: space.md, borderRadius: radius.pill, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },

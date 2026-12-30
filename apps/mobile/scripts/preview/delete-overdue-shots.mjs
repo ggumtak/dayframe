@@ -220,7 +220,7 @@ const list = [
     page => press(page, copy.allLabel(4)), page => says(page, copy.done(3, 1)), async page => assert.equal(deletes(page), 0),
   )] },
   // More moves than the section shows: the button says how many before the tap.
-  { name: 'od-elsewhere', prepare: elsewhere, steps: [unfold(4), { wait: 400 }, ...run(page => says(page, '5개 모두 오늘로'),
+  { name: 'od-elsewhere', prepare: elsewhere, steps: [unfold(4), { wait: 400 }, ...run(page => named(page, kindCopy.moveAll(5, 1)).getByText('5개 모두 오늘로', { exact: true }).first().waitFor({ timeout: 4000 }),
     touch(kindCopy.moveAll(5, 1), '여러 날로 나누기')), { snap: 'bar' }, ...run(
     page => press(page, kindCopy.moveAll(5, 1)), page => says(page, kindCopy.moved(5)), page => shows(page, NOTES, true))] },
   { name: 'od-many', viewport: { width: 320, height: 800 }, prepare: db => { elsewhere(db); many(db); }, steps: [unfold(101), { wait: 600 }, ...run(

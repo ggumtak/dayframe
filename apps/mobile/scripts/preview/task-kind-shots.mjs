@@ -39,6 +39,9 @@ const old = ['a', 'b'].map(id => ({ id, text: '비밀 ' + id, defaultDate: 'toda
 const queue = check => ({ measure: async page => check(JSON.parse(await page.evaluate(key => localStorage.getItem(key), queueKey) ?? '[]')) });
 const asked = { measure: page => page.getByText(unclaimedCopy.left(2)).waitFor({ timeout: 3000 }) }; // the action shares the line
 const unclaimed = { ...base.storage, [queueKey]: JSON.stringify(old) };
+/** The button says how many it takes where the title counts fewer. Read aloud, it also says how many are 간단 체크. */
+const moveAll = (checks, text) => ({ measure: page =>
+  page.getByLabel(kindCopy.moveAll(4, checks), { exact: true }).getByText(text, { exact: true }).first().waitFor({ timeout: 3000 }) });
 // Yesterday's rows: the first `checks` of them 간단 체크.
 const overdue = checks => db => {
   setup()(db);
@@ -52,8 +55,8 @@ const signOut = left => [{ click: { label: '로그아웃', position: { x: 40, y:
   { measure: async page => assert.ok((await page.locator('body').innerText()).includes(unsentCopy.message(left).split('\n')[0])) }];
 const mine = [{ ...old[0], owner: USER_ID }, old[1], { ...old[0], id: 'c', owner: USER_ID, created: true }];
 const cases = [
-  { name: 'overdue-mixed', prepare: overdue(2), steps: [{ measure: page => page.getByText(kindCopy.moveAll(4, 2)).waitFor({ timeout: 3000 }) }] },
-  { name: 'overdue-checks', prepare: overdue(4), steps: [{ measure: page => page.getByText(kindCopy.moveAll(4, 4)).waitFor({ timeout: 3000 }) }] },
+  { name: 'overdue-mixed', prepare: overdue(2), steps: [moveAll(2, '4개 모두 오늘로')] },
+  { name: 'overdue-checks', prepare: overdue(4), steps: [moveAll(4, '모두 오늘로')] },
   { name: 'signout-widget', path: '/settings/account', storage: { ...base.storage, [queueKey]: JSON.stringify(mine) },
     steps: signOut(left(1, 0)) },
   // Lines the server refuses, then a sign-out in the same visit.
