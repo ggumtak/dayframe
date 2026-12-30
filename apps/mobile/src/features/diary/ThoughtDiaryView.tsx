@@ -874,27 +874,20 @@ export function ThoughtDiaryView({
     return null;
   }, []);
 
-  /** Going to another day ends the writing in this one, or the page would stay at the day with the cursor. */
-  const leaveCursor = useCallback((to: string) => {
-    const iso = focusedDay();
-    if (iso && iso !== to) handlesRef.current.get(iso)?.input()?.blur();
-  }, [focusedDay]);
-
   const [boxes] = useState(() => new Map<string, () => DayBox | null>());
-  const [awayFromToday, setAwayFromToday] = useState(false);
   const settleDay = useCallback(() => {
     // On its way to a day that is not drawn yet the page is at that day already.
     if (!initialPositionedRef.current || pendingJumpRef.current || listHeightRef.current <= 0) return;
-    const top = scrollOffsetRef.current, height = listHeightRef.current;
     const laidOut = [...boxes].flatMap(([iso, box]) => {
       const at = box();
       return at ? [{ iso, ...at }] : [];
     });
-    const iso = diaryDayInView({ boxes: laidOut, top, height, cursor: focusedDay(), chosen: activeDateRef.current, folded: foldedRef.current });
+    const iso = diaryDayInView({
+      boxes: laidOut, top: scrollOffsetRef.current, height: listHeightRef.current,
+      cursor: focusedDay(), chosen: activeDateRef.current, folded: foldedRef.current,
+    });
     if (iso) setDisplayDateIso(iso);
-    const last = laidOut.find((box) => box.iso === todayIso);
-    if (laidOut.length) setAwayFromToday(!last || last.y >= top + height);
-  }, [boxes, focusedDay, todayIso]);
+  }, [boxes, focusedDay]);
   const settleDayRef = useRef(settleDay);
   useLayoutEffect(() => { settleDayRef.current = settleDay; }, [settleDay]);
   const settleFrameRef = useRef<number | null>(null);
@@ -918,6 +911,15 @@ export function ThoughtDiaryView({
     setInitialPositioned(true);
     settleDaySoon();
   }, [settleDaySoon]);
+
+  // What an older jump still wanted to do is over with the next one.
+  const jumpCountRef = useRef(0);
+  const focusAfterJump = useCallback((iso: string) => {
+    const jump = jumpCountRef.current;
+    setTimeout(() => {
+      if (jumpCountRef.current === jump) handlesRef.current.get(iso)?.focus();
+    }, 140);
+  }, []);
 
   const scrollToStreamIndex = useCallback((idx: number, iso: string, animated: boolean) => {
     scrollTargetIsoRef.current = iso;
@@ -1019,7 +1021,6 @@ export function ThoughtDiaryView({
     writingTimerRef.current = setTimeout(() => {
       writingTimerRef.current = null;
       setWriting(writingBarRef.current || [...handlesRef.current.values()].some((handle) => handle.isFocused()));
-      settleDayRef.current();
     }, 200);
   }, []);
   useEffect(() => {
@@ -1078,8 +1079,8 @@ export function ThoughtDiaryView({
   const jumpToDate = useCallback((iso: string, shouldFocus: boolean) => {
     const plan = planDiaryDateJump(iso, today, streamBottomIso, loadedDays, STREAM_BOUNDS);
     if (!plan) return;
+    jumpCountRef.current += 1;
     flushAllBlocks();
-    leaveCursor(iso);
     userScrolledRef.current = true;
     activeDateRef.current = iso;
     setDisplayDateIso(iso);
@@ -1096,7 +1097,7 @@ export function ThoughtDiaryView({
         pendingBottomSyncRef.current = false;
         if (plan.toEnd || idx === streamDatesRef.current.length - 1) scrollToBottomExact(true);
         else scrollToStreamIndex(idx, iso, true);
-        if (shouldFocus) setTimeout(() => handlesRef.current.get(iso)?.focus(), 140);
+        if (shouldFocus) focusAfterJump(iso);
         return;
       }
     }
@@ -1105,12 +1106,12 @@ export function ThoughtDiaryView({
     pendingBottomSyncRef.current = plan.toEnd;
     if (plan.streamBottomIso !== streamBottomIso) setStreamBottomIso(plan.streamBottomIso);
     if (plan.loadedDays !== loadedDays) setLoadedDays(plan.loadedDays);
-  }, [flushAllBlocks, leaveCursor, listRef, loadedDays, onSelectDate, scrollToBottomExact, scrollToStreamIndex, streamBottomIso, today]);
+  }, [flushAllBlocks, focusAfterJump, listRef, loadedDays, onSelectDate, scrollToBottomExact, scrollToStreamIndex, streamBottomIso, today]);
 
   const handleReturnTodayPress = useCallback(() => {
     haptic.tap();
+    jumpCountRef.current += 1;
     flushAllBlocks();
-    leaveCursor(todayIso);
     activeDateRef.current = todayIso;
     setDisplayDateIso(todayIso);
     onReturnToday();
@@ -1124,7 +1125,7 @@ export function ThoughtDiaryView({
       pendingBottomSyncRef.current = false;
       scrollToBottomExact(true);
     }
-  }, [flushAllBlocks, leaveCursor, onReturnToday, scrollToBottomExact, streamBottomIso, todayIso]);
+  }, [flushAllBlocks, onReturnToday, scrollToBottomExact, streamBottomIso, todayIso]);
 
   // Execute deferred jump once FlatList is mounted (`listHeight > 0`) and holds the target date.
   useEffect(() => {
@@ -1145,12 +1146,10 @@ export function ThoughtDiaryView({
       markInitialPositioned();
       // Where nothing has to scroll no event comes.
       settleDaySoon();
-      if (pending.focus) {
-        setTimeout(() => handlesRef.current.get(pending.iso)?.focus(), 140);
-      }
+      if (pending.focus) focusAfterJump(pending.iso);
     }, 80);
     return () => clearTimeout(timer);
-  }, [folded, listHeight, markInitialPositioned, scrollToBottomExact, scrollToStreamIndex, settleDaySoon, streamDates]);
+  }, [focusAfterJump, folded, listHeight, markInitialPositioned, scrollToBottomExact, scrollToStreamIndex, settleDaySoon, streamDates]);
 
   // Honor external deep-link jumps (e.g. /diary?date=2026-01-15 while already mounted).
   useEffect(() => {
@@ -1294,8 +1293,10 @@ export function ThoughtDiaryView({
       animated: false,
     });
     if (scrollRetryTimerRef.current !== null) clearTimeout(scrollRetryTimerRef.current);
+    const jump = jumpCountRef.current;
     scrollRetryTimerRef.current = setTimeout(() => {
       scrollRetryTimerRef.current = null;
+      if (jumpCountRef.current !== jump) return markInitialPositioned();
       const latestDates = streamDatesRef.current;
       const lengthDelta = latestDates.length - lengthAtFailure;
       const resolvedIdx = resolveScrollTargetIndex(latestDates, targetIso, info.index, lengthDelta);
@@ -1311,12 +1312,24 @@ export function ThoughtDiaryView({
     }, 120);
   }, [listRef, markInitialPositioned, scrollToBottomExact]);
 
-  /** The day of the top line. The cursor is asked too, for a key that is pressed before that line follows it. */
+  /** 기록 남기기 and the writing keys go where the cursor is, also when that day was scrolled out of view. */
   const resolveTargetDateIso = useCallback((): string => focusedDay() ?? displayDateRef.current, [focusedDay]);
+
+  /** Somewhere near: the letters before `at` tell about how far down in its day the cursor is. */
+  const showCursor = useCallback((iso: string, at: number, length: number) => {
+    const box = boxes.get(iso)?.();
+    if (!box) return;
+    jumpCountRef.current += 1;
+    userScrolledRef.current = true;
+    suppressTopLoadUntilRef.current = Date.now() + 650;
+    const y = box.y + box.height * (length > 0 ? at / length : 0) - listHeightRef.current / 3;
+    listRef.current?.scrollToOffset({ offset: Math.max(0, y), animated: true });
+  }, [boxes, listRef]);
 
   const insertInto = useCallback((targetIso: string, kind: DiaryQuickInsertKind, held?: { start: number; end: number } | null) => {
     haptic.tap();
     const currentHHMM = formatCurrentHHMM(Temporal.Now.instant(), timeZone);
+    const outOfView = displayDateRef.current !== targetIso;
     if (targetIso !== activeDateRef.current) {
       activeDateRef.current = targetIso;
       setDisplayDateIso(targetIso);
@@ -1326,6 +1339,7 @@ export function ThoughtDiaryView({
     if (mounted) {
       // The editor's caret and height change follow, and the comfort scroll keeps the insertion in view.
       mounted.quickInsert(kind, currentHHMM, held);
+      if (outOfView) showCursor(targetIso, mounted.selection()?.end ?? 0, mounted.getDraft().length);
       return;
     }
     const existing = getDiaryMap()[targetIso]?.content ?? '';
@@ -1337,7 +1351,7 @@ export function ThoughtDiaryView({
     );
     saveDiaryContent(targetIso, nextText);
     jumpToDate(targetIso, true);
-  }, [jumpToDate, onSelectDate, timeZone]);
+  }, [jumpToDate, onSelectDate, showCursor, timeZone]);
 
   const handleQuickInsert = useCallback((kind: DiaryQuickInsertKind) => insertInto(resolveTargetDateIso(), kind), [insertInto, resolveTargetDateIso]);
 
@@ -1426,8 +1440,8 @@ export function ThoughtDiaryView({
       discard: discardBlock,
       scrollToDate: (iso: string) => {
         if (iso === todayIso) {
+          jumpCountRef.current += 1;
           flushAllBlocks();
-          leaveCursor(todayIso);
           activeDateRef.current = todayIso;
           setDisplayDateIso(todayIso);
           if (streamBottomIso !== null) {
@@ -1448,7 +1462,7 @@ export function ThoughtDiaryView({
     return () => {
       actionsRef.current = null;
     };
-  }, [actionsRef, handleOpenPrompt, handleQuickInsert, discardBlock, flushAllBlocks, jumpToDate, leaveCursor, scrollToBottomExact, streamBottomIso, todayIso]);
+  }, [actionsRef, handleOpenPrompt, handleQuickInsert, discardBlock, flushAllBlocks, jumpToDate, scrollToBottomExact, streamBottomIso, todayIso]);
 
   const handleNextPrompt = useCallback(() => {
     haptic.tap();
@@ -1468,7 +1482,7 @@ export function ThoughtDiaryView({
   const handleInsertPrompt = useCallback(() => {
     if (!activePrompt) return;
     haptic.light();
-    const targetIso = resolveTargetDateIso();
+    const targetIso = displayDateRef.current;
     const mounted = handlesRef.current.get(targetIso);
     setPromptVisible(false);
     if (mounted) {
@@ -1481,11 +1495,11 @@ export function ThoughtDiaryView({
       saveDiaryContent(targetIso, insertPromptIntoContent(existing, activePrompt), activePrompt);
       jumpToDate(targetIso, true);
     }
-  }, [activePrompt, jumpToDate, onSelectDate, resolveTargetDateIso]);
+  }, [activePrompt, jumpToDate, onSelectDate]);
 
   const handleOpenReview = () => {
     haptic.tap();
-    const iso = resolveTargetDateIso();
+    const iso = displayDateRef.current;
     Keyboard.dismiss();
     flushAllBlocks();
     onReviewDateChange(iso);
@@ -1542,8 +1556,7 @@ export function ThoughtDiaryView({
 
   const headerDate = useMemo(() => parsePlainDate(displayDateIso) ?? today, [displayDateIso, today]);
   const dateStamp = formatDiaryDay(headerDate, today);
-  // While the cursor is in today the top line stays at today, also with older days on the screen.
-  const isAtToday = isViewingToday && displayDateIso === todayIso && streamBottomIso === null && !awayFromToday;
+  const isAtToday = isViewingToday && displayDateIso === todayIso && streamBottomIso === null;
   // One line, or always two where the letters leave no room: a height that came and went with the date would move the
   // days, and with them the date.
   const topBelow = width / letters < 312;
