@@ -419,12 +419,13 @@ export default function Search() {
     [doneSelectedEntries],
   );
   // Whatever changed the results, a task out of sight is never one the bar changes or deletes. Only results that are
-  // settled say so: a saved filter clears the ready ones at once, while its words wait for `query`.
+  // settled say so: a saved filter clears the ready ones at once, while its words wait for `query`. The bar stays at 0:
+  // a tag or list it is still making reaches its tasks only while it is there.
   const keepSelected = rawSelection.keepOnly;
   const settled = typed === query && !tasksPending;
   const doneSettled = settled && !(includeCompleted && !completedAll);
   useLayoutEffect(() => {
-    if (settled) keepSelected(results, true);
+    if (settled) keepSelected(results);
     if (!doneSettled) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- a no-op unless something selected left the results
     setDoneSelectedKeys((prev) => keepShown(prev, completedEntries.map((entry) => entry.key)));

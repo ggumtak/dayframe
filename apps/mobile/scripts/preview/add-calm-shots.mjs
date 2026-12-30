@@ -140,7 +140,7 @@ const mail = () => db.tasks.find(task => task.title === MAIL);
 const until = (check, what) => async page => {
   for (const end = Date.now() + 20000; !check(); await page.waitForTimeout(100)) if (Date.now() > end) assert.fail(what);
 };
-/** Made while offline for a task found here; the bar is gone and another task is picked when it lands. The task still gets it. */
+/** Made while offline for a task found here; the words are cleared before it lands. The task still gets it. */
 const late = (name, way, field, button, followed) => ({ name, prepare: next => { db = next; }, steps: [type('메일함', WORDS), click('할 일 여러 개 선택'), { click: { text: '모두 선택' } }, { expectText: '1개 선택됨' }, ...way, { wait: 400 },
   { measure: async page => {
     await page.context().setOffline(true);
@@ -152,8 +152,8 @@ const late = (name, way, field, button, followed) => ({ name, prepare: next => {
       await page.keyboard.press('Escape');
       await page.waitForTimeout(500);
     }
-  } }, type('', WORDS), { wait: 500 }, type('우유', WORDS), click('할 일 여러 개 선택'), { click: { text: '모두 선택' } }, { expectText: '1개 선택됨' }, { snap: 'other' },
-  ...run(page => page.context().setOffline(false), until(followed, 'nothing followed ' + field)), { expectText: '1개 선택됨' },
+  } }, type('', WORDS), { wait: 500 }, { expectText: '0개 선택됨' }, { snap: 'gone' },
+  ...run(page => page.context().setOffline(false), until(followed, 'nothing followed ' + field)),
   { click: { text: '실행 취소' } }, ...run(until(() => !followed(), 'the undo did nothing'))] });
 const named = list => list.find(item => item.name === '새벽')?.id;
 const group = [click('옮기기'), { wait: 400 }, { click: { text: '새 목록으로 묶기' } }, { wait: 600 }];
@@ -175,13 +175,13 @@ const search = [
     // The found words are drawn on their own, so the title is not one text.
     ...run(page => page.locator('body').innerText().then(text => assert.ok(text.replace(/\s/g, '').includes('분기보고서초안제출'))))] },
   { name: 'ac-search-save', steps: [type('보고서', WORDS), click(FILTERS), { wait: 500 }, { click: { text: '필터 저장' } }, { wait: 700 }, { expectText: '목록 탭에 고정' }] },
-  // Nothing picked is left in sight: picking is over.
+  // Nothing picked is left in sight: nothing is selected.
   { name: 'ac-search-picked', steps: [type('우유', WORDS), click('할 일 여러 개 선택'), { click: { text: '모두 선택' } }, click(FILTERS), { wait: 500 }, { click: { text: '저장됨' } },
-    { click: { text: '가장 중요한 일' } }, { wait: 600 }, ...run(page => there(page, '할 일 여러 개 선택'))] },
+    { click: { text: '가장 중요한 일' } }, { wait: 600 }, { expectText: '0개 선택됨' }] },
   // Selected is what is selected and shown: a list, a word or a ready filter takes the rest out for good.
   { name: 'ac-search-shown', steps: [type('초안', WORDS), click('할 일 여러 개 선택'), { click: { text: '모두 선택' } }, { expectText: '2개 선택됨' }, click(FILTERS), { wait: 500 }, { click: { label: '목록' } }, click('업무 5'),
     { wait: 600 }, { expectText: '1개 선택됨' }, { snap: 'list' }, type('초안', WORDS), { wait: 500 }, { expectText: '1개 선택됨' }, { click: { text: '모두 선택' } }, { expectText: '2개 선택됨' }, type('블로그', WORDS), { wait: 500 }, { expectText: '1개 선택됨' },
-    click(FILTERS), { wait: 500 }, click('조건'), click('지난 일 2'), { wait: 600 }, click('지난 일 필터 해제'), { wait: 500 }, ...run(page => there(page, '할 일 여러 개 선택'))] },
+    click(FILTERS), { wait: 500 }, click('조건'), click('지난 일 2'), { wait: 600 }, click('지난 일 필터 해제'), { wait: 500 }, { expectText: '0개 선택됨' }] },
   // A saved filter changes the ready filters at once and the words a moment later. What both searches show stays picked.
   { name: 'ac-search-settled', storage: { 'dayframe-account': USER_ID, 'account-sync/mirror-owner': USER_ID, 'dayframe-saved-filters-v1': JSON.stringify([{ id: 'mail', name: '메일 찾기', icon: 'filter', query: '메일함', quickFilters: [], includeCompleted: false, pinned: false }]) },
     steps: [{ click: { text: FILTERS } }, { wait: 500 }, { measure: page => page.getByRole('button', { name: /^오늘 \d/ }).filter({ visible: true }).click() }, { wait: 500 }, click('할 일 여러 개 선택'), { click: { text: '모두 선택' } },
