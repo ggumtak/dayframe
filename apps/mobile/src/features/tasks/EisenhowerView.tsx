@@ -10,6 +10,7 @@ import { type HardwareKeyEvent, matchesCombo, useListCursor, useTaskShortcuts } 
 import { FAB_CLEARANCE, useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { SelectionBatchBar } from '@/features/tasks/BatchBar';
+import { useBatchBarSpace } from '@/features/tasks/batchBarSpace';
 import { TaskListSheets, TaskRows, useTaskListModel } from '@/features/tasks/TaskList';
 import { type TaskSelection, TaskSelectionContext, useTaskSelection } from '@/features/tasks/useTaskSelection';
 import { onBack } from '@/lib/back';
@@ -62,6 +63,7 @@ export function EisenhowerView({
   /** Shared multi-select state from the host screen (so its ⋯ menu can toggle selection in matrix view). */
   selection?: TaskSelection;
 }) {
+  const batchBarSpace = useBatchBarSpace();
   const { colors } = useTheme();
   const quickAdd = useQuickAdd();
   const { dayStartHour } = usePersonalPrefs();
@@ -186,7 +188,7 @@ export function EisenhowerView({
     <TaskSelectionContext.Provider value={selection}>
       <ScreenKeyboardAvoid scroll={scrollRef}><ScrollView
         ref={scrollRef}
-        contentContainerStyle={{ paddingTop: space.xs, paddingBottom: selection.selecting ? 180 : FAB_CLEARANCE }}
+        contentContainerStyle={{ paddingTop: space.xs, paddingBottom: selection.selecting ? batchBarSpace : FAB_CLEARANCE }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} colors={[colors.accent]} />}>
         <View style={styles.scopeRow}>
           <Chip

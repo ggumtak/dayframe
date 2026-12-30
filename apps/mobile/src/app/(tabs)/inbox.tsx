@@ -224,6 +224,8 @@ export default function Inbox() {
         ? selected.id
         : 'inbox';
   const selectedMeta = selected ? projectMeta[selected.id] : undefined;
+  // The list on screen can change behind the open editor.
+  const editorMeta = editor?.mode === 'rename' ? projectMeta[editor.id] : undefined;
   const isChecklistProject = !!selected && !!selectedMeta?.checklistMode;
 
   useEffect(() => {
@@ -1313,70 +1315,72 @@ export default function Inbox() {
       <SelectionBatchBar selection={selection} inView={visibleTasks} />
 
       <Sheet visible={listMenu} onClose={() => setListMenu(false)}>
-        {/* Rows for what the screen itself does not offer just now: the paste bar, 하나씩 정리 and 필터 each stand there otherwise. */}
-        {selecting && canPasteTasks && clipboard ? (
+        <PlainScroll style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false}>
+          {/* Rows for what the screen itself does not offer just now: the paste bar, 하나씩 정리 and 필터 each stand there otherwise. */}
+          {selecting && canPasteTasks && clipboard ? (
+            <Row
+              icon="clipboard" label={`${clipboardSummaryLabel(clipboard)} 붙여넣기`} detail={pasteLoc || undefined}
+              onPress={() => {
+                setListMenu(false);
+                handlePaste();
+              }} />
+          ) : null}
           <Row
-            icon="clipboard" label={`${clipboardSummaryLabel(clipboard)} 붙여넣기`} detail={pasteLoc || undefined}
+            icon="sliders" label="정렬"
+            detail={activeSavedFilter && sort === 'manual' ? sortLabels.schedule : sortLabels[sort]}
             onPress={() => {
               setListMenu(false);
-              handlePaste();
+              setPickingSort(true);
             }} />
-        ) : null}
-        <Row
-          icon="sliders" label="정렬"
-          detail={activeSavedFilter && sort === 'manual' ? sortLabels.schedule : sortLabels[sort]}
-          onPress={() => {
-            setListMenu(false);
-            setPickingSort(true);
-          }} />
-        {selecting || tasks.length > 0 ? (
+          {selecting || tasks.length > 0 ? (
+            <Row
+              icon="check-square" label={selecting ? '선택 취소' : '여러 개 선택'}
+              onPress={() => {
+                haptic.tap();
+                setListMenu(false);
+                if (selecting) clearSelection();
+                else selection.enter();
+              }} />
+          ) : null}
+          {effectiveScope === 'inbox' && scopeRoots.length >= 2 && (selecting || !offerTriage) ? (
+            <Row
+              icon="zap" label="미분류 정리"
+              onPress={() => {
+                setListMenu(false);
+                openTriage();
+              }} />
+          ) : null}
+          {savedFilters.length > 0 && !canFilter ? (
+            <Row
+              icon="filter" label="저장된 필터"
+              onPress={() => {
+                setListMenu(false);
+                setPickingSavedFilter(true);
+              }} />
+          ) : null}
           <Row
-            icon="check-square" label={selecting ? '선택 취소' : '여러 개 선택'}
-            onPress={() => {
-              haptic.tap();
-              setListMenu(false);
-              if (selecting) clearSelection();
-              else selection.enter();
-            }} />
-        ) : null}
-        {effectiveScope === 'inbox' && scopeRoots.length >= 2 && (selecting || !offerTriage) ? (
-          <Row
-            icon="zap" label="미분류 정리"
-            onPress={() => {
-              setListMenu(false);
-              openTriage();
-            }} />
-        ) : null}
-        {savedFilters.length > 0 && !canFilter ? (
-          <Row
-            icon="filter" label="저장된 필터"
-            onPress={() => {
-              setListMenu(false);
-              setPickingSavedFilter(true);
-            }} />
-        ) : null}
-        <Row
-          icon="bookmark" label="체크리스트 템플릿"
-          onPress={() => {
-            setListMenu(false);
-            setShowTemplates(true);
-          }} />
-        {selected || activeSavedFilter ? <Divider style={{ marginVertical: space.xs }} /> : null}
-        {selected ? (
-          <Row
-            icon="edit-2" label="목록 관리" detail={selected.name}
+            icon="bookmark" label="체크리스트 템플릿"
             onPress={() => {
               setListMenu(false);
-              setProjectMenu(true);
+              setShowTemplates(true);
             }} />
-        ) : activeSavedFilter ? (
-          <Row
-            icon="edit-2" label="필터 관리" detail={activeSavedFilter.name}
-            onPress={() => {
-              setListMenu(false);
-              setSavedViewMenu(true);
-            }} />
-        ) : null}
+          {selected || activeSavedFilter ? <Divider style={{ marginVertical: space.xs }} /> : null}
+          {selected ? (
+            <Row
+              icon="edit-2" label="목록 관리" detail={selected.name}
+              onPress={() => {
+                setListMenu(false);
+                setProjectMenu(true);
+              }} />
+          ) : activeSavedFilter ? (
+            <Row
+              icon="edit-2" label="필터 관리" detail={activeSavedFilter.name}
+              onPress={() => {
+                setListMenu(false);
+                setSavedViewMenu(true);
+              }} />
+          ) : null}
+        </PlainScroll>
       </Sheet>
 
       <Sheet visible={pickingFilter} onClose={() => setPickingFilter(false)} title="필터">
@@ -1781,10 +1785,10 @@ export default function Inbox() {
           {editor?.mode === 'rename' ? (
             <View style={[styles.flags, { borderTopColor: colors.border }]}>
               {([
-                ['맨 위에 고정', 'pinned', !!selectedMeta?.pinned],
-                ['진행률 표시', 'showProgress', selectedMeta?.showProgress !== false],
-                ['체크리스트 모드', 'checklistMode', !!selectedMeta?.checklistMode],
-                [kindCopy.listDefault, 'checkOnlyDefault', selectedMeta?.checkOnlyDefault === true],
+                ['맨 위에 고정', 'pinned', !!editorMeta?.pinned],
+                ['진행률 표시', 'showProgress', editorMeta?.showProgress !== false],
+                ['체크리스트 모드', 'checklistMode', !!editorMeta?.checklistMode],
+                [kindCopy.listDefault, 'checkOnlyDefault', editorMeta?.checkOnlyDefault === true],
               ] as const).map(([label, flag, now]) => (
                 <View key={flag} style={styles.flagRow}>
                   <Txt style={{ flex: 1 }}>{label}</Txt>
