@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 
 import { Button, Chip, Divider, Icon, Row, Segmented, Sheet, Txt } from '@/components/ui';
 import { useHabits } from '@/data/habits';
@@ -122,6 +122,7 @@ export function draftToSubject(draft: SubjectDraft): { subject: PomodoroSubject 
  */
 export function RoutineRunSetup({ value, onChange, habitName, excludeHabitId, heading = true }: RoutineRunSetupProps) {
   const { colors } = useTheme();
+  const { width, fontScale } = useWindowDimensions();
   const saved = routineDurations.useValue();
   const [activeSheet, setActiveSheet] = useState<ActiveSheet>(null);
   const [rotationExpanded, setRotationExpanded] = useState(false);
@@ -345,7 +346,7 @@ export function RoutineRunSetup({ value, onChange, habitName, excludeHabitId, he
         </>
       ) : null}
 
-      <Segmented
+      <Segmented tall wrap={width / fontScale < 300}
         value={mode}
         onChange={handleModeChange}
         options={[
