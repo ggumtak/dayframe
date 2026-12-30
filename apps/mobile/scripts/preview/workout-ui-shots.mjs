@@ -58,7 +58,7 @@ for (const [width, height] of [[320, 690], [360, 780], [412, 892]]) for (const l
   const shot = (name, steps, data = storage) => shots.push({ name: ['wui', width + (large ? 'L' : ''), name].join('-'), path: '/workout',
     viewport: { width, height }, deviceScaleFactor: 2, storage: data, steps,
     initScript: offline + rpc + releases + (large ? largeText : '') });
-  shot('home', [wait(), snap('top'), tap('하체 A 노을 메뉴'), wait(), snap('menu'), { scroll: 1600, noSettle: true }, wait()]);
+  shot('home', [wait(), snap('top'), { scroll: 1600, noSettle: true }, wait()]);
   shot('live', [...start, snap('start'), record, wait(), snap('rest'),
     tap(long + ' 2세트 횟수'), wait(), snap('pad'), tap('숫자판 닫기'), tap('건너뛰기'), wait(), snap('second'),
     { scroll: 420, noSettle: true }, wait(), snap('below'), { scroll: 5000, noSettle: true }, wait()]);

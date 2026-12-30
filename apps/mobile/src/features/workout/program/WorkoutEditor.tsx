@@ -5,7 +5,7 @@ import { accessPrograms, accessWorkoutPair, accessWorkouts, workoutJournal } fro
 import { showToast } from '@/lib/toast';
 import { dayKey, indexKey, ProgramError, type Readiness, type SessionLog } from '../../../../../../packages/shared/workoutProgram';
 import type { Tips } from '../../../../../../packages/shared/workoutWriting';
-import { Editor } from '../Editor';
+import { Editor, type Manage } from '../Editor';
 import { RoutineEditor } from '../RoutineEditor';
 import { archive, type Draft, type Entry } from '../model';
 import { catchUp, discardWorkout, finishWorkout, openRunning, readAgain } from '../runningStore';
@@ -20,7 +20,7 @@ import type { usePrograms } from './usePrograms';
 
 export type WorkoutEditorProps = {
   draft: Draft; live: boolean; owner: string; focused: boolean; logs: Entry[]; plans: Entry[]; tips: Tips;
-  record?: SessionLog; programs: ReturnType<typeof usePrograms>; close: () => void;
+  record?: SessionLog; programs: ReturnType<typeof usePrograms>; close: () => void; manage?: Manage;
 };
 
 export function WorkoutEditor(props: WorkoutEditorProps) {
@@ -30,7 +30,7 @@ export function WorkoutEditor(props: WorkoutEditorProps) {
 
 const nothing = () => () => {};
 
-function SessionEditor({ draft, live, owner, focused, logs, plans, tips, record, programs, close }: WorkoutEditorProps) {
+function SessionEditor({ draft, live, owner, focused, logs, plans, tips, record, programs, close, manage }: WorkoutEditorProps) {
   const { date, view, legacy, weeks } = programs;
   // Freeze the exact basis the user opened. External updates can never
   // silently move an RPE to a different set while an editor is open.
@@ -74,10 +74,12 @@ function SessionEditor({ draft, live, owner, focused, logs, plans, tips, record,
   };
   const written = !!reading, offered = !!running;
   const openRating = useCallback(() => rate(true), []);
-  const today = useCallback((rest?: string) => !guidance && (rest || !offered) ? undefined : <View>
+  // Once written it stands in 운동 마치기 alone.
+  const asked = offered && !written;
+  const today = useCallback((rest?: string) => !guidance && (rest || !asked) ? undefined : <View>
     {guidance ? <Guidance text={guidance} rest={rest} /> : null}
-    {offered && !rest && <Condition written={written} inset={12} run={openRating} />}
-  </View>, [guidance, offered, written, openRating]);
+    {asked && !rest && <Condition written={false} inset={12} run={openRating} />}
+  </View>, [guidance, asked, openRating]);
   const condition = useMemo(() => offered ? <Condition written={written} run={openRating} /> : undefined, [offered, written, openRating]);
   const journal = useMemo(() => workoutJournal(owner, !!origin), [owner, origin]);
   const history = useMemo(() => origin ?
@@ -85,7 +87,7 @@ function SessionEditor({ draft, live, owner, focused, logs, plans, tips, record,
     logs, [logs, view.logs, origin, draft.id]);
   const change = (fn: (book: WorkoutBook) => WorkoutBook) => accessWorkouts(owner, fn).then(() => {});
 
-  return <><Editor key={screen?.id} initial={live ? draft : opened.initial} running={screen} {...{ focused, plans, tips, journal, details, guide, today, condition }}
+  return <><Editor key={screen?.id} initial={live ? draft : opened.initial} running={screen} {...{ focused, plans, tips, journal, details, guide, today, condition, manage }}
     program={!!origin} view={view} logs={history}
     openWeeks={(name, exerciseId) => weeks(name, origin?.id, origin?.day, exerciseId)}
     persistTip={(name, text, before) => change(b => saveTip(b, name, text, before))}
