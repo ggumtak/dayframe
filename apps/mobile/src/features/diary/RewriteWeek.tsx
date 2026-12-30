@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AppState, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { AppState, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { Icon, Row, Sheet, Txt } from '@/components/ui';
 import { claimedAccountId } from '@/data/client';
@@ -70,6 +70,7 @@ export function RewriteWeek({ map, today, selected, onSelect, onArchive }: {
   onArchive: () => void;
 }) {
   const { colors } = useTheme();
+  const { width } = useWindowDimensions();
   const week = useMemo(() => rewriteWeek(map, today), [map, today]);
   const count = week.filter(day => day.done).length;
   const previous = useMemo(() => savedRewrites(map).find(row => row.date < selected), [map, selected]);
@@ -84,7 +85,7 @@ export function RewriteWeek({ map, today, selected, onSelect, onArchive }: {
           <Icon name="chevron-right" size={16} color={colors.accentText} />
         </Pressable>
       </View>
-      <View style={styles.week}>
+      <View style={[styles.week, width < 352 && styles.weekWide]}>
         {week.map(({ date, key, done, pending, count }) => {
           const active = key === selected;
           const status = count > 1 ? `우정잉 일기 ${count}개 완료` : done ? '우정잉 일기 완료' : pending ? '작성 중' : '기록 없음';
@@ -122,6 +123,8 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'space-between', columnGap: space.sm },
   archive: { flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 44 },
   week: { flexDirection: 'row', gap: 2 },
+  // Up to the edges of a narrow phone, so that each of the seven is still 44 wide.
+  weekWide: { marginHorizontal: -space.lg },
   day: { flex: 1, alignItems: 'center', borderRadius: radius.md, gap: 2, paddingVertical: space.xs },
   mark: { minHeight: 18, justifyContent: 'center' },
   previous: { paddingVertical: space.sm, gap: space.xs },
