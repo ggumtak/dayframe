@@ -231,6 +231,34 @@ export default [
     assert.deepEqual(await page.evaluate(k => Object.fromEntries(Object.values(JSON.parse(localStorage.getItem(k))).map(e => [e.date, e.content])), entries),
       { [back(6)]: LONG + '\n\n10:00\n', [back(1)]: YESTERDAY, [back(0)]: WRITTEN });
   })] },
+  // The cursor and what is selected at it stay in today while another day is read: the page is at the day on the screen,
+  // and only 기록 남기기 goes back to the cursor.
+  { ...base, name: 'diary-cursor-away', storage: storage([[6, LONG], [1, YESTERDAY], [0, WRITTEN]]), steps: [check(async page => {
+    const read = async () => {
+      const { x, y, width } = await body(page).boundingBox();
+      await page.mouse.move(x + width / 2, Math.min(y + 20, 500));
+      for (let i = 0; i < 8; i++) { await page.mouse.wheel(0, -400); await rest(150); }
+      await rest(500);
+      assert.ok(await body(page).evaluate(el => el === document.activeElement), 'the cursor left today');
+      assert.ok((await named(page)).startsWith(short(6)), 'the page says ' + await named(page));
+      await visible(page, '오늘 일기로 돌아가기').waitFor({ timeout: 1000 });
+    };
+    await body(page).click();
+    await page.keyboard.press('Control+Home');
+    for (let i = 0; i < 3; i++) await page.keyboard.press('Shift+ArrowRight');
+    await rest(400);
+    await read();
+    await start(page).click();
+    await rest(1200);
+    const { y, height } = await body(page).boundingBox();
+    assert.ok(y > 0 && y + Math.min(height, 60) < 700, 'today is at ' + y);
+    assert.ok((await named(page)).startsWith(short(0)), 'the page says ' + await named(page));
+    matches(await body(page).inputValue(), /^10:00\n ?창문을/);
+    await read();
+  }), tap('더 보기'), check(async page => {
+    await visible(page, `본문 복사, ${short(6)} · ${LONG.length.toLocaleString('en-US')}자`).waitFor({ timeout: 3000 });
+    await visible(page, `이 날짜 일기 삭제, ${short(6)}`).waitFor({ timeout: 3000 });
+  })] },
   // A low window with nothing but a folded line of another month: the page is at its newest day, and writes there.
   { ...base, name: 'diary-only-folded', path: `/diary?section=thought&date=${back(90)}&at=1`, storage: storage([[90, OLD], [0, WRITTEN]]), steps: [{ wait: 800 }, check(async page => {
     const line = page.getByLabel(/일 펼치기$/).filter({ visible: true }).last();
@@ -274,6 +302,21 @@ export default [
     const y = (await field.boundingBox()).y;
     assert.ok(y > 100 && y < 500, 'the day is at ' + y);
     await press(page, '오늘 일기로 돌아가기');
+    // Once more, and back at today before that jump has put its cursor.
+    await page.locator('[aria-label$=" 날짜 선택"]').filter({ visible: true }).click();
+    await rest(600);
+    if (day.month !== today.month) await press(page, '이전 달');
+    await page.evaluate(() => {
+      window.__back = new Promise(done => { const seen = new MutationObserver(() => {
+        const key = document.querySelector('[aria-label="오늘 일기로 돌아가기"]');
+        if (key) { seen.disconnect(); key.click(); done(true); }
+      }); seen.observe(document.body, { childList: true, subtree: true }); });
+    });
+    await page.getByRole('button', { name: new RegExp(`^${day.month}월 ${day.day}일`) }).filter({ visible: true }).last().click({ timeout: 4000 });
+    await page.evaluate(() => window.__back);
+    await rest(1200);
+    assert.ok((await named(page)).startsWith(short(0)), 'the page says ' + await named(page));
+    assert.ok(!await field.evaluate(el => el === document.activeElement), 'the older jump took the cursor');
   })] },
   { ...base, name: 'diary-link', path: `/diary?section=thought&date=${back(4)}&at=1`, steps: [see('오늘'), check(async page => {
     const y = (await page.getByLabel(new RegExp(`^${short(4)} .* 일기 본문$`)).boundingBox()).y;

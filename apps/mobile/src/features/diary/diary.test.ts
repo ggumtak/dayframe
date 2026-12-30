@@ -823,7 +823,7 @@ test('기록 남기기 writes where the cursor was and over what was selected th
   assert.deepEqual(quickInsertRange(9, null, null), { start: 9, end: 9 }, 'a day nobody was in yet: at its end');
 });
 
-test('the page is at one day: with the cursor, gone to, filling most of the view, or folded in it, and never out of sight', () => {
+test('the page is at one day: gone to, filling most of the view, or folded in it, and never out of sight', () => {
   const folded = new Map([['2026-09-28', null], ['2026-09-29', null]]);
   const boxes = [
     { iso: '2026-09-23', y: 50, height: 120 }, { iso: '2026-09-28', y: 170, height: 0 }, { iso: '2026-09-29', y: 170, height: 48 },
@@ -838,8 +838,23 @@ test('the page is at one day: with the cursor, gone to, filling most of the view
   assert.equal(at(0, 480, '2026-09-23'), '2026-09-23', 'gone to, and all of it in view');
   assert.equal(at(100, 480, '2026-09-23'), '2026-09-30');
   assert.equal(at(5700, 480), '2026-10-02');
-  assert.equal(at(5700, 480, '2026-10-01', '2026-09-23'), '2026-09-23', 'the cursor before all');
+  assert.equal(at(5700, 480, '2026-10-01', '2026-09-23'), '2026-10-01', 'gone to, while the cursor stayed in a day out of view');
   assert.equal(at(9000, 480), null, 'nothing is laid out there yet');
+});
+
+test('a day with the cursor that was scrolled out of view gets no voice, copy or delete, only 기록 남기기', () => {
+  const yesterday = '2026-12-29', today = '2026-12-30', folded = new Set<string>();
+  const boxes = [{ iso: yesterday, y: 20, height: 600 }, { iso: today, y: 620, height: 500 }];
+  const at = (top: number) => diaryDayInView({ boxes, top, height: 480, cursor: yesterday, chosen: yesterday, folded });
+  assert.equal(at(620), today);
+  assert.equal(at(600), today, 'the last points of it');
+  assert.equal(at(400), yesterday, 'enough of it in view: the words go to the cursor');
+  const wrote: string[] = [];
+  startDiaryWriting({
+    day: () => yesterday, keyboardAway: false, write: iso => wrote.push(iso),
+    box: () => ({ isFocused: () => true, selection: () => ({ start: 0, end: 0 }), blur: () => {} }),
+  });
+  assert.deepEqual(wrote, [yesterday]);
 });
 
 test('a comfort scroll that is still running is not started over', () => {

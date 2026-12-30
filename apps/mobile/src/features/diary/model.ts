@@ -188,23 +188,23 @@ export function foldEmptyDays(dates: readonly string[], keep: (iso: string) => b
 }
 
 /**
- * The one day that the page is at: the day of the top line, of 기록 남기기, 본문 복사, 삭제, the voice and 에일리. The day with
- * the `cursor`; else the day somebody went to (`chosen`) while all of it is in view; else the one that fills most of the
- * view; else the newest of a folded range in view. Null while nothing in view has been laid out.
+ * The one day that the page is at: the day of the top line, of 본문 복사, 삭제, the voice and 에일리. The day somebody went to
+ * (`chosen`) while all of it is in view, or enough of it when the `cursor` is in it too; else the one that fills most of
+ * the view; else the newest of a folded range in view. A cursor out of view does not count: nothing is written, copied or
+ * deleted where nobody sees it. Null while nothing in view has been laid out.
  */
 export function diaryDayInView({ boxes, top, height, cursor, chosen, folded }: {
   boxes: readonly { iso: string; y: number; height: number }[];
   top: number; height: number; cursor: string | null; chosen: string;
   folded: { has: (iso: string) => boolean };
 }): string | null {
-  if (cursor) return cursor;
   let most = 0, day: string | null = null, fold: string | null = null;
   for (const box of boxes) {
     const part = Math.min(box.y + box.height, top + height) - Math.max(box.y, top);
     if (part <= 0) continue;
     if (folded.has(box.iso)) {
       if (!fold || box.iso > fold) fold = box.iso;
-    } else if (box.iso === chosen && part > box.height - 1) {
+    } else if (box.iso === chosen && part > (cursor === chosen ? box.height * 0.15 : box.height - 1)) {
       return chosen;
     } else if (part > most) {
       most = part;
