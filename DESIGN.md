@@ -65,16 +65,16 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
 ## Layout: app bars, cards, drawer (화면 구조)
 
 - **App bar** (`Header` in `components/ui.tsx`) uses one 52 dp line with a 20 dp bold title and optional date and
-  day type. The right side holds screen actions and ends with 설정 when space allows (on 할 일 it is in the drawer). 할 일 · 목록 · 예정 start with
+  day type. The right side holds screen actions and ends with 설정 when space allows (on 할 일, 목록 and 예정 it is in the drawer). 할 일 · 목록 · 예정 start with
   ☰ to open the drawer. Pushed screens start with a back arrow. On 할 일 the date opens the picker and `오늘`
   shows only on another day. The day type opens its picker and a long press opens the calendar of days.
   A sideways swipe on the bar moves one day and a swipe on 예정's week strip moves one week. ← / → moves a day and T returns to today.
-  The week strip is on 예정. The selected date has a filled circle, today has an outline when unselected, and
+  예정's week strip is a card with the month calendar's top line (`‹` range, `오늘` when away, `›`). The selected date has a filled circle, today has an outline when unselected, and
   solid, hollow and red dots indicate open tasks, repeat previews and overdue tasks. The month picker uses the same dots.
   Below 할 일's bar one line says how much of the whole day is done, habits shown as list rows included (`3/10 완료`, over `하루 한눈에 ›`, which it opens),
   `지난 일 2` while there is any, and has one named button for the other view (`시간표`, there `목록`). On wide tablets the
   timeline already sits beside the list and the button is gone. 습관 has
-  `전체 · 출근하는 날 · 쉬는 날` under ⋯ → 보기, a view filter that says so in one line above the list while it is on.
+  `할 날 보기` in ⋯, one tile that unfolds 전체 · 출근하는 날 · 쉬는 날, a view filter that says so in one line above the list while it is on.
 - **Navigation and capture**: the selected bottom tab has a tinted icon background and bold label. Segmented controls
   give the current option a distinct surface. Quick add pairs each toolbar icon with a short label and shows the number
   of tasks on the add button for multi-line entry. The 연속 switch applies only to the current sheet. 예정
@@ -147,12 +147,14 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   a place with a name: press a finished set for its kind and RPE, 오늘 컨디션 is in 운동 마치기, and a long text is one line named after what
   it holds (`비고 · 지난번 메모`) that opens with a press and folds again with the next rest.
   Home shows the next routine once, in its own card with all its exercises and 시작. The list below skips it and keeps
-  the saved numbers. 자유 운동 · 프로그램 · 최고 무게 are three equal outlined keys. Rows carry a name and one line of counts, not exercise names.
+  the saved numbers. `자유 운동 시작` is a text key under 시작. 프로그램, 최고 무게, 순서 바꾸기 and 전체 루틴 are named rows with their value in one card
+  after the list. A routine is copied or deleted at the end of its page, a record deleted there too. Rows carry a name and one line of counts, not exercise names.
   Only a past 자유 운동 also shows its first exercises, because they all have the same name.
   A folded exercise is one name (up to two lines) and one line: sets done and the next target, or the result when finished.
   한 줄 메모 shows on it once a set is done or a line is written. The whole title folds and opens the card, so a stray press never swaps an exercise.
-  ⋮ opens beside the button and includes 교체, 메모 기록 and 팁 편집.
-  An open exercise reads note → sets → `세트 추가 · 최근 기록 · 교체 · 모두 완료` → 한 줄 메모. 모두 완료 is on the current exercise only and asks first. The 비고 shows whole, each week on its own
+  ⋮ opens beside the button and holds at most seven rows: 운동 바꾸기, 휴식 타이머, 모두 완료, then 흐름 · 메모 · 팁, 세트 정리 and 묶음 운동 as pages of
+  the same menu, 운동 삭제 last. In a running workout only an open exercise has it.
+  An open exercise reads note → sets → `세트 추가 · 최근 기록` → 한 줄 메모. 모두 완료 is in ⋮ of the current exercise only and asks first. The 비고 shows whole, each week on its own
   line (`notes.ts`), because the app does not know which week it is and must not guess. Weeks that share a plan (`1·4주`) stay together, and a line that can
   be read in two ways stays whole. Past six lines, or with a 팁 or 지난번 메모 over two, the text folds behind a press. Text is never cut without that press. The routine editor puts 비고, 팁 and 대체 운동 below the sets.
   Sets are a grid: 세트 · 지난번 · kg · 회 · 완료. 지난번 stays put while typing, and has an accent outline when a press fills in different numbers.
@@ -165,7 +167,7 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   added with 되돌리기 in its title row, so nothing below moves down under a second press, and closes only on ✕ or Back. A new exercise has 3 sets and the 기본 휴식, a known one the sets and rest of last time (shown at
   the right of its row). The 기본 휴식 stands under the label of the rest, and changes only on `n초를 기본으로 저장`, which shows when the rest differs. It never touches exercises already there.
   A half-typed exercise stays, and the 운동 추가 key shows its name. A folded exercise in the routine editor shows its sets and rest.
-  Starting asks nothing: 오늘 컨디션 is a line above the first card (`기록하기` · `수정하기`) and in 운동 마치기. Edit a session line in 운동 기록.
+  Starting asks nothing: 오늘 컨디션 is a line above the first card until it is written, then only in 운동 마치기. Edit a session line in 운동 기록.
   최근 기록 opens up to three dates, kg×회, gaps and memos.
   A swap leaves checked sets and their memo under the performed name. The picker previews the replacement
   and offers 지난 값 사용. While typing, the rest is one row with the same three controls.
@@ -193,16 +195,24 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
 - **모든 기록 검색** (`features/records`): one link row at the top of 검색 (it carries the words over) and a row in 모아보기. Results are grouped by kind, four rows first;
   a result opens the exact entry with a back arrow to the same words. 우정잉 일기 shows saved rewrites only, never originals. Nothing is written or fetched.
 - **Task detail** (`app/task/[id].tsx`): app bar (← · list/section, or ↑ parent for a subtask · 에일리 · ⋯) → meta line (checkbox ·
-  one `날짜 · 시간 · 반복` button that opens the date sheet, which also holds duration, alert and repeat · the priority
-  flag on the right, opening the four-colour picker) → title (20 px bold) and note, link chips, then chips only for what
-  is set beyond those (상위 할 일로 분리 for a subtask, 핵심, an own alert, @tags) → 하위 작업 card (`하위 작업 2/5`, a 3 dp
-  progress line, rows with a small checkbox, inline rename, ≡ grip and ⋯; add field; 완료한 작업 fold) → bottom toolbar
-  (`@ 태그` · 소요 시간 · 시작 조건 · 집중), which sits on the keyboard when it is up and above the navigation bar when
-  it is not. ⋯ holds 오늘의 핵심, 복제, AI로 쪼개기, 체크리스트 복사 · 템플릿, 체크 모두 해제 and 삭제.
+  one `날짜 · 시간 · 반복` button that opens the date sheet · the priority flag on the right; `이번만 건너뛰기` under it for a repeat) →
+  title (20 px bold), note and link chips, then chips only for what is set → `추가 설정`, a closed fold that names what it holds (태그, 소요
+  시간, 먼저 끝낼 일, 진행 방식, 뽀모도로) → 하위 작업 card (`하위 작업 2/5`, a 3 dp progress line, rows with a small checkbox, inline rename, ≡ grip
+  and ⋯; add field; 완료한 하위 작업 fold) → `집중 시작`, the one filled button, hidden while the keyboard is up. ⋯: 오늘의 핵심 and 오늘 저녁
+  tiles, AI로 쪼개기, 복사 · 복제, 삭제.
+- **Selection bar**: the same six buttons for one task and for many (완료 · 일정 · 우선순위 · 옮기기 · 더 보기 · 삭제). **일정 바꾸기**: days, calendar, then
+  tiles with the value of 시간 and 반복; a value is cleared inside its own page.
+- **목록** has one tool line: `필터 전체 ⌄` at the left, progress and 하나씩 정리 / 날짜 정리 at the right. A list's switches are in 목록 수정.
+- **예정** lists seven days, later ones behind one line; the month lists one day until 전체 보기. **여러 날로 나누기**: one line per task with its
+  proposed day, and that day opens the others. The four actions for all tasks stay below the list.
+- **A habit's page** is its record: today, the week, two equal keys, one line `습관 설정` with the goal and time, then the past. **새 습관** asks for
+  the name and the goal; the rest is `추가 설정`, one line each with its value (`HabitForm.tsx`, shared by both). 습관's ⋯: the tile 할 날 보기, 오늘 남은 습관, 루틴 시작, 순서
+  바꾸기, 여러 개 선택, 번갈아 집중 만들기, and 보관한 습관 while there are any.
 - **Drawer** (`components/AppDrawer.tsx`): ☰ on 할 일 · 목록 · 예정 (and the command palette) slides it in from the
-  left over the scrim, 84 % of the width up to 320 dp, on `surfaceElevated` with a lift. Top: account (→ 계정) · 검색 ·
-  설정. Then the smart lists (할 일 n · 다음 7일 · 미분류 n · 전체 n · 매트릭스 · 완료한 일), 목록 (each list's own icon in its
-  colour, open count; `새 목록 추가`), 태그 (`@이름`, 관리 → `TagManageSheet`, delete asks first) and 저장된 필터. The row
+  left over the scrim, 84 % of the width up to 320 dp, on `surfaceElevated` with a lift. Top: account (→ 계정) and
+  설정 by name, then 검색 as a full-width button. Then 목록 (전체, 미분류, each list with its own icon in its colour and its open count; `새 목록`
+  in the heading), 우선순위표, 완료한 일, and 태그 and 저장된 필터 folded with their counts. Tabs are not repeated; `앞으로 7일` appears only while 예정
+  is hidden. 태그 관리 (`TagManageSheet`, delete asks first) is the last row of 태그, or its own row without tags. The row
   for the screen in front is marked with `accentSoft`. Counts come from the cached queries the screens use. It closes on
   the scrim, a swipe left on the panel, Android back, Esc and after every tap; there is no edge swipe to open it (the
   left edge belongs to row swipes and the system back gesture). Lists open through 목록's own route params, so they work

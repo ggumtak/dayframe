@@ -1,5 +1,6 @@
 // Android Back on the web build: a tab with nothing open asks before closing, and whatever is open goes first.
 //   node scripts/preview/run.mjs --shots scripts/preview/back-exit-shots.mjs --out scripts/preview/out/back/light [--dark]
+import { BACK_EXIT_MESSAGE } from '../../src/lib/backExit.ts';
 import assert from 'node:assert/strict';
 
 import { Temporal } from '@js-temporal/polyfill';
@@ -44,7 +45,7 @@ export const androidBack = `(() => {
   Object.defineProperty(window, '__d', { configurable: true, get: () => define && wrap, set: value => { define = value; } });
 })();`;
 
-const MESSAGE = '한 번 더 뒤로 가면 앱이 종료돼요';
+const MESSAGE = BACK_EXIT_MESSAGE.replace(/\.$/, '');
 const TASK = '우유랑 계란 사기';
 const spark = { 'dayframe-personal-prefs-v1': JSON.stringify({ completionEffect: 'spark' }) };
 const wait = (ms) => ({ wait: ms, noSettle: true });
