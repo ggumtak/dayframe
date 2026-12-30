@@ -301,6 +301,7 @@ export default [
   ] },
   { name: 'entry-quick-add-organize', path: '/assistant', steps: [
     ...saveKey(), { click: { label: '뒤로' } }, { click: { label: '할 일 빠른 추가' } },
-    { fill: { label: '할 일 입력', value: '내일 치과 전화, 금요일까지 보고서 초안 마무리' } }, { click: { label: 'AI로 정리' } }, { wait: 500 },
+    { fill: { label: '할 일 입력', value: '내일 치과 전화, 금요일까지 보고서 초안 마무리' } }, { click: { label: '더 많은 설정' } },
+    { click: { label: '다른 방식으로 추가, 체크리스트 · 템플릿 · AI로 정리' } }, { click: { label: 'AI로 정리' } }, { wait: 500 },
   ] },
 ];

@@ -109,7 +109,7 @@ const cases = [
   { name: 'mixed', steps: [{ expectText: '약속 · 간단 체크' }, verify(2)] },
   { name: 'checks', prepare: setup(true), steps: [verify(0), { rejectText: '차례로 시작' }] },
   { name: 'detail', path: '/task/' + fixture[0].id, steps: [{ expectText: '간단 체크' }, { rejectText: '집중 시작' }] },
-  { name: 'quick', steps: [tap('할 일 빠른 추가'), { fill: { label: '할 일 입력', value: '오늘 저녁 7시 치과 예약' } },
+  { name: 'quick', steps: [tap('할 일 빠른 추가'), { fill: { label: '할 일 입력', value: '오늘 저녁 7시 치과 예약' } }, tap('더 많은 설정'),
     { measure: async page => assert.equal(await page.getByRole('radio', { name: '간단 체크' }).getAttribute('aria-checked'), 'true') }] },
   { name: 'strip', steps: [start, { expectText: '건너뛰기' }] },
   { name: 'pause', prepare: setup(false, 8), steps: [start, { measure: async page => {
