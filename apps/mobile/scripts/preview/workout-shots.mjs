@@ -110,7 +110,7 @@ shots.push({
   initScript: rpc + releases, storage, steps: [
     tap('저녁별 A 시작'), tap('별 접기 1세트 무게 kg'), tap('4'), tap('0'), tap('다음 입력칸'), tap('9'),
     snap('last-field'), tap('세트 완료'), snap('recorded'),
-    tap('노을 감기 1세트 횟수'), tap('한 자리 지우기'), tap('숫자판 닫기'), tap('별 접기 메뉴'), tap('휴식 타이머, 60–90초'), tap('휴식 시간(초)'), tap('6'), tap('0'),
+    tap('노을 감기 1세트 횟수'), tap('한 자리 지우기'), tap('숫자판 닫기'), tap('별 접기 펼치기'), tap('별 접기 메뉴'), tap('휴식 타이머, 60–90초'), tap('휴식 시간(초)'), tap('6'), tap('0'),
   ],
 });
 const partial = { ...prior, blocks: [[['꽃별 쌓기\n비고\u2063 · 천천히', [
