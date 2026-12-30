@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, type TextStyle, View } from 'react-native';
+import { Pressable, StyleSheet, Text, type TextStyle, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { FadeIn } from 'react-native-reanimated';
 
@@ -98,6 +98,7 @@ export const MonthCalendar = memo(function MonthCalendar({
 }) {
   const { colors } = useTheme();
   const { reduced } = useMotion();
+  const { width, fontScale } = useWindowDimensions();
   const { startOfWeek } = usePersonalPrefs();
   const [ownMonth, setMonthState] = useState(() => initial.toPlainYearMonth());
   const month = shownMonth ?? ownMonth;
@@ -148,6 +149,19 @@ export const MonthCalendar = memo(function MonthCalendar({
   useEffect(() => {
     navRef.current = { month, canPrev, canNext, setMonth };
   });
+
+  const todayButton = showTodayButton ? (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={shouldSelectToday && onSelect ? '오늘 선택' : '이번 달로 이동'}
+      hitSlop={8}
+      onPress={handleTodayPress}
+      style={({ pressed }) => [styles.todayButton, pressed && { backgroundColor: colors.surfaceMuted }]}>
+      <Txt variant="smallStrong" tone="accent">오늘</Txt>
+    </Pressable>
+  ) : null;
+  // The month's name and 오늘 grow with the text (146), the arrows and edges do not (172): then 오늘 goes under them.
+  const todayBelow = 146 * fontScale + 172 > width;
 
   const names = useMemo(() => weekdayLabels(startOfWeek), [startOfWeek]);
   const monthKey = month.toString();
@@ -205,19 +219,11 @@ export const MonthCalendar = memo(function MonthCalendar({
           <Icon name={picking ? 'chevron-up' : 'chevron-down'} size={16} color={colors.textMuted} />
         </Pressable>
         <View style={styles.navSideRight}>
-          {showTodayButton ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={shouldSelectToday && onSelect ? '오늘 선택' : '이번 달로 이동'}
-              hitSlop={8}
-              onPress={handleTodayPress}
-              style={({ pressed }) => [styles.todayButton, pressed && { backgroundColor: colors.surfaceMuted }]}>
-              <Txt variant="smallStrong" tone="accent">오늘</Txt>
-            </Pressable>
-          ) : null}
+          {todayBelow ? null : todayButton}
           <NavButton name="chevron-right" label="다음 달" disabled={!canNext} onPress={() => setMonth(month.add({ months: 1 }))} />
         </View>
       </View>
+      {todayBelow ? todayButton : null}
       {picking ? (
         <Animated.View entering={entering} style={[styles.picker, { borderColor: colors.border }]}>
           <View style={styles.pickerYear}>
