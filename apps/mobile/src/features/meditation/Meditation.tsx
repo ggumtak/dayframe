@@ -1,7 +1,7 @@
 import { Temporal } from '@js-temporal/polyfill';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { AppState, Linking, Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle } from 'react-native-svg';
@@ -24,7 +24,7 @@ import { showToast } from '@/lib/toast';
 import { useUnsaved } from '@/lib/useUnsaved';
 import { space, useTheme } from '@/theme';
 
-import { bells, bellTimes, copy as c, credits, fadeAfter, importError, soundLine, soundNames, targetReason } from './copy';
+import { bells, bellTimes, copy as c, credits, fadeAfter, importError, minuteChoices, soundLine, soundNames, targetReason } from './copy';
 import { changeSettings, meditationPrefix, type Meditation, settings, sounds } from './state';
 import type { Receipt } from './settlement';
 import { prepare, resolveTarget, startMeditation } from './targets';
@@ -204,8 +204,14 @@ const big = { width: 48, height: 48 };
 /** One line of a list with a single choice. The mark keeps its room, so the names stay under each other. */
 function Goal({ label, detail, on, pick }: { label: string; detail?: string; on: boolean; pick(): void }) {
   const { colors } = useTheme();
-  return <Row radioChecked={on} label={label} detail={detail || undefined} detailBelow={!!detail} onPress={pick}
-    leading={<View style={{ width: 20 }}>{on ? <Icon name="check" size={20} color={colors.accentText} /> : null}</View>} />;
+  return <Pressable accessibilityRole="radio" aria-checked={on} accessibilityLabel={detail ? label + ', ' + detail : label} onPress={pick}
+    style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 52, backgroundColor: pressed ? colors.surfaceMuted : undefined })}>
+    <View style={{ width: 20 }}>{on ? <Icon name="check" size={20} color={colors.accentText} /> : null}</View>
+    <View style={{ flex: 1, minWidth: 0, paddingVertical: space.sm }}>
+      <Txt>{label}</Txt>
+      {detail ? <Txt variant="small" tone="muted">{detail}</Txt> : null}
+    </View>
+  </Pressable>;
 }
 
 export function MeditationPanel({ tasks, habits, date }: { tasks: Task[]; habits: Habit[]; date: string }) {
@@ -224,6 +230,9 @@ export function MeditationPanel({ tasks, habits, date }: { tasks: Task[]; habits
   const { target } = resolveTarget(s, date);
   const [sheet, open] = useState('');
   const [text, input] = useState('');
+  const page = useRef(sheet);
+  useLayoutEffect(() => { page.current = sheet; }, [sheet]);
+  const [fade, remember] = useState(0); // What playing to the end replaced.
   // The sheet hides while another tab is in front and comes back with its text.
   useUnsaved(!!sheet);
   const [track, choose] = useState('');
@@ -234,9 +243,10 @@ export function MeditationPanel({ tasks, habits, date }: { tasks: Task[]; habits
   const tracks = native?.tracks ?? {};
   const name = local ? tracks[local] ?? c.missing : soundNames[s.soundId];
   const close = () => { open(''); input(''); void audio.stopPreview(); };
-  // A choice may be saved after its page was left by hand: that must not bring the page before it back.
+  // A choice may be saved after its page was left by hand: that must not bring the page before it back, nor take what is typed on another.
   const leave = (from = sheet) => {
-    open(now => now === from ? parents[from] ?? '' : now);
+    if (page.current !== from) return;
+    open(parents[from] ?? '');
     input('');
     void audio.stopPreview();
   };
@@ -291,12 +301,13 @@ export function MeditationPanel({ tasks, habits, date }: { tasks: Task[]; habits
   const setMinutes = (key: keyof typeof numbers, n: number, exit = false) => {
     // Counted from the start of the session, so the next bell is simply the next multiple.
     if (live && key === 'intervalBellMinutes') report(command(live, 'levels', { bed: live.bed, bell: live.bell, interval: n }));
+    if (key === 'fadeAfterMinutes' && !n) remember(s.fadeAfterMinutes || fade);
     save({ [key]: n }, exit);
   };
   const presets = (key: keyof typeof numbers) => {
     const value = key === 'intervalBellMinutes' ? interval : s[key];
     return <View style={row}>
-      {numbers[key].items.map(n => <Action key={n} grow selected={n === value}
+      {minuteChoices(numbers[key].items, value || (key === 'fadeAfterMinutes' ? fade : 0)).map(n => <Action key={n} grow selected={n === value}
         label={n ? n + '분' : key === 'fadeAfterMinutes' ? c.fadeOff : c.off} onPress={() => setMinutes(key, n, true)} />)}
     </View>;
   };
@@ -311,7 +322,7 @@ export function MeditationPanel({ tasks, habits, date }: { tasks: Task[]; habits
     {live ? <>
       {live.spec.name && <Txt style={{ textAlign: 'center' }}>{live.spec.name} · {live.spec.date}</Txt>}
       {!native.notifications && <Txt>{c.notice}</Txt>}
-      <Line last title={c.sounds} live value={live.silent ? c.silent : soundLine(name, interval, s, live.bell)} open={() => open(c.sounds)} />
+      <Line last title={c.sounds} live value={live.silent ? c.silent : soundLine(name, interval, s, live.total / 60000, live.bell)} open={() => open(c.sounds)} />
       <Button label={live.phase === 'paused' ? c.resume : c.pause} icon={live.phase === 'paused' ? 'play' : 'pause'}
         onPress={() => live.reason === 'route' ? open(c.resume)
           : report(command(live, live.phase === 'paused' ? 'resume' : 'pause').then(result => {
