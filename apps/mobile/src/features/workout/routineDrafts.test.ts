@@ -502,19 +502,61 @@ test('routine drafts on the phone', async t => {
     assert.equal(memo(), 'heavy');
   });
 
-  await t.test('삭제 takes away only the version its page was opened with', async () => {
-    const newer = { ...original, blocks: other.blocks.map(group => group.map(([, sets]) => ['New', sets])) } as Entry;
+  const newerLine = '저장된 내용이 삭제돼요. 수정을 시작한 뒤 바뀌어 지금 화면과 달라요.';
+  const with99 = (entry: Entry) => { const next = structuredClone(entry); next.blocks[0][0][1][0][0] = '99'; return next; };
+  await t.test('an old draft over a routine changed since: 삭제 says so, and 실행 취소 brings back both', async () => {
     await tap('A 수정');
-    await update(newer);
-    await tap('루틴 삭제');
-    await tap('삭제');
-    assert.deepEqual(plans().find(plan => plan.id === 'one'), newer);
-    assert.match(toast.getToastSnapshot().toast!.message, /바뀌었어요/);
-    get('Lift 메뉴');
+    await type('Lift 루틴 메모', 'mine');
     await back();
+    const draft = { ...openDraft(original, true, [], 5000), blocks: openDraft(with99(original), true, [], 5000).blocks };
+    draft.blocks[0][0].sets[0].done = true;
+    await act(async () => { await storage.accessWorkoutPair('first', pair =>
+      saveRegularDraft(pair, { version: 1, date: '2026-12-20', draft, exercises: initialGroups(draft) })); });
+    await tapFinish();
+    await tap('루틴에도 반영');
+    const saved = plans()[0];
+    assert.equal(saved.blocks[0][0][1][0][0], '99');
     await tap('A 수정');
-    get('New 메뉴');
+    assert.equal(input('Lift 루틴 메모'), 'mine');
+    await tap('저장된 루틴 복제');
+    assert.deepEqual(plans()[2].blocks, saved.blocks);
+    await tap('A 수정');
     await tap('루틴 삭제');
+    get(newerLine);
+    await tap([...controls].reverse().find(p => p.label === '삭제' && p.kind !== 'secondary')!.label);
+    assert.deepEqual(plans().map(plan => plan.name), ['B', 'A 복사본']);
+    await act(async () => { toast.triggerActiveToastAction(); });
+    assert.deepEqual(plans()[0], saved);
+    await tap('A 수정');
+    assert.equal(input('Lift 루틴 메모'), 'mine');
+  });
+
+  await t.test('an old memo over a record changed since: 삭제 says so, and 실행 취소 brings back both', async () => {
+    await openWritten();
+    const saved = with99(past);
+    await act(async () => { await storage.accessWorkouts('first', b => saveEntry(b, saved, past)); });
+    await openPast();
+    assert.equal(memo(), 'heavy');
+    await tap('기록 삭제');
+    get(newerLine);
+    await tap('삭제');
+    assert.deepEqual(history(book()), []);
+    await act(async () => { toast.triggerActiveToastAction(); });
+    assert.deepEqual(history(book()), [saved]);
+    await openPast();
+    assert.equal(memo(), 'heavy');
+  });
+
+  await t.test('a version that comes while the page or its question is open is not deleted unsaid', async () => {
+    await tap('A 수정');
+    await tap('루틴 삭제');
+    assert.equal(find(newerLine), undefined);
+    await update(with99(original));
+    await tap('삭제');
+    assert.deepEqual(plans()[0], with99(original));
+    assert.match(toast.getToastSnapshot().toast!.message, /바뀌었어요/);
+    await tap('루틴 삭제');
+    get(newerLine);
     await tap('삭제');
     assert.deepEqual(plans().map(plan => plan.id), ['two']);
   });

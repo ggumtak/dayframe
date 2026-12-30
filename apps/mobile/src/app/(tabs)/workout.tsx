@@ -88,7 +88,7 @@ function Workout({ owner }: { owner: string }) {
   const book = useSyncExternalStore(subscribe, read, read);
   const [failed, fail] = useState(false);
   const [attempt, retry] = useState(0);
-  const [opened, open] = useState<{ draft: Draft; entry?: Entry; record?: SessionLog }>();
+  const [opened, open] = useState<{ draft: Draft; record?: SessionLog }>();
   const [unread, askUnread] = useState<Entry>();
   const edit = opened?.draft;
   // A read that ends after something else was opened or closed is dropped.
@@ -97,11 +97,11 @@ function Workout({ owner }: { owner: string }) {
   const journal = useMemo(() => workoutJournal(owner), [owner]);
   const editEntry = useCallback((entry: Entry, record?: SessionLog) => {
     const at = ++turn.current;
-    if (!entry.start) return open({ draft: openDraft(entry, false, []), entry });
+    if (!entry.start) return open({ draft: openDraft(entry, false, []) });
     void journal.readHistory(entry).then(resumed => {
       if (at !== turn.current) return;
       if (resumed) showToast('작성 중이던 기록을 불러왔어요.', { why: 'unseen' });
-      open({ draft: resumed ?? openDraft(entry, false, []), entry, record });
+      open({ draft: resumed ?? openDraft(entry, false, []), record });
     }).catch(() => {
       // Its page does not open without what was being written, but the record itself can still be deleted.
       if (at === turn.current) showToast('운동 기록을 불러오지 못했어요.', { tone: 'error',
@@ -209,12 +209,10 @@ function Workout({ owner }: { owner: string }) {
   if (pending) return <Screen><Header title={programCopy.workout} /><Loading /></Screen>;
   const draft = active ?? edit;
   // What was deleted meanwhile can still be written on, and the log of a program stays.
-  // The rest acts on the version the page was opened with, not on one it never showed.
-  const entry = active || opened?.record ? undefined : opened?.entry;
-  const saved = entry && (entry.start ? logs : plans).some(row => row.id === entry.id);
+  const saved = !active && edit && !opened.record ? (edit.start ? logs : plans).find(row => row.id === edit.id) : undefined;
   if (draft) return <Screen>
     <WorkoutEditor key={draft.id} {...{ owner, draft, focused, plans, tips, logs, programs }}
-      manage={saved ? { name: named(entry), copy: entry.start ? undefined : () => copy(entry), remove: () => remove(entry, shut) } : undefined}
+      manage={saved ? { saved, name: named(saved), copy: saved.start ? undefined : () => copy(saved), remove: () => remove(saved, shut) } : undefined}
       record={active ? undefined : opened?.record} live={!!active} close={shut} />
     {/* The tab bar fills this for the other screens. */}
     {running && <View style={{ height: insets.bottom, backgroundColor: colors.surface }} />}

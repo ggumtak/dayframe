@@ -12,6 +12,7 @@ import { noteOpen } from '@/lib/inUse';
 import { tabBeforeWorkout } from '@/lib/tabBeforeWorkout';
 import { showToast } from '@/lib/toast';
 import { CARD_INSET, radius, space, useTheme } from '@/theme';
+import { equalData } from '../../../../../packages/shared/dayChanges';
 import type { Tips } from '../../../../../packages/shared/workoutWriting';
 import type { ExerciseGroups, OneRM, SetResult } from '../../../../../packages/shared/workoutProgram';
 
@@ -87,8 +88,8 @@ function exerciseNames(entries: Entry[]) {
   return names;
 }
 
-/** What is done with the whole of a saved routine or record, as it was opened. `remove` closes the editor once it is gone, and says whether it is. */
-export type Manage = { name: string; copy?: () => void; remove: () => Promise<boolean>; resumed?: boolean };
+/** What is done with the whole of a routine or record as it is saved now. `remove` closes the editor once it is gone, and says whether it is. */
+export type Manage = { saved: Entry; name: string; copy?: () => void; remove: () => Promise<boolean>; resumed?: boolean };
 
 export function Editor({ initial, running, focused, logs, plans, tips, persistTip, journal, commit, close, retry, onRoutineEdit, links,
   unfinished, onNewExercise, details, view, program, openWeeks, guide, today, condition, top, manage }: {
@@ -146,8 +147,10 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
     return new Set(active ? [active.exercise.id] : []);
   });
   const [first] = useState(held);
-  const edited = !!manage?.resumed || d.name !== first.draft.name || d.blocks !== first.draft.blocks || meta !== first.meta;
-  const [remove, ask] = useState<{ title: string; label?: string; run: () => void }>();
+  /** The page was begun from another version than the one that is saved. */
+  const newer = !!manage && !equalData(manage.saved, first.draft.source);
+  const edited = newer || !!manage?.resumed || d.name !== first.draft.name || d.blocks !== first.draft.blocks || meta !== first.meta;
+  const [remove, ask] = useState<{ title: string; message?: string; label?: string; run: () => void }>();
   const [confirmAll, askAll] = useState(false);
   const [bulk, setBulk, bulkNow] = useNewest<BulkUndo | undefined>(undefined);
   /** The numbers a press on 지난번 replaced, until anything else changes. */
@@ -525,14 +528,14 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
   }
   // Until the storage has answered nothing else is done with the page, and Back does not leave it.
   const removing = useRef(false);
-  function drop() {
-    if (!manage || !fresh()) return;
+  function drop(remove: Manage['remove']) {
+    if (!fresh()) return;
+    let gone = false;
     removing.current = true;
     void own.end(async () => {
-      if (await manage.remove()) return;
-      removing.current = false;
-      void own.update(now => ({ ...now, ending: false }));
-    });
+      gone = await remove();
+      if (!gone) void own.update(now => ({ ...now, ending: false }));
+    }).catch(() => { /* It says so. */ }).finally(() => { removing.current = gone; });
   }
   useEffect(() => {
     if (!focused) return;
@@ -809,7 +812,9 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
         ListFooterComponent={live ? d.blocks.length ? tools : undefined : manage && <View style={[styles.row, { gap: space.sm }]}>
           {manage.copy && <Button kind="secondary" label={edited ? '저장된 루틴 복제' : '루틴 복제'} disabled={busy} style={styles.fill} onPress={() => cancel(manage.copy)} />}
           <Button kind="danger" label={past ? '기록 삭제' : '루틴 삭제'} disabled={busy} style={styles.fill}
-            onPress={() => ask({ title: manage.name + (past ? ' 기록을' : ' 루틴을') + ' 삭제할까요?', run: drop })} />
+            onPress={() => ask({ title: manage.name + (past ? ' 기록을' : ' 루틴을') + ' 삭제할까요?',
+              // It deletes the version it asked about. One that comes meanwhile stays.
+              message: newer ? '저장된 내용이 삭제돼요. 수정을 시작한 뒤 바뀌어 지금 화면과 달라요.' : undefined, run: () => drop(manage.remove) })} />
         </View>}
         renderItem={({ item }) => <ExerciseCard group={item} source={live ? initial.source : null} meta={meta} max={view.max} program={program} guide={guide} layout={layout} warmups={warmups}
           rest={item.some(e => expanded.has(e.id)) ? d.rest?.from : undefined}
@@ -883,7 +888,7 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
     <ConfirmSheet visible={confirmAll} title={(spot?.exercise.name ?? '') + ' 남은 세트를 모두 완료할까요?'}
       message={confirmAll && spot ? bulkMessage(spot.exercise, warmups) : undefined}
       confirmLabel="모두 완료" confirmKind="primary" icon="check-circle" onConfirm={completeAll} onClose={() => askAll(false)} />
-    <ConfirmSheet visible={!!remove} title={remove?.title ?? ''} confirmLabel={remove?.label} onConfirm={() => remove?.run()} onClose={() => ask(undefined)} />
+    <ConfirmSheet visible={!!remove} title={remove?.title ?? ''} message={remove?.message} confirmLabel={remove?.label} onConfirm={() => remove?.run()} onClose={() => ask(undefined)} />
   </ScreenKeyboardAvoid></PadContext.Provider>;
 }
 

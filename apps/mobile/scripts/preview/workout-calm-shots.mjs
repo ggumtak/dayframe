@@ -108,6 +108,11 @@ shot('routine-delete', [wait(), tap('하체 A 노을 수정'), wait(), tap('루�
 shot('routine-copy', [wait(), tap('하체 A 노을 수정'), wait(), { fill: { label: '루틴 이름', value: '하체 A 새벽' }, noSettle: true }, bottom, wait(), snap('end'),
   tap('저장된 루틴 복제'), wait(700), snap('done'), offers('하체 A 노을 수정', '하체 A 노을 복사본 수정'), tap('하체 A 노을 수정'), wait(),
   check(async page => assert.equal(await page.getByLabel('루틴 이름', { exact: true }).inputValue(), '하체 A 새벽'))], ['360', '320L']);
+// A draft that waits while a workout changes its routine: the question says that it is the changed one that goes.
+shot('routine-newer', [wait(), tap('하체 A 노을 수정'), wait(), { fill: { label: '루틴 이름', value: '하체 A 새벽' }, noSettle: true }, wait(), tap('취소'), wait(),
+  tap('하체 A 노을 시작'), wait(700), check(page => page.getByLabel(/^1세트 완료하기/).first().click()), wait(), tap('유리구슬 밀기 세트 추가'), wait(),
+  check(page => page.getByLabel('마치기', { exact: true }).first().click()), wait(550), tap('루틴에도 반영'), wait(900), tap('하체 A 노을 수정'), wait(), bottom, wait(), tap('루틴 삭제'), wait(),
+  see('저장된 내용이 삭제돼요. 수정을 시작한 뒤 바뀌어 지금 화면과 달라요.')], ['360', '320L']);
 shot('record', [wait(), tap('기록'), wait(), snap('list'), tap('상체 A 별빛 기록 열기'), wait(), bottom, wait(), snap('end'),
   check(async page => assert.equal(await page.getByLabel('루틴 복제', { exact: true }).count(), 0)),
   tap('기록 삭제'), wait(), snap('ask'),
