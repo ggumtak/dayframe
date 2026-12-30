@@ -77,8 +77,25 @@ const hold = async (page, title) => {
   await page.getByText(title).filter({ visible: true }).first().click({ delay: 700 });
   await says(page, '1개 선택됨');
 };
-const free = async page => { await page.waitForTimeout(500); assert.equal(await page.getByText(/개 선택됨$/).filter({ visible: true }).count(), 0, 'still selecting'); };
+const free = page => says(page, '0개 선택됨');
 const later = page => page.getByLabel(/^1월 \d+일 이후/).filter({ visible: true }).click();
+
+/** A subtask with its own day behind the fold, under a task that stays in view. */
+const child = data => { far(data); data.tasks.at(-1).parent_task_id = data.tasks[0].id; };
+const REPEAT = '공과금 내기';
+const monthly = data => { const due = new Date(MORNING - 15 * day).toISOString(); data.tasks.push({ ...data.tasks[0], id: '00000000-0000-4000-8098-000000000002', title: REPEAT,
+  notes: null, project_id: null, section_id: null, due_at: due, recurrence_rule: 'FREQ=MONTHLY', recurrence_mode: 'schedule', recurrence_anchor_at: due }); };
+/** Turning the wheel, as a finger does, brings the first and the last button of the open sheet into view. */
+const reach = async page => {
+  const { width, height } = page.viewportSize();
+  await page.mouse.move(width / 2, height - 60);
+  for (const [turn, index] of [[2000, -1], [-2000, 0]]) {
+    await page.mouse.wheel(0, turn);
+    await page.waitForTimeout(400);
+    const b = (await buttons(page)).at(index);
+    assert.ok(b.y >= 0 && b.y + b.h <= height, JSON.stringify(b));
+  }
+};
 
 const NEXT = '2027-01-15';
 const open = [{ click: { label: '지난 할 일 여러 날로 나누기' } }, { wait: 500 }];
@@ -124,7 +141,7 @@ const list = [
   { name: 'week-select', steps: [{ hold: { text: DENTIST } }, ...run(page => says(page, '1개 선택됨'), page => page.getByText(REPORT).filter({ visible: true }).first().click(), page => says(page, '2개 선택됨'))] },
   { name: 'menu', steps: run(async page => {
     await press(page, '더 보기');
-    assert.deepEqual((await buttons(page)).map(b => b.name), ['여러 개 선택', '주간 비교', '검색']);
+    assert.deepEqual((await buttons(page)).map(b => b.name), ['여러 개 선택', '주간 비교', '오늘로 이동', '검색']);
   }) },
   { name: 'menu-compare', steps: run(page => press(page, '더 보기'), page => press(page, '주간 비교'), page => says(page, '12월 28일 ~ 2027년 1월 3일'),
     page => page.getByLabel(/^1월 2일 토요일/).filter({ visible: true }).last().click(), async page => { await page.waitForTimeout(500); assert.equal(await days(page), 1); }) },
@@ -152,9 +169,21 @@ const list = [
   }, page => press(page, '다음 달')) },
   { name: 'month-menu', steps: run(page => segment(page, '월'), async page => {
     await press(page, '더 보기');
-    assert.deepEqual((await buttons(page)).map(b => b.name), ['여러 개 선택', '여러 날로 나누기, 지난 일 2', '검색']);
+    assert.deepEqual((await buttons(page)).map(b => b.name), ['여러 개 선택', '여러 날로 나누기, 지난 일 2', '오늘로 이동', '검색']);
     await press(page, '여러 날로 나누기, 지난 일 2');
     await says(page, '2개 나눠 옮기기');
+  }) },
+  // The whole month, scrolled down: the calendar and its 오늘 are out of sight.
+  { name: 'month-today', prepare: late, steps: run(page => segment(page, '월'), page => tap(page, '12월 전체 보기'), async page => {
+    await page.mouse.move(180, 600);
+    await page.mouse.wheel(0, 3000);
+    await page.waitForTimeout(400);
+    await press(page, '더 보기');
+    await press(page, '오늘로 이동');
+    await page.waitForTimeout(500);
+    assert.equal(await days(page), 1);
+    const box = await page.getByLabel(/^12월 30일/).filter({ visible: true }).first().boundingBox();
+    assert.ok(box.y > 0 && box.y < 780, JSON.stringify(box));
   }) },
   { name: 'month-keys', steps: run(page => segment(page, '월'), async page => {
     for (const [key, name] of [['ArrowRight', '12월 31일'], ['ArrowRight', '1월 1일'], ['t', '12월 30일'], ['ArrowLeft', '12월 29일']]) {
@@ -168,11 +197,18 @@ const list = [
   { name: 'add-month', prepare: none, steps: run(page => segment(page, '월'), add('날짜 없는 일', null), page => press(page, '다음 달'), add('다음 달을 보다 적은 일', null),
     page => page.getByLabel(/^1월 12일/).filter({ visible: true }).first().click(), add('고른 날의 일', '2027-01-12')) },
   { name: 'add-month-today', ...keep, steps: run(page => segment(page, '월'), page => press(page, '다음 달'), add('우산 챙기기', '2026-12-30')) },
-  // No selected task is out of sight: a fold, a day, another week or month ends the selection that it would hide.
+  // No selected task is out of sight: what a fold, a day, another week or month hides is no longer selected.
   { name: 'hide-fold', prepare: far, steps: run(later, page => page.getByText(FAR).filter({ visible: true }).first().scrollIntoViewIfNeeded(), page => hold(page, FAR), later, free) },
   { name: 'hide-day', steps: run(page => hold(page, DENTIST), page => page.getByRole('tab', { name: /^1월 1일/ }).click(), free) },
   { name: 'hide-today', prepare: far, steps: run(page => press(page, '다음 주'), page => press(page, '다음 주'), page => hold(page, FAR), page => press(page, '이번 주로 돌아가기'), free) },
   { name: 'hide-month', steps: run(page => segment(page, '월'), page => press(page, '다음 달'), page => hold(page, '분리수거'), page => press(page, '오늘 선택'), free) },
+  { name: 'hide-subtask', prepare: child, steps: run(later, page => press(page, '더 보기'), page => press(page, '여러 개 선택'),
+    page => page.getByText(FAR).filter({ visible: true }).first().click(), page => says(page, '1개 선택됨'), later, free,
+    page => page.getByText(DENTIST).filter({ visible: true }).first().click(), page => says(page, '1개 선택됨')) },
+  // Done in 여러 날로 나누기, the repeat goes on to a day behind the fold.
+  { name: 'hide-repeat', prepare: monthly, steps: [...run(page => hold(page, REPEAT), page => page.getByText(DENTIST).filter({ visible: true }).first().click(),
+    page => says(page, '2개 선택됨')), ...open, ...run(page => sheet(page).getByLabel(REPEAT + ' 완료').click(), page => page.waitForTimeout(800),
+    page => page.keyboard.press('Escape'), page => says(page, '1개 선택됨'))] },
   // Opening a fold hides nothing, and the selection stays.
   { name: 'keep-fold', prepare: far, steps: run(page => hold(page, DENTIST), later, page => says(page, '1개 선택됨')) },
   // Nothing today: 여러 개 선택 in the month lists what there is to select.
@@ -237,6 +273,19 @@ export default [
       assert.ok(at.in, i + ' ' + JSON.stringify(at));
     }
   })] },
+  // Half of a split screen at 200%: tasks to see, 모두 삭제 in view, the two that move at the top of the list.
+  { ...base, name: 'pc-plan-short-large', viewport: { width: 320, height: 320 }, initScript: base.initScript + largeText, prepare: late, steps: [twice,
+    ...run(page => press(page, '다음 주'), page => press(page, '더 보기'), page => press(page, '여러 날로 나누기, 지난 일 10'), async page => {
+      const [scroll] = await sheet(page).evaluate(root => [...root.querySelectorAll('*')].filter(el => getComputedStyle(el).overflowY === 'auto' && el.querySelector('[role=checkbox]'))
+        .map(el => { const r = el.getBoundingClientRect(); return { y: r.y, h: r.height }; }));
+      const remove = (await buttons(page)).find(b => /모두 삭제$/.test(b.name));
+      assert.ok(scroll.h >= 100 && remove.y + remove.h <= 320, JSON.stringify([scroll, remove]));
+      await sheet(page).getByRole('button', { name: '모두 오늘로', exact: true }).click();
+      await says(page, '지난 할 일 10개를 모두 오늘로 옮겼어요.');
+    })] },
+  { ...base, name: 'pc-menu-short', viewport: { width: 320, height: 320 }, steps: run(page => press(page, '다음 주'), page => press(page, '더 보기'), reach) },
+  { ...base, name: 'pc-menu-short-large', viewport: { width: 320, height: 320 }, initScript: base.initScript + largeText,
+    steps: [twice, ...run(page => press(page, '다음 주'), page => press(page, '더 보기'), reach)] },
   { ...base, name: 'pc-plan-narrow', viewport: { width: 250, height: 780 }, prepare: late, steps: [...open, ...run(async page => {
     await sheet(page).getByLabel(pick(DENTIST)).click();
     await page.waitForTimeout(300);

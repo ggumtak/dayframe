@@ -1,7 +1,7 @@
 import { AssistantButton, useAssistantSource } from '@/features/ai/assistantSource';
 import { router, useLocalSearchParams } from 'expo-router';
 import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, type ScrollViewInstance, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Pressable, ScrollView as PlainScroll, type ScrollViewInstance, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector, RefreshControl, ScrollView } from 'react-native-gesture-handler';
 
 import { MonthCalendar } from '@/components/MonthCalendar';
@@ -507,6 +507,22 @@ export function UpcomingScreen({ view, setStoredView }: {
     setPicked(targetKey);
   }, [selected, now, prefs.startOfWeek]);
 
+  const jumpToToday = () => {
+    haptic.tap();
+    if (view === 'week') {
+      setPicked(null);
+      setWeekOffset(0);
+      listScroll.current?.scrollTo({ y: 0, animated: true });
+    } else if (view === 'month') {
+      setCalendarMonth(now.toPlainYearMonth().toString());
+      pickMonthDay(todayKey);
+      monthScroll.current?.scrollTo({ y: 0, animated: true });
+    } else {
+      setYearShown(now.year);
+      yearScroll.current?.scrollTo({ y: 0, animated: true });
+    }
+  };
+
   const canPasteTasks = clipboard?.kind === 'tasks' && clipboard.items.length > 0;
   const pasteTargetIso = view === 'month'
     ? (monthDay ?? todayKey)
@@ -537,10 +553,7 @@ export function UpcomingScreen({ view, setStoredView }: {
   const weekToday = showToday ? (
     <Pressable
       accessibilityRole="button" accessibilityLabel="이번 주로 돌아가기" hitSlop={8}
-      onPress={() => {
-        moveWeek(() => 0);
-        listScroll.current?.scrollTo({ y: 0, animated: true });
-      }}
+      onPress={jumpToToday}
       style={({ pressed }) => [styles.today, pressed && { backgroundColor: colors.surfaceMuted }]}>
       <Txt variant="smallStrong" tone="accent">오늘</Txt>
     </Pressable>
@@ -728,56 +741,67 @@ export function UpcomingScreen({ view, setStoredView }: {
       </Sheet>
 
       <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)}>
-        {canPasteTasks && clipboard ? (
+        <PlainScroll style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false}>
+          {canPasteTasks && clipboard ? (
+            <Row
+              icon="clipboard"
+              label={`${clipboardSummaryLabel(clipboard)} 붙여넣기`}
+              detail={pasteLoc || undefined}
+              onPress={() => {
+                setMenuOpen(false);
+                handlePaste();
+              }} />
+          ) : null}
+          {canSelect ? (
+            <Row
+              icon="check-square" label={selecting ? '선택 취소' : '여러 개 선택'}
+              onPress={() => {
+                haptic.tap();
+                setMenuOpen(false);
+                if (selecting) {
+                  clearSelection();
+                  return;
+                }
+                // No day chosen: the whole month is what there is to select from.
+                if (view === 'month' && !monthDay) setMonthAll(true);
+                selection.enter();
+              }} />
+          ) : null}
+          {view === 'week' && !selecting && !isLoading ? (
+            <Row
+              icon="bar-chart-2" label="주간 비교"
+              onPress={() => {
+                haptic.tap();
+                setMenuOpen(false);
+                setComparing(true);
+              }} />
+          ) : null}
+          {/* While 지난 일 is on screen its own button does this. */}
+          {overdue.length > 0 && (view !== 'week' || weekOffset !== 0 || selected) ? (
+            <Row
+              icon="compass" label="여러 날로 나누기" detail={`지난 일 ${overdue.length}`}
+              onPress={() => {
+                haptic.tap();
+                setMenuOpen(false);
+                setShowPlanDay(true);
+              }} />
+          ) : null}
+          {/* The week's own 오늘 is always in view; the month's and the year's scroll away with the calendar. */}
+          {view !== 'week' || !showToday || shortWindow ? (
+            <Row
+              icon="calendar" label="오늘로 이동"
+              onPress={() => {
+                setMenuOpen(false);
+                jumpToToday();
+              }} />
+          ) : null}
           <Row
-            icon="clipboard"
-            label={`${clipboardSummaryLabel(clipboard)} 붙여넣기`}
-            detail={pasteLoc || undefined}
+            icon="search" label="검색"
             onPress={() => {
               setMenuOpen(false);
-              handlePaste();
+              router.push('/search');
             }} />
-        ) : null}
-        {canSelect ? (
-          <Row
-            icon="check-square" label={selecting ? '선택 취소' : '여러 개 선택'}
-            onPress={() => {
-              haptic.tap();
-              setMenuOpen(false);
-              if (selecting) {
-                clearSelection();
-                return;
-              }
-              // No day chosen: the whole month is what there is to select from.
-              if (view === 'month' && !monthDay) setMonthAll(true);
-              selection.enter();
-            }} />
-        ) : null}
-        {view === 'week' && !selecting && !isLoading ? (
-          <Row
-            icon="bar-chart-2" label="주간 비교"
-            onPress={() => {
-              haptic.tap();
-              setMenuOpen(false);
-              setComparing(true);
-            }} />
-        ) : null}
-        {/* While 지난 일 is on screen its own button does this. */}
-        {overdue.length > 0 && (view !== 'week' || weekOffset !== 0 || selected) ? (
-          <Row
-            icon="compass" label="여러 날로 나누기" detail={`지난 일 ${overdue.length}`}
-            onPress={() => {
-              haptic.tap();
-              setMenuOpen(false);
-              setShowPlanDay(true);
-            }} />
-        ) : null}
-        <Row
-          icon="search" label="검색"
-          onPress={() => {
-            setMenuOpen(false);
-            router.push('/search');
-          }} />
+        </PlainScroll>
       </Sheet>
 
       <TaskListSheets sheets={sheets} />
