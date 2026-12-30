@@ -29,6 +29,7 @@ import { useProjectMetaMap } from '@/features/tasks/projectMeta';
 import { type SavedFilter, saveFilter, useSavedFilters } from '@/features/tasks/savedFilters';
 import { type FilterGroup, searchFilterCopy, SearchFilterSheet } from '@/features/tasks/SearchFilterSheet';
 import { SelectionBatchBar } from '@/features/tasks/BatchBar';
+import { useBatchBarSpace } from '@/features/tasks/batchBarSpace';
 import { TagManageSheet } from '@/features/tasks/TagManageSheet';
 import { CompletedInspectSheet } from '@/features/tasks/CompletedInspectSheet';
 import { type CompletedEntry, completedEntryKey, CompletedTaskRow, useCompletedEntryActions } from '@/features/tasks/CompletedTaskRow';
@@ -168,6 +169,7 @@ const SearchResultRows = memo(function SearchResultRows({
  * recent searches, and inspectable completed-task results.
  */
 export default function Search() {
+  const batchBarSpace = useBatchBarSpace();
   const { colors, isDark } = useTheme();
   const isFocused = useScreenFocused();
   useScreenContext('search', isFocused);
@@ -762,7 +764,7 @@ export default function Search() {
       <ScreenKeyboardAvoid scroll={scrollRef}>
         <ScrollView
           ref={scrollRef} onScrollBeginDrag={closeActiveSwipe} keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{ paddingBottom: openSelection.selecting ? 180 : space.xxl * 2, flexGrow: 1 }}>
+          contentContainerStyle={{ paddingBottom: openSelection.selecting ? batchBarSpace : space.xxl * 2, flexGrow: 1 }}>
           {openSelection.selecting || doneSelecting ? null : <SearchScreens screens={screens} onOpen={() => recordRecent(query)} />}
           {!active ? (
             <View style={styles.cards}>

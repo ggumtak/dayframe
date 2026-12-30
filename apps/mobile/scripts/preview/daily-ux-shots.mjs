@@ -7,7 +7,8 @@ const timed = '우선순위 중간, 디자인 리뷰 피드백 정리, 지금 �
 const quickAdd = [
   tap('할 일 빠른 추가'),
   { fill: { label: '할 일 입력', value: '내일 저녁 7시 운동 #건강 p1' } },
-  tap('연속 추가'),
+  { measure: page => page.getByLabel(/^더 보기/).filter({ visible: true }).last().click({ timeout: 4000 }) }, { wait: 300 },
+  { measure: page => page.getByRole('switch', { name: '연속 추가' }).click({ timeout: 4000 }) },
 ];
 const chooseView = (text) => [tap(text + ' 보기')];
 const opened = { measure: page => page.waitForFunction(() => location.pathname.startsWith('/task/'), undefined, { timeout: 4000 }) };
