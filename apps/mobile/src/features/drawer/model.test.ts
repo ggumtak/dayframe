@@ -1,16 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { Temporal } from '@js-temporal/polyfill';
-
 import type { Project, Tag, Task } from '../../lib/shared';
 import type { SavedFilter } from '../tasks/savedFiltersLogic.ts';
 
 import { activeDrawerKey, drawerSections, formatTagQuery, listCounts, openRoots, orderProjects } from './model.ts';
 
 const zone = 'Asia/Seoul';
-// 2026-12-02 10:00 in Seoul.
-const nowMs = Temporal.ZonedDateTime.from('2026-12-02T10:00[Asia/Seoul]').epochMilliseconds;
 
 let next = 0;
 function task(patch: Partial<Task> = {}): Task {
@@ -51,38 +47,26 @@ test('counts come from the same open roots the 목록 chips count', () => {
   assert.equal(counts.get(null), 2);
 
   const sections = drawerSections({
-    tasks, projects: [work], projectMeta: { w: { color: 'sage', icon: 'briefcase' } }, tags: [], savedFilters: [], nowMs, dayStartHour: 0,
+    tasks, projects: [work], projectMeta: { w: { color: 'sage', icon: 'briefcase' } }, tags: [], savedFilters: [],
   });
-  const smart = Object.fromEntries(sections.smart.map((item) => [item.key, item.count]));
-  assert.equal(smart.inbox, 2);
-  assert.equal(smart.all, 4);
-  assert.deepEqual(sections.lists, [{
+  assert.deepEqual(sections.lists.slice(0, 2).map((item) => [item.label, item.count]), [['전체', 4], ['미분류', 2]]);
+  assert.deepEqual(sections.lists.slice(2), [{
     key: 'list:w', label: '업무', icon: 'briefcase', color: 'sage', count: 2, target: { kind: 'scope', scope: 'w' },
   }]);
 });
 
-test('오늘 counts what is overdue plus what is due today, as the 오늘 list does', () => {
-  const tasks = [
-    task({ due_at: '2026-12-01T01:00:00Z' }), // yesterday: overdue
-    task({ due_at: '2026-12-02T03:00:00Z' }), // today
-    task({ due_at: '2026-12-03T03:00:00Z' }), // tomorrow
-    task(), // no date
-  ];
-  const today = drawerSections({ tasks, projects: [], projectMeta: {}, tags: [], savedFilters: [], nowMs, dayStartHour: 0 })
-    .smart.find((item) => item.key === 'today');
-  assert.equal(today?.count, 2);
-});
-
-test('the smart lists come in a fixed order, and only 오늘 · 미분류 · 전체 carry a count', () => {
-  const { smart } = drawerSections({ tasks: [], projects: [], projectMeta: {}, tags: [], savedFilters: [], nowMs, dayStartHour: 0 });
-  assert.deepEqual(smart.map((item) => item.label), ['할 일', '앞으로 7일', '미분류', '전체', '우선순위표', '완료한 일']);
-  assert.deepEqual(smart.filter((item) => item.count !== undefined).map((item) => item.key), ['today', 'inbox', 'all']);
+test('a screen in the tab bar has no row, and one whose tab is hidden has', () => {
+  const rows = (hiddenTabs?: string[]) => drawerSections({ tasks: [], projects: [], projectMeta: {}, tags: [], savedFilters: [], hiddenTabs })
+    .more.map((item) => item.label);
+  assert.deepEqual(rows(), ['우선순위표', '완료한 일']);
+  assert.deepEqual(rows(['inbox']), ['우선순위표', '완료한 일']);
+  assert.deepEqual(rows(['upcoming']), ['앞으로 7일', '우선순위표', '완료한 일']);
 });
 
 test('tags are sorted by name and open a tag search; saved filters open their 목록 view', () => {
   const sections = drawerSections({
     tasks: [], projects: [], projectMeta: {}, tags: [tag('2', '집중'), tag('1', '건강')],
-    savedFilters: [filter('f1', '이번 주 중요', 'star'), filter('f2', '미룬 일')], nowMs, dayStartHour: 0,
+    savedFilters: [filter('f1', '이번 주 중요', 'star'), filter('f2', '미룬 일')],
   });
   assert.deepEqual(sections.tags.map((item) => [item.label, item.target]), [
     ['건강', { kind: 'tag', name: '건강' }],
@@ -95,7 +79,7 @@ test('tags are sorted by name and open a tag search; saved filters open their �
 });
 
 test('the row for the screen in front is marked', () => {
-  assert.equal(activeDrawerKey('index', null, 'list'), 'today');
+  assert.equal(activeDrawerKey('index', null, 'list'), null);
   assert.equal(activeDrawerKey('index', null, 'matrix'), 'matrix');
   assert.equal(activeDrawerKey('upcoming', 'w', null), 'upcoming');
   assert.equal(activeDrawerKey('completed', 'w', null), 'completed');

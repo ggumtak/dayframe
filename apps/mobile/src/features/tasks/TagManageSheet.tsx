@@ -18,7 +18,7 @@ type Stage = { kind: 'list' } | { kind: 'actions'; tag: Tag } | { kind: 'rename'
 const normalizeTagDraft = (raw: string) => raw.trim().replace(/^@+/, '').trim();
 
 /**
- * 태그 관리, shared by the drawer, 검색 and (Phase 5) 목록's ⋯ menu: every tag, then for one tag 이름 변경 or 태그 삭제.
+ * 태그 관리, shared by the drawer and 검색: every tag, then for one tag 이름 변경 or 태그 삭제.
  * Deleting a tag takes it off every task and cannot be undone, so it asks first (UX law 5). Pass `tag` to open straight
  * on that tag's actions.
  */

@@ -39,7 +39,7 @@ export interface GuideEntry {
 
 const guides: Record<TabName, string> = {
   index: '위쪽 날짜를 누르면 원하는 날을 고를 수 있어요. ‘시간표’ 버튼을 누르면 시간표를 볼 수 있어요. 오른쪽 아래 + 버튼으로 할 일을 추가해요. ‘하루 한눈에’에서 ‘오늘 정리’, ‘남은 일 내일로’, ‘오늘 돌아보기’를 할 수 있어요. ‘더 보기’에서는 ‘우선순위표’, ‘시간대’, ‘정렬’, ‘그룹’으로 목록 보는 방식을 바꿔요. ' + runCopy.guide,
-  inbox: '위쪽은 목록과 고정 필터, 그 아래는 오늘까지·날짜 없음·중요·하위 작업 필터예요. 미분류는 정리, 날짜 없는 일은 날짜 정리로 하나씩 처리해요. 길게 누르면 여러 개를 선택해요.',
+  inbox: '위쪽은 목록과 고정 필터, 그 아래 ‘필터’에서 오늘까지·날짜 없음·중요·하위 작업을 골라요. 미분류는 정리, 날짜 없는 일은 날짜 정리로 하나씩 처리해요. 길게 누르면 여러 개를 선택해요.',
   upcoming: '위쪽에서 주·월·년을 바꿔요. 달력의 날짜를 누르면 아래에 일정이 나와요. 빨간 점은 지난 할 일, 빈 점은 반복 예정이에요. 주 보기의 주간 비교에서 요일별 개수와 예상 시간을 봐요.',
   habits: '하루 유형 관리에서 기본·추가 유형을 보고 에일리가 합치거나 삭제한 유형과 연결을 되돌려요. 오른쪽 위 더 보기에서 오늘 남은 습관만 보고 차례로 시작하거나, ‘루틴 시작’으로 시간대별 습관을 이어서 해요. 습관 오른쪽 원으로 기록하고, 오른쪽 위에서 습관을 추가하거나 순서를 바꿔요.',
   focus: '위에서 뽀모도로·타이머·스톱워치·명상을 선택해요. 시계 아래에서 시간을 정하고 할 일·습관을 연결해요. 시작 버튼 아래에서 기록을 봐요.',
@@ -52,7 +52,7 @@ const other: GuideEntry[] = [
   { id: 'planning', title: planningTitle, icon: 'sunrise', route: '/morning-plan', location: planningLocation, formerly: planningFormerly, search: '지난 일', description: planningGuide },
   { id: 'reading', title: reading.title, icon: 'book-open', location: reading.guideLocation, description: reading.guideDescription, search: reading.guideSearch, route: '/reading' },
   { id: 'settings', title: '설정', icon: 'settings', location: '왼쪽 메뉴 · 오른쪽 위 톱니바퀴', search: '왼쪽 위 서랍', description: '위쪽 검색창에서 설정 이름을 찾을 수 있어요.', route: '/settings' },
-  { id: 'search', title: '검색', icon: 'search', location: '왼쪽 메뉴 · 목록 · 예정', search: '왼쪽 위 서랍 · 오래 미룬 일 · 하위 작업 · 반복 · 날짜 없음', description: '할 일을 검색하고 결과를 눌러 상세 화면을 열어요.', route: '/search' },
+  { id: 'search', title: '검색', icon: 'search', location: '왼쪽 메뉴 · 예정', search: '왼쪽 위 서랍 · 오래 미룬 일 · 하위 작업 · 반복 · 날짜 없음', description: '할 일을 검색하고 결과를 눌러 상세 화면을 열어요.', route: '/search' },
   { id: 'recordsSearch', title: recordsCopy.title, icon: 'search', location: '기록 → 노트함 → ' + recordsCopy.title, description: recordsCopy.about, route: '/records-search' },
   { id: 'completed', title: '완료한 일', icon: 'check-circle', location: '왼쪽 메뉴', search: '왼쪽 위 서랍 · 완료 취소 · 다시 열기', description: '완료 기록을 확인하고 할 일로 되돌려요.', route: '/completed' },
   { id: 'skin', title: SKIN_LABEL, icon: 'droplet', location: SKIN_LOCATION, description: SKIN_DESCRIPTION, search: [...SKIN_KEYWORDS, SKIN_ARCHIVE].join(' '), route: '/habits?section=skin' },
@@ -61,7 +61,7 @@ const other: GuideEntry[] = [
   { id: 'habitOrder', title: '습관 순서', icon: 'sliders', location: '습관 오른쪽 위', search: '순서 바꾸기', description: '하루 유형에 맞춰 습관을 정렬해요.', route: '/habit-order' },
   { id: 'habitOverview', title: '습관 한눈에 보기', icon: 'grid', location: '습관 → 한눈에 보기', search: '주간 월간 기록 보기', description: '여러 습관의 기록을 한눈에 비교해요.', route: '/habit/overview' },
   { id: 'overview', title: '하루 한눈에', icon: 'pie-chart', location: '할 일 → 하루 한눈에', search: '진행률', description: '다음 할 일에 집중하고, 오늘 정리와 남은 일 내일로, 오늘 돌아보기를 한곳에서 해요.', route: '/?view=list&overview=1' },
-  { id: 'undated', title: '날짜 없는 일 정리', icon: 'list', location: '목록 → 전체 → 날짜 없음', description: '날짜 정리를 눌러 앞으로 7일의 일정과 예상 시간을 보고 날짜를 골라요.', route: '/inbox?scope=all&filter=undated' },
+  { id: 'undated', title: '날짜 없는 일 정리', icon: 'list', location: '목록 → 전체 → 필터 → 날짜 없음', description: '날짜 정리를 눌러 앞으로 7일의 일정과 예상 시간을 보고 날짜를 골라요.', route: '/inbox?scope=all&filter=undated' },
   { id: 'remaining', title: '오늘 남은 습관', icon: 'repeat', location: '습관 → 더 보기', search: '미완료 습관', description: '남은 습관만 모아 차례로 시작해요.', route: '/habits?remaining=1' },
   { id: 'dayReview', title: '하루 돌아보기', icon: 'book-open', location: '기록 → 관찰일기', description: '완료한 일, 달성한 습관과 집중 기록을 골라 일기 끝에 추가해요.', route: '/diary?section=thought&review=1' },
   { id: 'handoff', title: 'AI랑 읽기', icon: 'share', location: '기록 → 관찰일기', description: '기간을 골라 일기를 복사하거나 파일로 저장해서 원하는 AI에게 건넬 수 있어요.', route: '/diary?section=thought&handoff=1' },
@@ -86,7 +86,7 @@ const other: GuideEntry[] = [
 // Not named in the descriptions above: names on the screens and in their menus, and words from before.
 const TAB_SEARCH: Partial<Record<TabName, string>> = {
   index: '진행률 타임라인 주간 달력 매트릭스 위에서부터 시작',
-  inbox: '저장된 필터 · 필터 관리 · 태그 관리 · 목록 관리 · 목록 수정 · 목록 삭제 · 섹션 추가 · 체크리스트 템플릿 · 템플릿 추가 · 보기 옵션 · 여러 개 선택 · 목록 탭에 고정 · 목록에 고정 · 고정 해제 · 필터 해제',
+  inbox: '필터 · 정렬 · 순서 · 저장된 필터 · 필터 관리 · 태그 관리 · 목록 관리 · 목록 수정 · 목록 삭제 · 섹션 추가 · 체크리스트 템플릿 · 템플릿 추가 · 보기 옵션 · 여러 개 선택 · 목록 탭에 고정 · 목록에 고정 · 고정 해제 · 필터 해제',
   upcoming: '지난 일 · 일정 정리 · 오늘로 이동 · 상단',
   habits: '번갈아 집중 만들기 · 보관한 습관 · 루틴 시작 · 기상 후 루틴',
   focus: '하루 목표 · 오늘의 추천 · 집중 추천 · 집중 기록 보기 · 집중할 일 · 집중 취소 · 집중 시간 5분 늘리기 · 집중 시간 5분 줄이기 · 기록하고 끝내기 · 습관 완료 · 번갈아 집중 · 교차 뽀모도로',
