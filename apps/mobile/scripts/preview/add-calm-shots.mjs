@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 
 import { quickAddCopy as copy } from '../../src/features/quick-add/copy.ts';
+import { createFixtures } from './fixtures.mjs';
 import { largeText, releases, rpc } from './record-preview.mjs';
 
 const viewport = { width: 360, height: 780 };
@@ -46,19 +47,43 @@ const twice = { measure: async page => {
   await page.reload();
   await page.waitForTimeout(1500);
 } };
+const plain = [more, click('입력 자동 인식, 켜짐'), { click: { text: '입력 자동 인식 끄기' } }];
+const asWritten = { expectText: '입력 자동 인식 꺼짐' };
+/** Targets a finger can hit: 44 by 44 at least. */
+const roomy = selector => ({ measure: async page => {
+  const boxes = await page.locator(selector).filter({ visible: true }).evaluateAll(nodes => nodes.map(node => {
+    const { width, height } = node.getBoundingClientRect();
+    return [node.getAttribute('aria-label') ?? node.textContent, width, height];
+  }));
+  assert.ok(boxes.length > 1, selector);
+  for (const [name, width, height] of boxes) assert.ok(width >= 43.5 && height >= 43.5, `${name} is ${width} by ${height}`);
+} });
 const small = { viewport: { width: 320, height: 640 }, deviceScaleFactor: 2, initScript: rpc + releases + largeText };
 
 const add = [
   { name: 'ac-rest', steps: [open, { wait: 300 }, { measure: sheet(6) }] },
   { name: 'ac-typed', steps: [open, type(TYPED), { wait: 300 }, { measure: sheet(11) }] },
   { name: 'ac-full', steps: [open, type('내일 오후 3시 치과 30분간 매주 #개인 @전화 p1'), { wait: 300 },
-    ...run(page => there(page, '소요 시간 지우기', '반복 지우기', '목록 지우기', '태그 전화 지우기', '우선순위 지우기', '일정 지우기'))] },
+    ...run(page => there(page, '소요 시간 지우기', '반복 지우기', '목록 지우기', '태그 전화 지우기', '우선순위 지우기', '일정 지우기')), roomy('[aria-label$=" 지우기"], [aria-label$=" 바꾸기"]')] },
   { name: 'ac-date', steps: [open, type(TYPED), click('일정 내일 오후 3:00 바꾸기'), { wait: 400 }] },
   { name: 'ac-time', steps: [open, type('치과'), click('오늘 일정 바꾸기'), click('시간, 없음'), { wait: 300 }, { snap: 'open' }, click('오후 2시'),
     ...run(holds('치과 오후 2시'), page => there(page, '시간, 오후 2:00')), type('17:30', '시간 직접 입력'), click('적용'),
     ...run(page => there(page, '시간, 오후 5:30')), click('시간 없음'), ...run(holds('치과')),
     click('소요 시간, 없음'), { wait: 200 }, { snap: 'duration' }, click('30분'), click('반복, 없음'), { wait: 200 }, { snap: 'repeat' }, click('매주'),
     ...run(page => there(page, '소요 시간, 30분')), { press: 'Escape' }, ...run(page => there(page, '소요 시간 지우기', '반복 지우기'))] },
+  // A typed time goes along to the next setting; one that cannot be read stays where it was typed.
+  { name: 'ac-time-carry', steps: [open, type('치과'), click('오늘 일정 바꾸기'), click('시간, 없음'), type('17:30', '시간 직접 입력'), click('소요 시간, 없음'),
+    ...run(page => there(page, '시간, 오후 5:30', '소요 시간 없음')), click('30분'), click('시간, 오후 5:30'), type('엉뚱', '시간 직접 입력'), click('반복, 없음'),
+    ...run(page => there(page, '시간 직접 입력'), page => gone(page, '반복 없음')), type('18:20', '시간 직접 입력'), { measure: page => page.locator('[aria-label^="일정 "][aria-label$=" 바꾸기"]').click() },
+    // Today or tomorrow, by the clock of the machine.
+    ...run(page => page.locator('[aria-label^="일정 "][aria-label$=" 오후 6:20 바꾸기"]').waitFor({ timeout: 3000 }), page => gone(page, '시간 직접 입력'))] },
+  // With recognition off, clearing a default never reads the title again.
+  { name: 'ac-plain-undated', steps: [open, type('내일 회의'), ...plain, asWritten, click('오늘 일정 바꾸기'), { wait: 200 }, click('시간, 없음'), click('시간 없음'), asWritten,
+    click('소요 시간, 없음'), click('소요 시간 없음'), click('반복, 없음'), click('반복 없음'), asWritten, click('반복, 없음'), click('날짜 없음'), asWritten,
+    ...run(holds('내일 회의'), page => there(page, '날짜 선택')), { snap: 'open' }, { press: 'Control+Enter' }, { expectText: '내일 회의 추가했어요.' }] },
+  { name: 'ac-plain-unlisted', storage: { 'dayframe-personal-prefs-v1': JSON.stringify({ quickAddDefaultProjectId: createFixtures().projects.find(p => p.name === '개인').id }) },
+    steps: [open, type('회의 #업무'), ...plain, asWritten, click('기본 목록 개인 바꾸기'), click('미분류'), asWritten, ...run(holds('회의 #업무'), page => there(page, '목록 선택')),
+      click('오늘 일정 바꾸기'), click('날짜 없음'), asWritten, { press: 'Control+Enter' }, { expectText: '회의 #업무 추가했어요.' }] },
   { name: 'ac-list', steps: [open, type(TYPED), click('목록 선택'), { wait: 300 }, { snap: 'open' }, click('개인'), ...run(page => there(page, '목록 개인 바꾸기')), click('목록 지우기'), ...run(page => there(page, '목록 선택'))] },
   { name: 'ac-more', steps: [open, more, { wait: 400 }, { measure: sheet(17) }] },
   { name: 'ac-more-typed', steps: [open, type(TYPED), more, { wait: 400 }] },
@@ -100,13 +125,16 @@ const search = [
   } }] },
   { name: 'ac-search-recent', steps: [...recents.flatMap(word => [type(word, WORDS), { press: 'Enter' }]), type('', WORDS), { wait: 300 }, { snap: 'rest' }, click('최근 검색 더 보기'), click('메일 최근 검색 삭제'),
     ...run(page => gone(page, '최근 검색 메일')), click('최근 검색 치과'), ...run(page => page.getByRole('textbox', { name: WORDS }).inputValue().then(text => assert.equal(text, '치과')))] },
-  { name: 'ac-search-filter', steps: [{ click: { text: FILTERS } }, { wait: 500 }, { snap: 'open' }, click('지난 일 2'), { wait: 500 }, ...run(page => there(page, '지난 일 필터 해제')),
+  { name: 'ac-search-filter', steps: [{ click: { text: FILTERS } }, { wait: 500 }, { snap: 'open' }, roomy('[role="tab"]'), click('지난 일 2'), { wait: 500 }, ...run(page => there(page, '지난 일 필터 해제')),
     click(FILTERS), { wait: 500 }, { click: { text: '저장됨' } }, { wait: 300 }, { snap: 'saved' }, { click: { text: '가장 중요한 일' } }, { wait: 500 }] },
   { name: 'ac-search-token', steps: [type('보고서', WORDS), click(FILTERS), { wait: 500 }, { click: { label: '목록' } }, { wait: 300 }, { snap: 'lists' }, click('업무 5'), { wait: 500 },
     ...run(page => page.getByRole('textbox', { name: WORDS }).inputValue().then(text => assert.equal(text, '보고서 #업무 '))), { snap: 'found' },
     // The found words are drawn on their own, so the title is not one text.
     ...run(page => page.locator('body').innerText().then(text => assert.ok(text.replace(/\s/g, '').includes('분기보고서초안제출'))))] },
   { name: 'ac-search-save', steps: [type('보고서', WORDS), click(FILTERS), { wait: 500 }, { click: { text: '필터 저장' } }, { wait: 700 }, { expectText: '목록 탭에 고정' }] },
+  // A saved filter is another search: nothing picked in the last one stays picked out of sight.
+  { name: 'ac-search-picked', steps: [type('우유', WORDS), click('할 일 여러 개 선택'), { click: { text: '모두 선택' } }, click(FILTERS), { wait: 500 }, { click: { text: '저장됨' } },
+    { click: { text: '가장 중요한 일' } }, { wait: 600 }, ...run(page => there(page, '할 일 여러 개 선택'))] },
   { name: 'ac-search-tag', steps: [{ click: { text: FILTERS } }, { wait: 500 }, { click: { label: '태그' } }, { wait: 300 }, { hold: { label: '@전화 태그 검색' } }, { wait: 800 }] },
   { name: 'ac-search-q', path: '/search?q=' + encodeURIComponent('@전화'), steps: [{ wait: 400 }, ...run(page => page.getByRole('textbox', { name: WORDS }).inputValue().then(text => assert.equal(text, '@전화')))] },
   { name: 'ac-search-320', ...small, steps: [twice, { wait: 500 }] },

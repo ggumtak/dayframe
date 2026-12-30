@@ -28,7 +28,7 @@ export function SearchFilterSheet({ visible, groups, onClose, onExited, onSave }
   return (
     <Sheet visible={visible} onClose={onClose} onExited={onExited} title={searchFilterCopy.title}>
       <View style={styles.body}>
-        <Segmented value={group} options={options} onChange={setPicked} fitLabels={width / Math.max(1, fontScale) < 280} />
+        <Segmented value={group} options={options} onChange={setPicked} tall fitLabels={width / Math.max(1, fontScale) < 280} />
         <ScrollView style={{ maxHeight: height * 0.5, flexGrow: 0, flexShrink: 1 }} showsVerticalScrollIndicator={false}>
           <ChoiceGrid columns={2} look="entry" choices={groups[group]} />
         </ScrollView>

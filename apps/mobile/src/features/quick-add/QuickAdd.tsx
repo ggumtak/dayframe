@@ -874,8 +874,9 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
 
   const applyPickedDate = (pickedDate: PlainDate | null) => {
     haptic.tap();
-    setPlainText(false);
     closePane();
+    // "None" with recognition off clears the default alone: the title was asked for as written.
+    if (pickedDate !== null) setPlainText(false);
     if (pickedDate === null) {
       updateAnalysisLine((current, lineTokens) => removeTokens(current, lineTokens, (t) => t.kind === 'date' || t.kind === 'time' || t.kind === 'recurrence'));
       setUndated(true);
@@ -889,7 +890,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
 
   const applyPickedTime = (word: string | null) => {
     haptic.tap();
-    setPlainText(false);
+    if (word !== null) setPlainText(false);
     setCustomTimeText('');
     if (word === null) {
       updateAnalysisLine((current, lineTokens) => removeTokens(current, lineTokens, (t) => t.kind === 'time'));
@@ -906,10 +907,16 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     }
     applyPickedTime(timeInputText(parsedCustomTime, personalPrefs.timeFormat));
   };
+  /** Going on from a typed time takes it along. False while it cannot be read: it stays on screen, marked. */
+  const takeTypedTime = () => {
+    if (openPane !== 'time' || !customTimeText.trim() || (parsedCustomTime !== null && parsedCustomTime === draftMinutes)) return true;
+    applyCustomTime();
+    return parsedCustomTime !== null;
+  };
 
   const applyPickedDuration = (word: string | null, minutes?: number) => {
     haptic.tap();
-    setPlainText(false);
+    if (word !== null) setPlainText(false);
     if (word === null || (minutes !== undefined && draft?.duration_minutes === minutes)) {
       updateAnalysisLine((current, lineTokens) => clearDuration(current, lineTokens));
     } else {
@@ -919,7 +926,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
 
   const applyPickedRepeat = (word: string | null, rule?: string) => {
     haptic.tap();
-    setPlainText(false);
+    if (word !== null) setPlainText(false);
     if (word === null || (rule !== undefined && draft?.recurrence_rule === rule)) {
       updateAnalysisLine((current, lineTokens) => removeTokens(current, lineTokens, (t) => t.kind === 'recurrence'));
     } else {
@@ -965,6 +972,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
 
   /** A part of 일정: the same press goes back to the days. */
   const toggleSchedulePart = (pane: 'time' | 'duration' | 'repeat' | 'reminder') => {
+    if (!takeTypedTime()) return;
     if (openPane !== pane) return togglePane(pane);
     haptic.tap();
     openCalendarPane();
@@ -1102,7 +1110,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
 
   const pickProjectFromPane = (name: string | null) => {
     haptic.tap();
-    setPlainText(false);
+    if (name !== null) setPlainText(false);
     if (name === null) {
       setClearedDefaultProject(true);
       setChosenSectionId(null);
@@ -1262,7 +1270,10 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
       <ValueTile
         label="일정" value={dateLabel} muted={!due && applied.defaultDate !== 'undated'} line={large} open={scheduleOpen}
         a11yLabel={due ? `일정 ${due} 바꾸기` : applied.defaultDate === 'default' ? `${defaultLabel} 일정 바꾸기` : '날짜 선택'}
-        clearLabel="일정 지우기" onPress={() => { haptic.tap(); toggleCalendarPane(); }}
+        clearLabel="일정 지우기" onPress={() => {
+          haptic.tap();
+          if (takeTypedTime()) toggleCalendarPane();
+        }}
         onClear={due ? () => {
           if (applied.schedule === 'recurrence') {
             stripToken((token) => token.kind === 'recurrence');
@@ -1944,7 +1955,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
 
         </ScrollView>
         <View style={styles.bottom}>
-          {retryOnly || large ? null : whenAndWhere}
+          {retryOnly || large ? null : <View pointerEvents={saving ? 'none' : 'auto'}>{whenAndWhere}</View>}
           <Pair>
             {retryOnly ? (
               <Txt variant="small" style={styles.waiting} accessibilityLiveRegion="polite">기기 저장 대기 중</Txt>
@@ -2262,13 +2273,13 @@ const styles = StyleSheet.create({
   },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: space.sm },
   editablePill: {
-    flexDirection: 'row', alignItems: 'center', borderRadius: radius.pill, borderWidth: 1, minHeight: 36, maxWidth: '100%', overflow: 'hidden',
+    flexDirection: 'row', alignItems: 'center', borderRadius: radius.pill, borderWidth: 1, minHeight: 44, maxWidth: '100%', overflow: 'hidden',
   },
   editablePillMain: {
-    flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: space.md, paddingRight: space.md, minHeight: 36, flexShrink: 1,
+    flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: space.md, paddingRight: space.md, minHeight: 44, flexShrink: 1,
   },
   editablePillClose: {
-    width: 36, marginLeft: -space.sm, justifyContent: 'center', alignItems: 'center',
+    width: 44, minHeight: 44, marginLeft: -space.md, justifyContent: 'center', alignItems: 'center',
   },
   undoBanner: {
     marginTop: space.sm, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth,

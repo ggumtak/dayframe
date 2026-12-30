@@ -8,6 +8,7 @@ import {
 import { ScrollView } from 'react-native-gesture-handler';
 
 import { EmptySearch } from '@/components/art';
+import type { Choice } from '@/components/Choices';
 import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { closeActiveSwipe } from '@/components/SortableList';
 import {
@@ -26,7 +27,7 @@ import { withoutNestedSubtasks } from '@/features/tasks/dayEntries';
 import { listColor } from '@/features/tasks/listColors';
 import { useProjectMetaMap } from '@/features/tasks/projectMeta';
 import { type SavedFilter, saveFilter, useSavedFilters } from '@/features/tasks/savedFilters';
-import { searchFilterCopy, SearchFilterSheet } from '@/features/tasks/SearchFilterSheet';
+import { type FilterGroup, searchFilterCopy, SearchFilterSheet } from '@/features/tasks/SearchFilterSheet';
 import { SelectionBatchBar } from '@/features/tasks/BatchBar';
 import { TagManageSheet } from '@/features/tasks/TagManageSheet';
 import { CompletedInspectSheet } from '@/features/tasks/CompletedInspectSheet';
@@ -51,6 +52,7 @@ const MAX_RECENT = 10;
 /** The rest are one press away. */
 const RECENT_SHOWN = 4;
 const NO_TASKS: Task[] = [];
+const NO_CHOICES: Record<FilterGroup, Choice[]> = { ready: [], lists: [], tags: [], saved: [] };
 const taskId = (task: Task) => task.id;
 const formatSearchToken = (prefix: string, name: string) => (/\s/.test(name) ? `${prefix}"${name}"` : `${prefix}${name}`);
 const savedFilterIcon = (icon: string): IconName => (icon.trim() ? (icon.trim() as IconName) : 'filter');
@@ -228,6 +230,8 @@ export default function Search() {
   const [allRecent, setAllRecent] = useState(false);
   const [managingTag, setManagingTag] = useState<Tag | null>(null);
   const [filtering, setFiltering] = useState(false);
+  // The sheet still shows its choices while it closes; nothing is made for it the rest of the time.
+  const [filtersShown, setFiltersShown] = useState(false);
   // Runs once the filter sheet has gone: two sheets at once would fight over the screen.
   const afterFilters = useRef<(() => void) | null>(null);
 
@@ -554,7 +558,11 @@ export default function Search() {
     afterFilters.current = then;
     setFiltering(false);
   };
-  const filterGroups = {
+  const openFilters = () => {
+    setFiltersShown(true);
+    setFiltering(true);
+  };
+  const filterGroups: Record<FilterGroup, Choice[]> = !filtersShown ? NO_CHOICES : {
     ready: filterMeta.filter((item) => item.key !== 'stale' || counts.stale > 0 || quickFilters.has('stale')).map((item) => ({
       key: item.key, label: item.label, icon: item.icon, count: counts[item.key], selected: quickFilters.has(item.key),
       danger: item.key === 'overdue' && counts.overdue > 0,
@@ -578,6 +586,8 @@ export default function Search() {
     saved: savedFilters.map((filter) => ({
       key: filter.id, label: filter.name, icon: savedFilterIcon(filter.icon), onPress: () => {
         setFiltering(false);
+        // It replaces the whole search: a task picked before could be out of sight and still be changed.
+        openSelection.clear();
         applySavedFilter(filter);
       },
     })),
@@ -737,7 +747,7 @@ export default function Search() {
         <PlainScroll
           horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={styles.activeRow}
           contentContainerStyle={{ paddingHorizontal: space.lg, paddingVertical: 6, gap: space.sm }}>
-          <Chip icon="filter" label={searchFilterCopy.button} accessibilityLabel={searchFilterCopy.title} onPress={() => setFiltering(true)} />
+          <Chip icon="filter" label={searchFilterCopy.button} accessibilityLabel={searchFilterCopy.title} onPress={openFilters} />
           {filterMeta.filter((item) => quickFilters.has(item.key)).map((item) => (
             <Chip key={item.key} icon={item.icon} label={`${item.label} ×`} accessibilityLabel={`${item.label} 필터 해제`} selected onPress={() => toggleQuickFilter(item.key)} />
           ))}
@@ -793,7 +803,7 @@ export default function Search() {
               ) : null}
               <SectionCard>
                 {([
-                  { icon: 'filter', label: searchFilterCopy.title, detail: searchFilterCopy.inside, onPress: () => setFiltering(true) },
+                  { icon: 'filter', label: searchFilterCopy.title, detail: searchFilterCopy.inside, onPress: openFilters },
                   { icon: 'book-open', label: recordsLink, onPress: () => router.push('/records-search') },
                   { icon: 'check-circle', label: '완료한 일', onPress: () => router.push('/completed') },
                 ] satisfies { icon: IconName; label: string; detail?: string; onPress: () => void }[]).map((way, index) => (
@@ -943,6 +953,7 @@ export default function Search() {
       <SearchFilterSheet
         visible={filtering} groups={filterGroups} onClose={() => setFiltering(false)}
         onExited={() => {
+          setFiltersShown(false);
           afterFilters.current?.();
           afterFilters.current = null;
         }}
