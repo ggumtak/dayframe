@@ -28,7 +28,7 @@ import {
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { onBack } from '@/lib/back';
 import { useLogicalTodayKey } from '@/lib/clock';
-import { deviceTimeZone, formatDate, logicalDateForInstant, type PlainDate, Temporal } from '@/lib/dates';
+import { deviceTimeZone, formatDate, formatTime, logicalDateForInstant, type PlainDate, Temporal } from '@/lib/dates';
 import { useTabScrollTop } from '@/lib/tabScroll';
 import { withJosa } from '@/lib/josa';
 import { sayDone } from '@/lib/say';
@@ -88,7 +88,8 @@ function Workout({ owner }: { owner: string }) {
   const book = useSyncExternalStore(subscribe, read, read);
   const [failed, fail] = useState(false);
   const [attempt, retry] = useState(0);
-  const [opened, open] = useState<{ draft: Draft; record?: SessionLog }>();
+  const [opened, open] = useState<{ draft: Draft; entry?: Entry; record?: SessionLog }>();
+  const [unread, askUnread] = useState<Entry>();
   const edit = opened?.draft;
   // A read that ends after something else was opened or closed is dropped.
   const turn = useRef(0);
@@ -96,14 +97,18 @@ function Workout({ owner }: { owner: string }) {
   const journal = useMemo(() => workoutJournal(owner), [owner]);
   const editEntry = useCallback((entry: Entry, record?: SessionLog) => {
     const at = ++turn.current;
-    if (!entry.start) return open({ draft: openDraft(entry, false, []) });
+    if (!entry.start) return open({ draft: openDraft(entry, false, []), entry });
     void journal.readHistory(entry).then(resumed => {
       if (at !== turn.current) return;
       if (resumed) showToast('작성 중이던 기록을 불러왔어요.', { why: 'unseen' });
-      open({ draft: resumed ?? openDraft(entry, false, []), record });
-    }).catch(() => { if (at === turn.current) error(); });
+      open({ draft: resumed ?? openDraft(entry, false, []), entry, record });
+    }).catch(() => {
+      // Its page does not open without what was being written, but the record itself can still be deleted.
+      if (at === turn.current) showToast('운동 기록을 불러오지 못했어요.', { tone: 'error',
+        ...(record ? {} : { actionLabel: '기록 삭제', onAction: () => askUnread(entry) }) });
+    });
   }, [journal]);
-  const dayStart = usePersonalPrefs().dayStartHour;
+  const { dayStartHour: dayStart, timeFormat } = usePersonalPrefs();
   const today = useLogicalTodayKey(dayStart);
   const [past, showPast] = useState(false);
   const [sort, sorting] = useState(false);
@@ -170,16 +175,26 @@ function Workout({ owner }: { owner: string }) {
     if (active) { showPast(false); showAll(false); }
     else if (from === 'search') safeBack();
   };
-  // The page stays until it is gone, and what was being written stays with it for 실행 취소.
-  const remove = (entry: Entry) => {
-    const at = turn.current;
-    void change(b => saveEntry(b, null, entry)).then(() => {
-      if (at === turn.current) shut();
+  // What was being written of it stays on the phone, for 실행 취소.
+  const remove = (entry: Entry, done?: () => void) =>
+    change(b => saveEntry(b, null, entry)).then(() => {
+      done?.();
       showToast(entry.start ? '운동 기록을 삭제했어요.' : '루틴을 삭제했어요.', {
         actionLabel: '실행 취소',
         onAction: () => { void change(b => restoreEntry(b, entry)).catch(error); },
       });
-    }).catch(error);
+      return true;
+    }, reason => {
+      if (reason instanceof Error && reason.message === 'Workout changed')
+        showToast('그사이 내용이 바뀌었어요. 다시 열어 삭제해 주세요.', { why: 'blocked' });
+      else error();
+      return false;
+    });
+  /** Which one it is: many records have the same name. */
+  const named = (entry: Entry) => {
+    if (!entry.start) return entry.name;
+    const at = new Date(entry.start);
+    return dayLabel(dayOf(entry, dayStart), today) + ' ' + formatTime(at.getHours() * 60 + at.getMinutes(), timeFormat) + ' ' + entry.name;
   };
   const copy = (entry: Entry) => {
     void change(b => saveEntry(b, { ...entry, id: uid(), name: entry.name + ' 복사본' }))
@@ -194,10 +209,12 @@ function Workout({ owner }: { owner: string }) {
   if (pending) return <Screen><Header title={programCopy.workout} /><Loading /></Screen>;
   const draft = active ?? edit;
   // What was deleted meanwhile can still be written on, and the log of a program stays.
-  const saved = !active && edit && !opened.record ? (edit.start ? logs : plans).find(row => row.id === edit.id) : undefined;
+  // The rest acts on the version the page was opened with, not on one it never showed.
+  const entry = active || opened?.record ? undefined : opened?.entry;
+  const saved = entry && (entry.start ? logs : plans).some(row => row.id === entry.id);
   if (draft) return <Screen>
     <WorkoutEditor key={draft.id} {...{ owner, draft, focused, plans, tips, logs, programs }}
-      manage={saved ? { name: saved.name, copy: saved.start ? undefined : () => copy(saved), remove: () => remove(saved) } : undefined}
+      manage={saved ? { name: named(entry), copy: entry.start ? undefined : () => copy(entry), remove: () => remove(entry, shut) } : undefined}
       record={active ? undefined : opened?.record} live={!!active} close={shut} />
     {/* The tab bar fills this for the other screens. */}
     {running && <View style={{ height: insets.bottom, backgroundColor: colors.surface }} />}
@@ -264,6 +281,8 @@ function Workout({ owner }: { owner: string }) {
           run={() => { void change(b => orderRoutines(b, order, true)).catch(error); }} />)}
       </View>} />
     {programs.sheets()}
+    <ConfirmSheet visible={!!unread} title={unread ? named(unread) + ' 기록을 삭제할까요?' : ''}
+      onConfirm={() => { if (unread) void remove(unread); }} onClose={() => askUnread(undefined)} />
   </Screen>;
 }
 
@@ -271,6 +290,7 @@ const error = () => showToast('저장하지 못했어요. 다시 시도해 주�
 const entryKey = (entry: WorkoutItem) => ('date' in entry ? 'program/' : 'type' in entry ? 'plan/' : '') + entry.id;
 /** The day a workout belongs to, as the rest of the app names it: 어제, 12월 18일 (금). */
 const dayLabel = (day: string | PlainDate, today: string) => formatDate(Temporal.PlainDate.from(day), Temporal.PlainDate.from(today));
+const dayOf = (entry: Entry, dayStart: number) => logicalDateForInstant(new Date(entry.start).toISOString(), deviceTimeZone(), dayStart)!;
 const ProgramLog = memo(function ProgramLog({ log, today, open }: { log: SessionLog; today: string; open: (entry: Entry, record?: SessionLog) => void }) {
   const { colors } = useTheme();
   const sets = log.blocks.flat().flatMap(e => e.sets.filter(s => e.groups.find(g => g.id === s.groupId)?.kind !== 'warmup'));
@@ -324,7 +344,7 @@ const RoutineRow = memo(function RoutineRow({ entry, place, past, today, dayStar
   const { colors } = useTheme();
   const summary = useMemo(() => {
     if (!past) return size(entry);
-    const day = dayLabel(logicalDateForInstant(new Date(entry.start).toISOString(), deviceTimeZone(), dayStart)!, today);
+    const day = dayLabel(dayOf(entry, dayStart), today);
     return [day, minutes(entry), progress(entry.blocks.flat().flatMap(e => e[1].map(s => ({ done: s[3] }))))];
   }, [entry, past, today, dayStart]);
   // Every free workout has the same name, so its first exercises tell it apart.

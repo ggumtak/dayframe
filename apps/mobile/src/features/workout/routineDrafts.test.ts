@@ -11,6 +11,7 @@ import { recordKeys } from '../sync/records.ts';
 import type { WorkoutPress } from '../../../modules/focus-live-notification/index.ts';
 import { parseAlternatives, writeAlternatives } from './alternatives.ts';
 import { archive, type Entry, exerciseInfo, exerciseLabel, openDraft, packed, pointer } from './model.ts';
+import { writingPrefix } from './memoDraft.ts';
 import { copy } from './program/copy.ts';
 import { initialGroups, reconcile, updateResult } from './program/live.ts';
 import { readRunning } from './program/runningBooks.ts';
@@ -199,7 +200,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   export const useTheme = () => ({ colors: {} }), space = {}, radius = {}, type = {}, CARD_GAP = 8, CARD_INSET = 12;
   export const useLogicalTodayKey = () => '2026-12-20';
   const navigation = { setOptions: noop };
-  export const Temporal = { PlainDate: { from: String } }, formatDate = String;
+  export const Temporal = { PlainDate: { from: String } }, formatDate = String, formatTime = String;
   export const useNavigation = () => navigation;
   export const useSafeAreaInsets = () => ({ left: 0, right: 0, bottom: 0 }), usePersonalPrefs = () => ({ dayStartHour: 0 });
   export const useSession = () => ({ account: phone.owner && { id: phone.owner } }), claimedAccountId = () => phone.owner;
@@ -449,20 +450,26 @@ test('routine drafts on the phone', async t => {
     await restart();
   }
   const memo = () => get('Lift 한 줄 메모').accessibilityValue?.text;
-  await t.test('기록 삭제 leaves what was written, for 실행 취소 and when it fails', async () => {
-    const toast = await import('../../lib/toast.ts');
-    t.after(toast.registerToastHost(1));
+  const pastPage = () => [...phone.disk.keys()].find(k => k.startsWith(workoutPrefix('first')) && phone.disk.get(k)!.includes('Then'))!;
+  const toast = await import('../../lib/toast.ts');
+  t.after(toast.registerToastHost(1));
+  /** A record with a memo that was not saved yet. */
+  async function openWritten() {
     await act(async () => { await storage.accessWorkouts('first', b => saveEntry(b, past)); });
     await openPast();
     await tap('Lift 한 줄 메모');
     await type('Lift 한 줄 메모', 'heavy');
     await openPast();
     assert.equal(memo(), 'heavy');
-    phone.fail = [...phone.disk.keys()].find(k => k.startsWith(workoutPrefix('first')) && phone.disk.get(k)!.includes('Then'))!;
+  }
+  await t.test('기록 삭제 leaves what was written, for 실행 취소 and when it fails', async () => {
+    await openWritten();
+    phone.fail = pastPage();
     await tap('기록 삭제');
     await tap('삭제');
     assert.equal(toast.getToastSnapshot().toast?.tone, 'error');
     assert.equal(memo(), 'heavy');
+    assert.ok(!get('저장').disabled && !get('기록 삭제').disabled);
     phone.fail = '';
     await openPast();
     await tap('기록 삭제');
@@ -473,6 +480,56 @@ test('routine drafts on the phone', async t => {
     assert.deepEqual(history(book()), [past]);
     await openPast();
     assert.equal(memo(), 'heavy');
+  });
+
+  for (const press of ['Back', '저장', '취소', '기록 삭제']) await t.test(press + ' does nothing while a record is being deleted', async () => {
+    await openWritten();
+    const write = Promise.withResolvers<void>();
+    phone.hold = { key: pastPage(), write };
+    await tap('기록 삭제');
+    await tap('삭제');
+    if (press === 'Back') await back();
+    else await act(async () => get(press).onPress());
+    if (press === '기록 삭제' && find('삭제')) await tap('삭제');
+    get('Lift 한 줄 메모');
+    phone.hold = undefined;
+    await act(async () => write.resolve());
+    assert.deepEqual(history(book()), []);
+    get('A 수정');
+    await act(async () => { toast.triggerActiveToastAction(); });
+    assert.deepEqual(history(book()), [past]);
+    await openPast();
+    assert.equal(memo(), 'heavy');
+  });
+
+  await t.test('삭제 takes away only the version its page was opened with', async () => {
+    const newer = { ...original, blocks: other.blocks.map(group => group.map(([, sets]) => ['New', sets])) } as Entry;
+    await tap('A 수정');
+    await update(newer);
+    await tap('루틴 삭제');
+    await tap('삭제');
+    assert.deepEqual(plans().find(plan => plan.id === 'one'), newer);
+    assert.match(toast.getToastSnapshot().toast!.message, /바뀌었어요/);
+    get('Lift 메뉴');
+    await back();
+    await tap('A 수정');
+    get('New 메뉴');
+    await tap('루틴 삭제');
+    await tap('삭제');
+    assert.deepEqual(plans().map(plan => plan.id), ['two']);
+  });
+
+  await t.test('a record whose unsaved text cannot be read can still be deleted', async () => {
+    await act(async () => { await storage.accessWorkouts('first', b => saveEntry(b, past)); });
+    phone.failRead = writingPrefix('first') + 'row/' + past.id;
+    await openPast();
+    assert.equal(find('기록 삭제'), undefined);
+    await act(async () => { toast.triggerActiveToastAction(); });
+    assert.equal(history(book()).length, 1);
+    await tap('삭제');
+    assert.deepEqual(history(book()), []);
+    await act(async () => { toast.triggerActiveToastAction(); });
+    assert.deepEqual(history(book()), [past]);
   });
 
   await t.test('a record that is read late does not open over the routine opened since', async () => {
