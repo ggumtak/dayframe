@@ -92,6 +92,11 @@ const keysFit = async (page, scrolls = false) => {
   assert.ok(boxes.every(b => b.height >= 44 && b.width >= 43.5), 'a key is under 44 dp');
   if (!scrolls) for (const b of boxes) assert.ok(b.x >= 0 && b.x + b.width <= page.viewportSize().width, 'a key is cut off');
 };
+const count = page => page.locator('[aria-label^="글자 수 "]').filter({ visible: true });
+const counts = async (page, text) => same(await count(page).getAttribute('aria-label'), `글자 수 ${text.length}자`);
+/** The day that the top of the page names. */
+const named = page => page.locator('[aria-label$=" 날짜 선택"]').filter({ visible: true }).getAttribute('aria-label');
+const LONG = Array.from({ length: 200 }, (_, i) => `${i + 1}번째 줄`).join('\n');
 const menu = name => [tap('더 보기'), tap(name)];
 
 const rests = [
@@ -103,6 +108,7 @@ export default [
   ...rests.map(([name, more, most]) => ({ ...base, ...more, name: 'diary-rest' + name, steps: [calm(most), check(async page => {
     for (const label of KEYS.slice(1)) await gone(page, label);
     for (const label of ['키보드 내리기', 'AI랑 읽기', '일기 검색']) await gone(page, label);
+    same(await count(page).count(), 0);
   })] })),
   // The keys come with the cursor and go with it. The editor stays the same one, with its words, its cursor and its undo.
   { ...base, name: 'diary-writing', steps: [check(async page => {
@@ -115,7 +121,9 @@ export default [
     assert.equal(await barHeight(page), rests, 'the bar changed its height');
     assert.equal((await body(page).boundingBox()).y, top, 'the page moved under the cursor');
     await keysFit(page);
+    await counts(page, WRITTEN + '\n\n10:00\n');
     await page.keyboard.type('차를 마셨다');
+    await counts(page, WRITTEN + '\n\n10:00\n차를 마셨다');
     // Typed as whole words, without a key going up, which is when a browser tells where the cursor is.
     await page.keyboard.press('End');
     for (const label of KEYS.slice(1)) {
@@ -188,6 +196,34 @@ export default [
     assert.equal(await old.inputValue(), OLD);
     await page.getByLabel(`${span(44, 7)} · 38일 펼치기`, { exact: true }).waitFor({ timeout: 3000 });
   })] },
+  // Of 200 lines never more than a few percent are in view, and the days beside them are one folded line: the page is at
+  // the long day all the same, and its keys, 본문 복사 and 삭제 are too.
+  { ...base, name: 'diary-long', storage: storage([[6, LONG], [1, YESTERDAY], [0, WRITTEN]]), steps: [check(async page => {
+    const long = page.getByLabel(new RegExp(`^${short(6)} .* 일기 본문$`));
+    const box = await page.getByLabel(`${span(5, 2)} · 4일 펼치기`, { exact: true });
+    await box.scrollIntoViewIfNeeded();
+    await rest(600);
+    const { x, y } = await box.boundingBox();
+    await page.mouse.move(x + 20, y - 60);
+    for (let i = 0; i < 6; i++) { await page.mouse.wheel(0, -400); await rest(150); }
+    await rest(500);
+    const seen = await long.boundingBox();
+    assert.ok(seen.y < 0 && seen.y + seen.height > 780, 'the long day does not fill the page');
+    assert.ok((await named(page)).startsWith(short(6)), 'the page says ' + await named(page));
+    const today = await visible(page, '오늘 일기로 돌아가기').boundingBox();
+    assert.ok(today.width >= 44 && today.height >= 44, '오늘 is ' + today.width + ' wide');
+  }), tap('더 보기'), snap('menu'), check(async page => {
+    await visible(page, `본문 복사, ${short(6)} · ${LONG.length.toLocaleString('en-US')}자`).waitFor({ timeout: 3000 });
+    await press(page, `이 날짜 일기 삭제, ${short(6)}`);
+    await page.getByText(`${short(6)} 일기를 삭제할까요?`, { exact: true }).waitFor({ timeout: 3000 });
+    await press(page, '취소');
+    await start(page).click();
+    await rest(600);
+    same(await page.getByLabel(new RegExp(`^${short(6)} .* 일기 본문$`)).inputValue(), LONG + '\n\n10:00\n');
+    await press(page, '키보드 내리기');
+    assert.deepEqual(await page.evaluate(k => Object.fromEntries(Object.values(JSON.parse(localStorage.getItem(k))).map(e => [e.date, e.content])), entries),
+      { [back(6)]: LONG + '\n\n10:00\n', [back(1)]: YESTERDAY, [back(0)]: WRITTEN });
+  })] },
   // A day inside a folded line, from the calendar and from a link.
   { ...base, name: 'diary-jump', steps: [check(async page => {
     await page.locator('[aria-label$=" 날짜 선택"]').filter({ visible: true }).click();
@@ -209,7 +245,7 @@ export default [
   { ...base, name: 'diary-menu', steps: [tap('더 보기'), check(async page => {
     const { presses, cut } = await look(page);
     const names = presses.map(p => p.name).filter(name => name !== '닫기');
-    assert.deepEqual(names, ['일기 검색', 'AI 주제 받기', 'AI랑 읽기', `본문 복사, ${WRITTEN.length}자`, '설정', '이 날짜 일기 삭제']);
+    assert.deepEqual(names, ['일기 검색', 'AI 주제 받기', 'AI랑 읽기', `본문 복사, ${short(0)} · ${WRITTEN.length}자`, '설정', `이 날짜 일기 삭제, ${short(0)}`]);
     assert.equal(cut.join(' | '), '', 'cut: ' + cut.join(' | '));
     const tiles = presses.filter(p => names.slice(0, 3).includes(p.name));
     assert.equal(new Set(tiles.map(p => Math.round(p.y))).size, 1);
@@ -218,8 +254,15 @@ export default [
   { ...base, ...size(320, 700), initScript: base.initScript + largeText, name: 'diary-menu-320-large', steps: [tap('더 보기'), check(async page => {
     assert.equal((await look(page)).cut.join(' | '), '', 'cut');
   })] },
+  // A low window with large letters: the last line can still be reached.
+  { ...base, ...size(640, 340), initScript: base.initScript + largeText, name: 'diary-menu-low', steps: [tap('더 보기'), check(async page => {
+    const last = visible(page, `이 날짜 일기 삭제, ${short(0)}`);
+    await last.scrollIntoViewIfNeeded();
+    const { y, height } = await last.boundingBox();
+    assert.ok(y >= 0 && y + height <= 340, 'out of reach at ' + y);
+  })] },
   { ...base, name: 'diary-menu-new', storage: storage([]), steps: [tap('더 보기'), check(async page => {
-    for (const label of ['이 날짜 일기 삭제', '본문 복사']) await gone(page, label);
+    same(await page.locator('[aria-label^="이 날짜 일기 삭제"], [aria-label^="본문 복사"]').count(), 0);
   })] },
   { ...base, name: 'diary-to-search', steps: [...menu('일기 검색'), { fill: { label: '일기 검색', value: '산책' } }, see(YESTERDAY)] },
   { ...base, name: 'diary-to-read', steps: [...menu('AI랑 읽기'), see('우정잉 일기 기록은 포함되지 않아요.')] },
@@ -228,10 +271,16 @@ export default [
   // 우정잉 일기: the day, what to write, the last 7 days. Search, the reminder and 설정 are in ⋯.
   { ...rewrite, name: 'rewrite-rest', steps: [calm(8), check(async page => { await gone(page, '우정잉 일기 검색'); })] },
   { ...rewrite, ...size(320, 700), initScript: base.initScript + largeText, name: 'rewrite-rest-320-large', steps: [calm(8)] },
+  { ...rewrite, ...size(320, 780), name: 'rewrite-week-320', steps: [check(async page => {
+    await page.getByText(/^최근 7일/).last().scrollIntoViewIfNeeded();
+    const boxes = await Promise.all((await page.getByLabel(/^\d+월 \d+일, (우정잉|작성|기록)/).filter({ visible: true }).all()).map(day => day.boundingBox()));
+    same(boxes.length, 7);
+    assert.ok(boxes.every(b => b.width >= 43.9 && b.height >= 44 && b.x >= 0 && b.x + b.width <= 320), JSON.stringify(boxes.map(b => [b.x, b.width])));
+  })] },
   { ...rewrite, ...size(1280, 800), name: 'rewrite-rest-tablet', steps: [calm(8)] },
   { ...rewrite, name: 'rewrite-typed', steps: [{ fill: { label: '솔직한 마음', value: '말이 꼬여서 속상하다.' } }, tap('더 보기'), snap('menu'), { press: 'Escape' }, { wait: 500 },
     check(async page => { same(await visible(page, '솔직한 마음').last().inputValue(), '말이 꼬여서 속상하다.'); }), tap('전날'), snap('yesterday'), tap('오늘'),
     check(async page => { same(await visible(page, '솔직한 마음').last().inputValue(), '말이 꼬여서 속상하다.'); })] },
   { ...rewrite, name: 'rewrite-to-search', steps: [...menu('우정잉 일기 검색'), { wait: 400 }] },
-  { ...base, name: 'diary-to-delete', steps: [...menu('이 날짜 일기 삭제'), see('삭제한 일기는 되돌릴 수 없어요.')] },
+  { ...base, name: 'diary-to-delete', steps: [...menu(`이 날짜 일기 삭제, ${short(0)}`), see('삭제한 일기는 되돌릴 수 없어요.')] },
 ];

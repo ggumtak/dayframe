@@ -10,6 +10,8 @@ import {
   applyDiaryQuickInsert,
   applyOrganizedWeek,
   buildChronologicalDiaryDates,
+  diaryDayInView,
+  startDiaryWriting,
   foldEmptyDays,
   formatDaySpan,
   olderDaysToShow,
@@ -795,6 +797,35 @@ test('a step back over empty weeks ends at the next day with writing', () => {
   assert.equal(step(['2026-11-15', '2026-10-01', '2026-12-29']), 46, 'on to 11월 15일');
   assert.equal(step(['2026-01-01']), 21, 'too far for one step');
   assert.equal(step([], 3645), 3650);
+});
+
+test('기록 남기기 writes where the cursor was, also when its keyboard was put away and another day is on the screen', () => {
+  const today = '2026-12-30', yesterday = '2026-12-29';
+  const run = (cursor: string | null, shown: string, keyboardAway: boolean) => {
+    let focused = cursor;
+    const wrote: string[] = [];
+    startDiaryWriting({
+      // As the page resolves it: the box with the cursor, else the day that is shown.
+      day: () => focused ?? shown,
+      input: iso => ({ isFocused: () => focused === iso, blur: () => { focused = null; } }),
+      keyboardAway, write: iso => wrote.push(iso),
+    });
+    return { wrote, focused };
+  };
+  assert.deepEqual(run(today, yesterday, true), { wrote: [today], focused: null }, 'a fresh focus, in the same day');
+  assert.deepEqual(run(yesterday, today, true), { wrote: [yesterday], focused: null });
+  assert.deepEqual(run(null, yesterday, true).wrote, [yesterday], 'no cursor: the day on the screen');
+  assert.deepEqual(run(today, today, false), { wrote: [today], focused: today }, 'the keyboard is up: the cursor stays');
+});
+
+test('the page is at a day that is in view, never at one above or below it', () => {
+  const today = '2026-12-30', folded = new Map([['2026-12-27', null], ['2026-12-28', null]]);
+  const at = (inView: string[], active: string) => diaryDayInView(inView, active, folded, today);
+  assert.equal(at(['2026-12-29', today], today), today, 'the day somebody is in');
+  assert.equal(at(['2026-12-26', '2026-12-28', '2026-12-29'], today), '2026-12-26', 'else the first one');
+  assert.equal(at(['2026-12-28', '2026-12-29'], '2026-12-26'), '2026-12-29', 'a folded line is no day to write in');
+  assert.equal(at(['2026-12-28'], '2026-12-26'), today, 'only a folded line');
+  assert.equal(at([], '2026-12-26'), today);
 });
 
 test('a comfort scroll that is still running is not started over', () => {
