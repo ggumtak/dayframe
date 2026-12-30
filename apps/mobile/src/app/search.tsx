@@ -175,7 +175,7 @@ export default function Search() {
   const isFocused = useScreenFocused();
   useScreenContext('search', isFocused);
   const prefs = usePersonalPrefs();
-  const { tasks } = useTaskIndex();
+  const { tasks, isPending: tasksPending } = useTaskIndex();
   const { progress: subtaskProgress } = useSubtaskProgress();
   const { data: completedAll } = useCompletedTasks();
   const { data: projects } = useProjects();
@@ -418,13 +418,17 @@ export default function Search() {
     () => doneSelectedEntries.filter((entry) => !entry.isRecurring),
     [doneSelectedEntries],
   );
-  // Whatever changed the results, a task out of sight is never one the bar changes or deletes.
+  // Whatever changed the results, a task out of sight is never one the bar changes or deletes. Only results that are
+  // settled say so: a saved filter clears the ready ones at once, while its words wait for `query`.
   const keepSelected = rawSelection.keepOnly;
+  const settled = typed === query && !tasksPending;
+  const doneSettled = settled && !(includeCompleted && !completedAll);
   useLayoutEffect(() => {
-    keepSelected(results, true);
+    if (settled) keepSelected(results, true);
+    if (!doneSettled) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- a no-op unless something selected left the results
     setDoneSelectedKeys((prev) => keepShown(prev, completedEntries.map((entry) => entry.key)));
-  }, [keepSelected, results, completedEntries]);
+  }, [keepSelected, settled, doneSettled, results, completedEntries]);
   const allDoneSelected = doneSelecting && doneSelectedEntries.length === completedEntries.length;
 
   useFocusEffect(useCallback(() => {
