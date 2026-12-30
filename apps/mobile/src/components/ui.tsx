@@ -483,6 +483,8 @@ export function Segmented<T extends string>({ fitLabels, ...props }: SegmentProp
   fitLabels?: boolean;
   /** Use natural label widths and go on a second line when they exceed the width, for a page of settings. */
   wrap?: boolean;
+  /** 48 dp options, for choices that are pressed often. */
+  tall?: boolean;
 }) {
   return fitLabels ? <FittedSegments {...props} /> : <SegmentStrip {...props} />;
 }
@@ -497,8 +499,9 @@ function FittedSegments<T extends string>(props: SegmentProps<T>) {
   );
 }
 
-function SegmentStrip<T extends string>({ value, options, onChange, onItemLayout, wrap = false }: SegmentProps<T> & {
+function SegmentStrip<T extends string>({ value, options, onChange, onItemLayout, wrap = false, tall = false }: SegmentProps<T> & {
   wrap?: boolean;
+  tall?: boolean;
   onItemLayout?: ReturnType<typeof useChoiceRail>['onItemLayout'];
 }) {
   const { colors } = useTheme();
@@ -506,15 +509,15 @@ function SegmentStrip<T extends string>({ value, options, onChange, onItemLayout
     <View style={[styles.segmented, onItemLayout && styles.fittedStrip, wrap && styles.wrappedStrip, { backgroundColor: colors.surfaceMuted }]} accessibilityRole="tablist">
       {options.map((option, index) => (
         <SegmentOption
-          key={option.value} label={option.label} icon={option.icon} active={option.value === value} natural={!!onItemLayout || wrap}
+          key={option.value} label={option.label} icon={option.icon} active={option.value === value} natural={!!onItemLayout || wrap} tall={tall}
           onLayout={onItemLayout && (event => onItemLayout(index, event))} onPress={() => onChange(option.value)} />
       ))}
     </View>
   );
 }
 
-function SegmentOption({ label, icon, active, natural, onLayout, onPress }: {
-  label: string; icon?: IconName; active: boolean; natural: boolean; onLayout?: PressableProps['onLayout']; onPress: () => void;
+function SegmentOption({ label, icon, active, natural, tall, onLayout, onPress }: {
+  label: string; icon?: IconName; active: boolean; natural: boolean; tall: boolean; onLayout?: PressableProps['onLayout']; onPress: () => void;
 }) {
   const { colors } = useTheme();
   const { reduced } = useMotion();
@@ -527,7 +530,7 @@ function SegmentOption({ label, icon, active, natural, onLayout, onPress }: {
         if (!active) haptic.tap();
         onPress();
       }}
-      style={({ pressed }) => [styles.segment, natural ? styles.fittedSegment : styles.equalSegment,
+      style={({ pressed }) => [styles.segment, natural ? styles.fittedSegment : styles.equalSegment, tall && styles.tallSegment,
         pressed && !active && { opacity: 0.6 }]}>
       <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.segmentFill,
         { backgroundColor: colors.surface, borderColor: colors.border }, highlight]} />
@@ -900,6 +903,7 @@ const styles = StyleSheet.create({
   segment: {
     minWidth: 0, minHeight: 38, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5,
   },
+  tallSegment: { minHeight: 48 },
   equalSegment: { flex: 1, paddingHorizontal: 4 },
   fittedStrip: { flexGrow: 1, flexShrink: 0 },
   wrappedStrip: { flexWrap: 'wrap' },

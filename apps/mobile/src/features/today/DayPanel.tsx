@@ -1,4 +1,5 @@
 import { router } from 'expo-router';
+import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { AileyCheer } from '@/components/AileyCheer';
@@ -8,32 +9,38 @@ import { useFocusStatus, useStartTaskFocus } from '@/features/focus/runtime';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { formatDurationMinutes, formatMinutes, type PlainDate, weekdayName } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
-import type { Task } from '@/lib/shared';
+import { taskA11yLabel } from '@/features/tasks/priority';
+import { PriorityMark } from '@/features/tasks/PriorityMark';
+import type { Priority, Task } from '@/lib/shared';
 import { radius, space, useTheme } from '@/theme';
 
 /** One thing to do with the day: an icon and its name, two side by side. */
 function Action({ label, icon, onPress }: { label: string; icon: IconName; onPress: () => void }) {
   const { colors } = useTheme();
+  const { width, fontScale } = useWindowDimensions();
   return (
     <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label}
-      style={({ pressed }) => [styles.action, pressed && { backgroundColor: colors.surfaceMuted }]}>
+      style={({ pressed }) => [styles.action, { width: width / Math.max(1, fontScale) < 300 ? '100%' : '50%' }, pressed && { backgroundColor: colors.surfaceMuted }]}>
       <Icon name={icon} size={18} color={colors.textMuted} />
       <Txt variant="smallStrong" tabular style={styles.shrink}>{label}</Txt>
     </Pressable>
   );
 }
 
-type Tile = { count: number; label: string; spoken: string; onPress: () => void };
+type Highlight = { name: string; priority: Priority };
+type Tile = { count: number; label: string; spoken: string; note?: Highlight; onPress: () => void };
 
 /**
  * 하루 한눈에: the day in one sheet, opened from its count on 할 일. How far it is, the next thing, up to three counts that lead
  * to their lists, and what can be done with the day as a whole. Task totals are separate from habits even in the combined list.
  */
 export function DayPanel({
-  day, offset, ready, done, remaining, pendingHabits, next, undated, previews, estimate, close, plan, showDone,
+  day, offset, ready, done, remaining, pendingHabits, highlight, next, undated, previews, estimate, close, plan, showDone,
   defer, onDefer, feedback, onFeedback, onResolution,
 }: {
   day: PlainDate; offset: number; done: number; remaining: number; pendingHabits: number; next: Task | null;
+  /** The first of those habits that has a priority, named under their count. */
+  highlight?: Highlight;
   /** The tasks are loaded. Until then the sheet has the date and what needs no count. */
   ready: boolean;
   undated: number; previews: number; estimate: number; close: () => void; plan: () => void;
@@ -51,6 +58,9 @@ export function DayPanel({
   const { colors } = useTheme();
   const { width, fontScale } = useWindowDimensions();
   const stack = width / Math.max(1, fontScale) < 300;
+  // The next task and its button share a line only where the title keeps room.
+  const narrow = width / Math.max(1, fontScale) < 360;
+  const [scopes, setScopes] = useState(false);
   const { completionEffect } = usePersonalPrefs();
   const { todayStats, running, onBreak, isPaused } = useFocusStatus();
   const start = useStartTaskFocus();
@@ -69,10 +79,13 @@ export function DayPanel({
   const detail = [
     remaining && previews ? '반복 예정 ' + previews + '개' : '',
     estimate ? '예상 ' + formatDurationMinutes(estimate) : '',
+    today && next && !working && todayStats.seconds >= 60 ? '집중 ' + formatMinutes(todayStats.seconds) : '',
   ].filter(Boolean).join(' · ');
+  const defers = defer.filter(choice => choice.tasks.length);
   const tiles: Tile[] = !ready ? [] : [
     { count: done, label: '완료한 일', spoken: '완료한 일 ' + done + '개', onPress: run(showDone) },
-    { count: today ? pendingHabits : 0, label: '남은 습관', spoken: '남은 습관 ' + pendingHabits + '개 보기',
+    { count: today ? pendingHabits : 0, label: '남은 습관', note: highlight,
+      spoken: '남은 습관 ' + pendingHabits + '개 보기' + (highlight ? ', ' + taskA11yLabel(highlight.name, highlight.priority) : ''),
       onPress: run(at => router.navigate({ pathname: '/habits', params: { remaining: '1', at } })) },
     { count: undated, label: '날짜 없는 일', spoken: '날짜 없는 일 ' + undated + '개 정리',
       onPress: run(at => router.navigate({ pathname: '/inbox', params: { scope: 'all', filter: 'undated', at } })) },
@@ -92,8 +105,8 @@ export function DayPanel({
         {completionEffect === 'ailey' ? <AileyCheer size={stack ? 56 : 72} still={done === 0} /> : null}
       </View>
       {today && next && !working ? (
-        <View style={[styles.next, stack && styles.stacked, { borderColor: colors.border }]}>
-          <Pressable accessibilityRole="button" accessibilityLabel={next.title + ' 상세 보기'} style={stack ? { gap: 3 } : styles.copy}
+        <View style={[styles.next, narrow && styles.stacked, { borderColor: colors.border }]}>
+          <Pressable accessibilityRole="button" accessibilityLabel={next.title + ' 상세 보기'} style={[styles.detail, !narrow && styles.copy]}
             onPress={run(() => router.push({ pathname: '/task/[id]', params: { id: next.id } }))}>
             <Txt variant="small" tone="muted">다음 할 일{next.duration_minutes ? ' · ' + formatDurationMinutes(next.duration_minutes) : ''}</Txt>
             <Txt variant="bodyStrong" numberOfLines={2}>{next.title}</Txt>
@@ -124,15 +137,19 @@ export function DayPanel({
               style={({ pressed }) => [styles.tile, stack ? styles.tileRow : styles.tileColumn, { backgroundColor: colors.surfaceMuted }, pressed && styles.pressed]}>
               <Txt variant="heading" tabular>{tile.count}</Txt>
               <Txt variant="small" tone="muted">{tile.label}</Txt>
+              {tile.note ? (
+                <Txt variant="smallStrong" numberOfLines={1} style={styles.shrink}><PriorityMark priority={tile.note.priority} />{tile.note.name}</Txt>
+              ) : null}
             </Pressable>
           ))}
         </View>
       ) : null}
       <View style={[styles.actions, stack && styles.stacked]}>
         <Action icon="compass" label="오늘 정리" onPress={() => { close(); plan(); }} />
-        {defer.filter(choice => choice.tasks.length).map(choice => (
-          <Action key={choice.label} icon="moon" label={choice.label} onPress={() => { close(); onDefer(choice.tasks); }} />
-        ))}
+        {defers.length > 1 && !scopes ? <Action icon="moon" label="남은 일 내일로" onPress={() => { haptic.tap(); setScopes(true); }} />
+          : defers.map(choice => (
+            <Action key={choice.label} icon="moon" label={choice.label} onPress={() => { close(); onDefer(choice.tasks); }} />
+          ))}
         {onFeedback ? <Action icon="edit-3" label={feedback} onPress={run(onFeedback)} /> : null}
         {offset <= 0 ? <Action icon="book-open" label="일기에 남기기" onPress={run(at => router.navigate({
           pathname: '/diary', params: { date: iso, section: 'thought', review: '1', at },
@@ -148,6 +165,7 @@ const styles = StyleSheet.create({
   summary: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   copy: { flex: 1, gap: 3 },
   shrink: { flexShrink: 1 },
+  detail: { gap: 3, minHeight: 44, justifyContent: 'center' },
   pressed: { opacity: 0.65 },
   date: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 2, minHeight: 44 },
   next: { flexDirection: 'row', alignItems: 'center', padding: space.md, gap: space.md, minHeight: 64, borderWidth: 1, borderRadius: radius.card },
@@ -158,5 +176,5 @@ const styles = StyleSheet.create({
   tileColumn: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 76, gap: 2 },
   tileRow: { flexDirection: 'row', alignItems: 'center', minHeight: 56, gap: space.md, paddingHorizontal: space.lg },
   actions: { flexDirection: 'row', flexWrap: 'wrap' },
-  action: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 48, minWidth: '50%', paddingHorizontal: space.sm, borderRadius: radius.md },
+  action: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 48, paddingHorizontal: space.sm, borderRadius: radius.md },
 });

@@ -96,7 +96,7 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   halves, on lines of their own; nothing is cut or shrunk. Multi-select has `모두 오늘로` and `여러 날로` as the halves. The
   timetable keeps the title's line alone, `모두 오늘로` and `여러 날로` as its words.
 - **할 일** (route `index`, one day at a time, today on every start and after the day rolls over): one job, finishing the
-  next thing. Under the summary line: `위에서부터 시작` (a run through the whole list) · 지난 일 when unfolded · one sortable
+  next thing. Under the summary line: `차례로 시작` (a run through the whole list) · 지난 일 when unfolded · one sortable
   list from edge to edge (habit rows share the same drag order) · then one quiet 48 dp line each, only while true:
   `습관 5개 남음` (above or below, by setting; opens 습관), `읽을 책 153쪽까지` (`오늘 분량 완료` once read), `오늘 피드백` (in the evening, once written, on past
   days, or asked for in 하루 한눈에; it unfolds the same autosaving field), `완료한 일 3개`. Text is 20, 16 and 13 only, rows are at least
@@ -107,7 +107,8 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   none is chosen, and from 18:00 `남은 일 6개 내일로`, which acts at one tap with an undo.
   **⋯ asks one thing, how the list looks**: three equal tiles for the views, three for 시간대 · 정렬 · 그룹 with what each is set to
   (one unfolds at a time), then 여러 개 선택 and 공유. **하루 한눈에 is the day as a whole**: how much is left, the next task with
-  집중 시작, up to three equal counts that open their lists, then two by two 오늘 정리 · 남은 일 내일로 · 오늘 돌아보기 · 일기에 남기기.
+  집중 시작, up to three equal counts that open their lists, then two to a line what fits the day: 오늘 정리 · 남은 일 내일로 (asks which part
+  while 시간대 is on) · 오늘 돌아보기 · 일기에 남기기 · 하루의 다짐 정하기 while none is chosen.
   검색 and 설정 are in the drawer, where habits stand is in 설정 → 할 일. A day ahead shows its habits faint and not checkable; a
   past day checks them in for that date. 출근 / 쉬는 날 of any date = what was set for it, else the usual week (설정 → 할 일 ·
   시간 기준 → 출근하는 요일), else 월–금 출근 (`dayKindOn`). Grouped views get one card per group, plus 핵심 and 저녁 cards. Selection hides the habits and 완료 cards.
@@ -249,10 +250,11 @@ The owner's standing rule: no screen, sheet or menu may show too much or ask for
 
 1. **One question.** Every screen, sheet and ⋯ answers one question that can be said in a few words. What answers another question
    goes to the screen that asks it.
-2. **Count before you build.** At rest a menu has at most 8 things to press in at most 3 groups. A screen or a sheet that is a
-   screen of its own (하루 한눈에) has at most 11 controls beside its rows and tabs. More means something has to leave, not that the text gets smaller.
-3. **A new row replaces one.** Nothing is added to a full menu. Never list what already has a door in sight: the drawer, the tab bar,
-   the header or the row itself.
+2. **Count before you build.** At rest a menu has at most 8 things to press in at most 3 groups; a ninth may stand there only while something is
+   going on (`루틴 시작` during a run). A screen, or a sheet that is one of its own (하루 한눈에), has at most 11 controls beside its rows
+   and tabs. More means something has to leave, not that the text gets smaller.
+3. **A new row replaces one.** Nothing is added to a full menu. Never list what already has a door in the drawer, the tab bar,
+   the header or the row itself. A set of views is the exception: it is shown whole, with the current one marked.
 4. **At its moment.** What is true only for a while (evening, a copy waiting, nothing chosen yet) is one line while it is true.
 5. **Show the value, hide the options.** A choice shows what it is set to and unfolds its options on a tap, one choice at a time.
    What is set once lives in 설정.

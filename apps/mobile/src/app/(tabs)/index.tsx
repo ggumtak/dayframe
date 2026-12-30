@@ -319,6 +319,7 @@ export default function Today() {
     return habitRemaining(habit, habitMeta[habit.id], habitDetails.get(habit.id)?.logs ?? [], on,
       kindOf(on), activeDayKindIds, prefs.startOfWeek);
   }), [activeHabits, habitDates, dayIso, habitMeta, habitDetails, kindOf, activeDayKindIds, prefs.startOfWeek]);
+  const highlightedHabit = pendingHabits.find(habit => habitPriority(habitMeta[habit.id]) < 4);
   const listHabitsDone = listHabits.filter(habit => habitStatus.get(habit.id) === 'done').length;
   // A day ahead shows its habits, but they are checked in on their day.
   const habitsReadOnly = !habitsCheckableOn(dayOffset);
@@ -622,8 +623,11 @@ export default function Today() {
     showToast(kindCopy.moved(moveCount.total), { actionLabel: '실행 취소', onAction: undo });
   }, [flow, overdue, moveCount.total]);
 
+  const deferredAt = useRef(0);
   const deferRemainingToTomorrow = useCallback((targets: readonly Task[]) => {
-    if (!targets.length) return;
+    // Its line stays where it was with what is left (a subtask of a moved task), so a double tap must not take that too.
+    if (!targets.length || Date.now() - deferredAt.current < 1000) return;
+    deferredAt.current = Date.now();
     const tomorrow = date.add({ days: 1 });
     haptic.success();
     const undos = targets.map((task) => flow.reschedule(task, tomorrow, undefined, { silent: true }));
@@ -881,7 +885,7 @@ export default function Today() {
   // Until noon choosing a 다짐 is a line of today's list. After that, and on the other views, it is in 하루 한눈에.
   const resolutionLine = isToday && noResolution && !inEvening && clockHour < 12 && !selecting;
   // Its line stands on today's list. Elsewhere, and while a run is on that line, ⋯ has the routines.
-  const routineLine = isToday && mainView === 'list' && !isLoading && taskSteps?.date !== todayIso;
+  const routineLine = isToday && mainView === 'list' && !isLoading && !taskSteps;
   const hideDayHeading = condensed || isToday;
   const showTaskHeading = !hideDayHeading && !listHabits.length && dayList.length > 0;
   const listCount = grouped
@@ -1076,7 +1080,7 @@ export default function Today() {
             view={mainView} other={otherView} onView={switchView} onOverview={() => setOverview(true)} dayLabel={dayLabel}
             remaining={timeCounts.all} done={doneTopLevel.length + listHabitsDone}
             estimatedMinutes={estimatedMinutes} previews={repeatPreviews.length} />
-          <Aside off={selecting}><PasteBanner accept="both" locationLabel={pasteLoc} onPaste={handlePaste} /></Aside>
+          <PasteBanner accept="both" locationLabel={pasteLoc} onPaste={handlePaste} />
           <HabitHistoryRetry details={habitDetails} />
           <UnclaimedAdds />
           <UpdateBanner />
@@ -1129,7 +1133,9 @@ export default function Today() {
         {overview ? (
           <DayPanel day={day} offset={dayOffset} ready={ready} done={doneTopLevel.length} remaining={allVisibleToday.length}
             estimate={estimatedMinutes} previews={repeatPreviews.length} undated={roots.filter(task => !task.due_at).length}
-            pendingHabits={isToday ? pendingHabits.length : 0} next={cue?.kind === 'habit' ? null : nowTask}
+            pendingHabits={isToday ? pendingHabits.length : 0}
+            highlight={highlightedHabit && { name: highlightedHabit.name, priority: habitPriority(habitMeta[highlightedHabit.id]) }}
+            next={cue?.kind === 'habit' ? null : nowTask}
             close={() => setOverview(false)} showDone={showDone}
             plan={() => openPlanning(overdue.length ? 'overdue' : undefined)}
             defer={deferChoices} onDefer={deferRemainingToTomorrow}

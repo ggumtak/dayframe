@@ -1,4 +1,4 @@
-import { USER_ID } from './fixtures.mjs';
+import { MORNING, USER_ID } from './fixtures.mjs';
 import { largeText, releases, rpc } from './record-preview.mjs';
 
 const text = '상대의 말을 끝까지 듣고 요지를 파악하자. 말할 때는 나에게 집중하자.';
@@ -168,7 +168,8 @@ export default [
       } }, tap('하루의 다짐: ' + older.at(-1).text),
     ] },
   ...['write', 'pick'].map(mode => ({
-    ...shared, name: 'records-menu-' + mode, path: '/', viewport: { width: 360, height: 760 }, steps: [
+    // After noon its line has left the list, and 하루 한눈에 has it.
+    ...shared, now: MORNING + 5 * 3600e3, name: 'records-menu-' + mode, path: '/', viewport: { width: 360, height: 760 }, steps: [
       day, { snap: 'menu' }, tap('하루의 다짐 정하기'), { snap: 'sheet' },
       ...(mode === 'write' ? [fill('새 문구'), tap('새 다짐으로 표시'), tap('하루의 다짐: 새 문구')]
         : [{ click: { text: previous } }, tap('하루의 다짐: ' + previous)]),

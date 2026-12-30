@@ -23,7 +23,7 @@ const base = {
   path: '/', now: MORNING, initScript: rpc + releases + guard,
   storage: {
     'dayframe-account': USER_ID, 'account-sync/mirror-owner': USER_ID,
-    'dayframe-habit-meta-v1': JSON.stringify({ [ids.weeklyHabit]: { after: 'wake', minutes: 10 } }),
+    'dayframe-habit-meta-v1': JSON.stringify({ [ids.weeklyHabit]: { after: 'wake', minutes: 10, priority: 1 } }),
   },
 };
 const PICK = '하루의 다짐 정하기', FIRST = '팀 스탠드업';
@@ -56,8 +56,7 @@ const sheet = async (page, most, large) => {
   console.log('\n  in the sheet', seen.items.length, seen.items.map(item => item.name).join(' | '));
   assert.ok(seen.items.length >= 2 && seen.items.length <= most, 'asks too much: ' + seen.items.length);
   assert.deepEqual(seen.cut, []);
-  // The app's own segmented control is 38 dp high everywhere.
-  for (const item of seen.items) assert.ok(item.h >= 37.5 && item.w >= 44, JSON.stringify(item));
+  for (const item of seen.items) assert.ok(item.h >= 43.5 && item.w >= 44, JSON.stringify(item));
   for (const name of ['검색', '설정']) assert.ok(!seen.items.some(item => item.name === name), name + ' has a door of its own');
   if (!large) for (const row of [/^(목록|시간표|우선순위표)$/, /^(시간대|정렬|그룹),/]) {
     const tiles = seen.items.filter(item => row.test(item.name));
@@ -89,7 +88,7 @@ const shots = [
     page => press(page, /^시간대, /), page => sheet(page, 12)), { snap: 'slot' }, ...run(
     page => press(page, /^저녁( \d+)?$/), page => says(page, '전체 보기'), page => gone(page, FIRST + ' 완료'),
     // 시간대 on: that part of the day alone, or the whole day.
-    day, page => there(page, /^저녁 \d+개만 내일로$/), page => there(page, /^하루 전체 \d+개 내일로$/)), { snap: 'slot-day' }] },
+    day, page => press(page, '남은 일 내일로'), page => there(page, /^저녁 \d+개만 내일로$/), page => there(page, /^하루 전체 \d+개 내일로$/)), { snap: 'slot-day' }] },
   { name: 'tm-views', steps: run(
     more, page => press(page, '우선순위표'), page => says(page, '나중에'),
     more, page => sheet(page, 6), page => gone(page, /^시간대, /), page => press(page, '시간표'), page => there(page, '목록 보기'),
@@ -102,7 +101,7 @@ const shots = [
     // Its line stands on the tab until noon, so it is not here as well.
     day, async page => assert.equal(await visible(page, PICK).count(), 1), escape,
     day, page => press(page, '완료한 일 3개'), page => says(page, '완료한 일 3개'),
-    day, page => press(page, '남은 습관 5개 보기'), page => at(page, '/habits'), home,
+    day, page => press(page, /^남은 습관 5개 보기, .*이불/), page => at(page, '/habits'), home,
     day, page => press(page, /예정에서 보기$/), page => at(page, '/upcoming'), home,
     day, page => press(page, '일기에 남기기'), page => at(page, '/diary'))] },
   // Five for today and two overdue. Every one goes, and one press brings every one back.
@@ -116,6 +115,28 @@ const shots = [
     await named(page, todayTitle).scrollIntoViewIfNeeded();
   }), { snap: 'lines' }, ...run(page => press(page, '남은 일 7개 내일로'), page => says(page, '할 일 7개를 내일로 옮겼어요.'),
     page => press(page, '실행 취소'), page => there(page, '남은 일 7개 내일로'))] },
+  // What was copied can be pasted while more rows are being picked, and the pick stays.
+  { name: 'tm-paste-selecting', steps: [...run(
+    more, page => press(page, '여러 개 선택'), page => page.getByText('우유랑 계란 사기', { exact: true }).last().click(), page => page.waitForTimeout(400),
+    page => press(page, '더 많은 기능'), page => press(page, /^할 일 복사/), page => page.waitForTimeout(600)), { snap: 'copied' }, ...run(
+    async page => { if (!await visible(page, '더 많은 기능').count()) { await more(page); await press(page, '여러 개 선택'); await page.getByText('우유랑 계란 사기', { exact: true }).last().click(); await page.waitForTimeout(400); } },
+    page => press(page, /붙여넣기/),
+    page => page.waitForFunction(() => [...document.querySelectorAll('*')].filter(el => !el.children.length && el.textContent === '우유랑 계란 사기').length >= 2, undefined, { timeout: 4000 }),
+    page => there(page, '더 많은 기능'))] },
+  // A second tap finds the subtask in its parent's place. It must stay.
+  { name: 'tm-evening-twice', ...evening, prepare: db => {
+    const parent = db.tasks.find(task => task.title === '우유랑 계란 사기');
+    db.tasks = [parent, { ...parent, id: '00000000-0000-4000-8000-00000000c41d', title: '계란만', parent_task_id: parent.id }];
+    db.completions = [];
+  }, steps: run(async page => {
+    const line = named(page, '남은 일 1개 내일로');
+    await line.click({ timeout: 4000 });
+    await page.waitForTimeout(120);
+    if (await visible(page, '남은 일 1개 내일로').count()) await named(page, '남은 일 1개 내일로').click({ timeout: 2000 });
+    await page.waitForTimeout(600);
+    await there(page, '계란만 완료');
+    await gone(page, '우유랑 계란 사기 완료');
+  }) },
   { name: 'tm-resolution', steps: run(page => press(page, PICK), page => there(page, '다짐 입력')) },
   { name: 'tm-resolution-later', now: MORNING + 3 * HOUR, steps: run(page => gone(page, PICK), day, page => press(page, PICK), page => there(page, '다짐 입력')) },
   { name: 'tm-routine', steps: run(page => press(page, runCopy.startRoutine), page => page.getByText(/루틴/).filter({ visible: true }).last().waitFor({ timeout: 4000 })).concat({ snap: 'open' }) },

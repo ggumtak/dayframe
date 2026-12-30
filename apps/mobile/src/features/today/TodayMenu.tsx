@@ -156,35 +156,39 @@ export function TodayMenu({
               ))}
             </View>
             {open === 'slot' ? (
-              <Segmented wrap={stack} value={slot} onChange={(next) => run(() => onSlot(next))()}
+              <Segmented tall wrap={stack} value={slot} onChange={(next) => run(() => onSlot(next))()}
                 options={SLOTS.map(value => ({ value, label: slotCounts[value] ? SLOT_LABELS[value] + ' ' + slotCounts[value] : SLOT_LABELS[value] }))} />
             ) : open === 'sort' ? (
               <>
-                <Segmented wrap={stack} value={sort} onChange={onSort} options={SORTS.map(value => ({ value, label: sortLabels[value] }))} />
+                <Segmented tall wrap={stack} value={sort} onChange={onSort} options={SORTS.map(value => ({ value, label: sortLabels[value] }))} />
                 {sort === 'manual' && onResetManualOrder ? (
                   <Action icon="rotate-ccw" label="기본 순서로 되돌리기" onPress={run(onResetManualOrder)} />
                 ) : null}
               </>
             ) : open === 'group' ? (
-              <Segmented wrap={stack} value={grouping} onChange={onGrouping} options={GROUPS.map(value => ({ value, label: groupLabels[value] }))} />
+              <Segmented tall wrap={stack} value={grouping} onChange={onGrouping} options={GROUPS.map(value => ({ value, label: groupLabels[value] }))} />
             ) : null}
           </>
         ) : null}
         <View style={[styles.actions, stack && styles.stack]}>
-          {actions.map(action => <Action key={action.label} {...action} onPress={run(action.onPress)} grow={!stack} />)}
+          {actions.map(action => <Action key={action.label} {...action} onPress={run(action.onPress)} grow={!stack} equal={actions.length < 3} />)}
         </View>
       </ScrollView>
     </Sheet>
   );
 }
 
-function Action({ icon, label, onPress, grow }: { icon: IconName; label: string; onPress: () => void; grow?: boolean }) {
+function Action({ icon, label, onPress, grow, equal }: {
+  icon: IconName; label: string; onPress: () => void; grow?: boolean;
+  /** Two of them share the line in halves. Three take the room their words need. */
+  equal?: boolean;
+}) {
   const { colors } = useTheme();
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
-      style={({ pressed }) => [styles.action, grow ? styles.actionGrow : styles.actionLine, pressed && { backgroundColor: colors.surfaceMuted }]}>
+      style={({ pressed }) => [styles.action, grow ? equal ? styles.tile : styles.actionGrow : styles.actionLine, pressed && { backgroundColor: colors.surfaceMuted }]}>
       <Icon name={icon} size={18} color={colors.textMuted} />
-      <Txt variant="smallStrong">{label}</Txt>
+      <Txt variant="smallStrong" style={styles.shrink}>{label}</Txt>
     </Pressable>
   );
 }
@@ -195,6 +199,7 @@ const styles = StyleSheet.create({
   tiles: { flexDirection: 'row', gap: space.sm },
   stack: { flexDirection: 'column', flexWrap: 'nowrap', alignItems: 'stretch' },
   tile: { flex: 1, minWidth: 0 },
+  shrink: { flexShrink: 1 },
   pressed: { opacity: 0.65 },
   view: { alignItems: 'center', justifyContent: 'center', gap: 10, minHeight: 88, borderRadius: radius.card, borderWidth: 1 },
   viewRow: { flexDirection: 'row', justifyContent: 'flex-start', gap: space.lg, minHeight: 64, paddingHorizontal: space.lg },

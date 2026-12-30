@@ -107,7 +107,7 @@ const styles = StyleSheet.create({
   bar: {
     flexDirection: 'row',
     alignItems: 'center',
-    minHeight: 42,
+    minHeight: 48,
     borderRadius: radius.card,
     borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
@@ -119,7 +119,7 @@ const styles = StyleSheet.create({
   main: {
     flex: 1,
     minWidth: 0,
-    minHeight: 42,
+    minHeight: 48,
     flexDirection: 'row',
     alignItems: 'center',
     gap: space.sm,
@@ -146,7 +146,7 @@ const styles = StyleSheet.create({
   },
   dismiss: {
     minWidth: 36,
-    minHeight: 42,
+    minHeight: 48,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: space.sm,

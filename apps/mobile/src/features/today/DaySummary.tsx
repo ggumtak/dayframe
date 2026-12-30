@@ -33,7 +33,7 @@ export function DaySummary({ view, other, onView, onOverview, dayLabel, remainin
     : progress !== null ? `${done}/${remaining + done} 완료` : previews ? title : '';
   return (
     <View style={styles.line}>
-      <Pressable accessibilityRole="button" accessibilityLabel={`하루 한눈에, ${spoken}`}
+      <Pressable accessibilityRole="button" accessibilityLabel={['하루 한눈에', view === 'matrix' ? shown : '', spoken].filter(Boolean).join(', ')}
         onPress={() => { haptic.tap(); onOverview(); }} style={({ pressed }) => [styles.day, pressed && styles.pressed]}>
         {shown ? <Txt variant="smallStrong" tabular>{shown}</Txt> : null}
         <View style={styles.door}>
