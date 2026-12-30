@@ -7,14 +7,12 @@ import { RefreshControl, ScrollView } from 'react-native-gesture-handler';
 import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { SortableList, SortScrollContext, useSortScroll } from '@/components/SortableList';
 import {
-  Button, Card, Chip, Divider, EmptyState, Header, Icon, IconButton, Loading, Row, Screen, SectionCard, Segmented, SelectBox,
+  Button, Card, Chip, EmptyState, Header, Icon, IconButton, Loading, Row, Screen, SectionCard, Segmented, SelectBox,
   Sheet, Txt, useRowBackground,
 } from '@/components/ui';
 import { requireHabitDay, useHabitActions, useHabitDetails, useHabits } from '@/data/habits';
 import { HabitHistoryRetry } from '@/features/habits/HabitHistoryRetry';
-import {
-  clipboardSummaryLabel, pasteHabitsFromClipboard, pasteLocationLabel, useItemClipboard,
-} from '@/features/clipboard/itemClipboard';
+import { pasteHabitsFromClipboard, pasteLocationLabel, useItemClipboard } from '@/features/clipboard/itemClipboard';
 import { PasteBanner } from '@/features/clipboard/PasteBanner';
 import { DayKindPickerSheet, useDayKindToggle } from '@/features/dayType/DayKindChip';
 import { DayKindCalendarSheet, DayKindManageSheet } from '@/features/dayType/DayKindSettings';
@@ -234,6 +232,8 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
   const [remainingRun, setRemainingRun] = useState<RoutineRunnerItem[] | null>(null);
   const [latchedRunKey, setLatchedRunKey] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [kindsUnfolded, setKindsUnfolded] = useState(false);
+  const [routinesOpen, setRoutinesOpen] = useState(false);
   const [rotationSheetOpen, setRotationSheetOpen] = useState(false);
   const [editingRotation, setEditingRotation] = useState<PomodoroRotationGroup | null>(null);
   const [rotationSeedSubjects, setRotationSeedSubjects] = useState<PomodoroSubject[] | undefined>(undefined);
@@ -574,14 +574,26 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
     }
   }, [isLoading, anchor, latchedRunKey, activeRunKey, runnerItems.length]);
 
-  // Groups with any open habit can run as a routine from the header menu.
-  const routineGroups = groupedHabits.filter(group => group.items.some(h => !isSettledToday(h)));
+  // Groups with any open habit can run as a routine.
+  const routineGroups = groupedHabits.map(group => ({ key: group.key, open: group.items.filter(h => !isSettledToday(h)).length }))
+    .filter(group => group.open);
   // The 기상 루틴 (habits chained after waking up) checks all of today's habits regardless of view filter.
   const wakeHabitIds = useMemo(() => {
     const roots = todayAllHabits.filter((habit) => todayAllLinks[habit.id]?.after === WAKE).map((habit) => habit.id);
     return new Set(routineSteps(todayAllHabits.map((habit) => habit.id), roots, todayAllLinks).map((step) => step.id));
   }, [todayAllHabits, todayAllLinks]);
   const hasWakeRoutine = todayAllHabits.some((habit) => wakeHabitIds.has(habit.id) && !isSettledToday(habit));
+  const startWakeRoutine = () => router.navigate({ pathname: '/habits', params: { after: WAKE, chainRun: String(Date.now()) } });
+  const routineNames = [
+    ...(hasWakeRoutine ? ['기상 후'] : []), ...routineGroups.map((group) => HABIT_TIME_GROUPS.find((item) => item.key === group.key)!.label),
+  ];
+  const openRoutines = () => {
+    haptic.tap();
+    // With one to choose from there is nothing to ask.
+    if (routineNames.length > 1) setRoutinesOpen(true);
+    else if (hasWakeRoutine) startWakeRoutine();
+    else setRunnerGroup(routineGroups[0].key);
+  };
   const fromMenu = (action: () => void) => {
     setMenuOpen(false);
     action();
@@ -765,7 +777,7 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
     },
     {
       priority: KEY_PRIORITY.screen,
-      enabled: isFocused && !selecting && !adjusting && !missedOpen && !archivedOpen && !runnerVisible && !activeRotationRun && !rotationSheetOpen && !menuOpen && !dayKindsOpen,
+      enabled: isFocused && !selecting && !adjusting && !missedOpen && !archivedOpen && !runnerVisible && !activeRotationRun && !rotationSheetOpen && !menuOpen && !routinesOpen && !dayKindsOpen,
     },
   );
 
@@ -815,7 +827,10 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
             <IconButton
               name="more-horizontal"
               label="습관 메뉴"
-              onPress={() => setMenuOpen(true)}
+              onPress={() => {
+                setKindsUnfolded(false);
+                setMenuOpen(true);
+              }}
               color={selecting ? colors.accentText : colors.textMuted}
             />
             {showGear ? <IconButton name="settings" label="설정" onPress={() => router.push('/settings')} color={colors.textMuted} /> : null}
@@ -1273,12 +1288,51 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
       <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)}>
         {menuOpen ? (
           <ScrollView style={{ flexGrow: 0 }}>
-            {clipboard?.kind === 'habits' ? (
+            {dayKinds.length > 0 && liveHabits.length > 0 ? (
+              <View style={[styles.kindTile, { backgroundColor: colors.surfaceMuted }]}>
+                <Pressable
+                  accessibilityRole="button" accessibilityLabel={`할 날 보기, ${activeFilterLabel ?? '전체'}`} aria-expanded={kindsUnfolded}
+                  onPress={() => {
+                    haptic.tap();
+                    setKindsUnfolded(!kindsUnfolded);
+                  }}
+                  style={({ pressed }) => [styles.kindHead, pressed && { opacity: 0.6 }]}>
+                  <View style={{ flex: 1 }}>
+                    <Txt variant="small" tone="muted">할 날 보기</Txt>
+                    <Txt variant="bodyStrong" tone={activeFilterLabel ? 'accent' : 'default'}>{activeFilterLabel ?? '전체'}</Txt>
+                  </View>
+                  <Icon name={kindsUnfolded ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textMuted} />
+                </Pressable>
+                {kindsUnfolded ? (
+                  <View style={styles.kindChoices} accessibilityRole="radiogroup">
+                    {[{ id: 'all', label: '전체' }, ...dayKinds].map((opt) => (
+                      <Chip
+                        key={opt.id} radio label={opt.label} accessibilityLabel={opt.id === 'all' ? '모든 습관 보기' : `${opt.label} 습관 보기`}
+                        selected={kindFilter === opt.id} style={styles.tallChip}
+                        onPress={() => fromMenu(() => {
+                          haptic.tap();
+                          setRemainingDay(null);
+                          setKindFilter(opt.id);
+                        })} />
+                    ))}
+                  </View>
+                ) : null}
+              </View>
+            ) : null}
+            {!selecting && !previewFilterKind && !remainingOnly && !logsPending && !missingHistory && remaining.length > 0 ? (
+              <Row icon="filter" label="오늘 남은 습관" detail={`${remaining.length}개`} onPress={() => fromMenu(() => {
+                setRemainingDay(todayKey);
+                scrollRef.current?.scrollTo({ y: 0, animated: false });
+              })} />
+            ) : null}
+            {routineNames.length ? (
+              <Row icon="play" label="루틴 시작" detail={routineNames.join(' · ')} onPress={() => fromMenu(openRoutines)} />
+            ) : null}
+            {placed.length > 1 ? (
               <Row
-                icon="clipboard"
-                label={`${clipboardSummaryLabel(clipboard)} 붙여넣기`}
-                detail={pasteLoc || undefined}
-                onPress={() => fromMenu(() => pasteHabits())}
+                icon="sliders"
+                label="순서 바꾸기"
+                onPress={() => fromMenu(() => router.push({ pathname: '/habit-order', params: { kind: kindFilter } }))}
               />
             ) : null}
             {selecting || liveHabits.length > 0 || archived.length > 0 ? (
@@ -1295,77 +1349,42 @@ const HabitList = memo(function HabitList({ focused, onReturn, switcher }: {
                 })}
               />
             ) : null}
-            {!selecting && !previewFilterKind && !remainingOnly && !logsPending && !missingHistory && remaining.length > 0 ? (
-              <Row icon="filter" label={`오늘 남은 습관 ${remaining.length}개`} onPress={() => fromMenu(() => {
-                setRemainingDay(todayKey);
-                scrollRef.current?.scrollTo({ y: 0, animated: false });
-              })} />
-            ) : null}
-            <Row icon="star" label="추천 습관" onPress={() => fromMenu(() => router.push('/routines'))} />
-            {dayKinds.length === 0 ? (
-              <Row icon="calendar" label="하루 유형 관리" onPress={() => fromMenu(() => setDayKindManageOpen(true))} />
-            ) : null}
-            {placed.length > 1 ? (
-              <Row
-                icon="sliders"
-                label="순서 바꾸기"
-                onPress={() => fromMenu(() => router.push({ pathname: '/habit-order', params: { kind: kindFilter } }))}
-              />
-            ) : null}
-            {!selecting && archived.length ? (
-              <Row icon="archive" label={`보관한 습관 ${archived.length}개`} onPress={() => fromMenu(() => setArchivedOpen(true))} />
-            ) : null}
-            {/* The header has no room for its 설정 gear on the narrowest screens; keep it reachable here. */}
-            {!showGear ? <Row icon="settings" label="설정" onPress={() => fromMenu(() => router.push('/settings'))} /> : null}
-            {dayKinds.length > 0 && liveHabits.length > 0 ? (
-              <>
-                <Divider />
-                <Txt variant="smallStrong" tone="muted" accessibilityRole="header" style={styles.menuHead}>보기</Txt>
-                {[{ id: 'all', label: '전체' }, ...dayKinds].map((opt) => (
-                  <Row
-                    key={opt.id} label={opt.label} labelA11y={opt.id === 'all' ? '모든 습관 보기' : `${opt.label} 습관 보기`}
-                    radioChecked={kindFilter === opt.id}
-                    trailing={kindFilter === opt.id ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
-                    onPress={() => fromMenu(() => {
-                      haptic.tap();
-                      setRemainingDay(null);
-                      setKindFilter(opt.id);
-                    })} />
-                ))}
-              </>
-            ) : null}
-            <Divider />
-            <Txt variant="smallStrong" tone="muted" accessibilityRole="header" style={styles.menuHead}>루틴 실행</Txt>
             <Row
-              leading={<Icon name="repeat" size={20} color={colors.accentText} />}
-              label="번갈아 집중 만들기"
-              detail="습관과 과목을 번갈아 집중" detailBelow
+              icon="repeat" label="번갈아 집중 만들기"
               onPress={() => fromMenu(() => {
                 haptic.tap();
                 openNewRotation();
               })}
             />
-            {hasWakeRoutine ? (
-              <Row
-                leading={<Icon name="sunrise" size={20} color={colors.accentText} />}
-                label="기상 후 루틴"
-                onPress={() => fromMenu(() => {
-                  haptic.tap();
-                  router.navigate({ pathname: '/habits', params: { after: WAKE, chainRun: String(Date.now()) } });
-                })} />
+            {!selecting && archived.length ? (
+              <Row icon="archive" label="보관한 습관" detail={`${archived.length}개`} onPress={() => fromMenu(() => setArchivedOpen(true))} />
             ) : null}
-            {routineGroups.map((group) => (
-              <Row
-                key={group.key}
-                leading={<Icon name="play" size={20} color={colors.accentText} />}
-                label={ROUTINE_TITLES[group.key]}
-                onPress={() => fromMenu(() => {
-                  haptic.tap();
-                  setRunnerGroup(group.key);
-                })} />
-            ))}
+            {dayKinds.length === 0 ? (
+              <Row icon="calendar" label="하루 유형 관리" onPress={() => fromMenu(() => setDayKindManageOpen(true))} />
+            ) : null}
+            {/* The header has no room for its 설정 gear on the narrowest screens; keep it reachable here. */}
+            {!showGear ? <Row icon="settings" label="설정" onPress={() => fromMenu(() => router.push('/settings'))} /> : null}
           </ScrollView>
         ) : null}
+      </Sheet>
+
+      <Sheet visible={!covered && routinesOpen} onClose={() => setRoutinesOpen(false)} title="어느 루틴부터 시작할까요?">
+        <ScrollView style={{ flexGrow: 0 }}>
+          {hasWakeRoutine ? (
+            <Row icon="sunrise" label="기상 후 루틴" onPress={() => {
+              haptic.tap();
+              setRoutinesOpen(false);
+              startWakeRoutine();
+            }} />
+          ) : null}
+          {routineGroups.map((group) => (
+            <Row key={group.key} icon="play" label={ROUTINE_TITLES[group.key]} detail={`${group.open}개 남음`} onPress={() => {
+              haptic.tap();
+              setRoutinesOpen(false);
+              setRunnerGroup(group.key);
+            }} />
+          ))}
+        </ScrollView>
       </Sheet>
 
       {rotationSheetOpen ? (
@@ -1474,7 +1493,9 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
     borderWidth: StyleSheet.hairlineWidth,
   },
-  menuHead: { paddingTop: space.md, paddingBottom: space.xs },
+  kindTile: { borderRadius: radius.md, marginBottom: space.sm },
+  kindHead: { minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingHorizontal: space.md, paddingVertical: space.sm },
+  kindChoices: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, paddingHorizontal: space.md, paddingBottom: space.md },
   cardRows: { paddingHorizontal: space.lg },
   selectableRow: {
     flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 52, paddingHorizontal: space.lg,
