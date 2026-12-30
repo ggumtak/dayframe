@@ -31,6 +31,7 @@ import { planDays } from '@/features/tasks/planningDays';
 import { PlanDaySheet } from '@/features/tasks/PlanDaySheet';
 import { RepeatPreview } from '@/features/tasks/RepeatPreview';
 import { SelectionBatchBar } from '@/features/tasks/BatchBar';
+import { useBatchBarSpace } from '@/features/tasks/batchBarSpace';
 import { type TaskListModel, TaskListSheets, TaskRows, useTaskListModel } from '@/features/tasks/TaskList';
 import { useScreenDefaults } from '@/features/tasks/useScreenDefaults';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
@@ -91,6 +92,7 @@ export function UpcomingScreen({ view, setStoredView }: {
   const { model, sheets } = useTaskListModel();
   // Long press on a task: multi-select (week and month lists); Android back and leaving the tab end it.
   const selection = useTaskSelection();
+  const batchBarSpace = useBatchBarSpace();
   const { selecting } = selection;
   const [refreshing, setRefreshing] = useState(false);
   const [picked, setPicked] = useState<string | null>(null);
@@ -611,7 +613,7 @@ export function UpcomingScreen({ view, setStoredView }: {
                 ref={listScroll}
                 onScrollBeginDrag={closeActiveSwipe}
                 keyboardShouldPersistTaps="handled"
-                contentContainerStyle={{ paddingBottom: selecting ? 180 : FAB_CLEARANCE, flexGrow: 1 }}
+                contentContainerStyle={{ paddingBottom: selecting ? batchBarSpace : FAB_CLEARANCE, flexGrow: 1 }}
                 refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} colors={[colors.accent]} />}>
                 {shortWindow ? weekControls : null}
                 <View style={styles.cards}>
@@ -905,6 +907,7 @@ function MonthView({
 }) {
   const { colors } = useTheme();
   const selection = useTaskSelectionContext();
+  const batchBarSpace = useBatchBarSpace();
   const picked = useMemo(() => (selected ? Temporal.PlainDate.from(selected) : null), [selected]);
   const month = useMemo(() => Temporal.PlainYearMonth.from(monthKey), [monthKey]);
   const isCurrentMonth = month.equals(now.toPlainYearMonth());
@@ -989,7 +992,7 @@ function MonthView({
         ref={scrollRef}
         onScrollBeginDrag={closeActiveSwipe}
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ paddingBottom: selection?.selecting ? 180 : FAB_CLEARANCE, flexGrow: 1 }}
+        contentContainerStyle={{ paddingBottom: selection?.selecting ? batchBarSpace : FAB_CLEARANCE, flexGrow: 1 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} colors={[colors.accent]} />}>
         <SectionCard style={styles.calendarCard}>
           <MonthCalendar

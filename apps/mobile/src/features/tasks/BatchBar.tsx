@@ -54,6 +54,7 @@ import { QuickDays, ScheduleSheet } from './ScheduleSheet';
 import { promotedSubtaskInput, rootSiblingsIn } from './subtaskPromotion';
 import type { TaskLink } from './taskChain';
 import { taskLinks } from './taskLinks';
+import { setBatchBarHeight } from './batchBarSpace';
 import { PageHead, Tile, Tiles } from './Tiles';
 import { type TaskMoreKey, useTaskMoreActions } from './useTaskMoreActions';
 import { restoredSchedule, seriesPatches } from './scheduleUndo';
@@ -246,6 +247,12 @@ export function BatchBar({
     const same = selected.every((task) => task.recurrence_rule === firstRule && (task.recurrence_mode ?? 'schedule') === firstMode);
     return same ? { rule: firstRule, mode: firstMode } : { rule: null, mode: 'schedule' };
   }, [count, selected]);
+  const singleTagSummary = useMemo(() => {
+    if (!single) return undefined;
+    const list = tagNames.get(single.id) ?? [];
+    if (!list.length) return '없음';
+    return list.length === 1 ? `@${list[0]}` : `@${list[0]} 외 ${list.length - 1}`;
+  }, [single, tagNames]);
   const groupTabs = useMemo<{ value: GroupTab; label: string; icon: IconName }[]>(() => {
     const list: { value: GroupTab; label: string; icon: IconName }[] = [
       { value: 'parent', label: '상위 할 일', icon: 'layers' },
@@ -1240,6 +1247,8 @@ export function BatchBar({
 
   useKeyHandler(
     (event) => {
+      // A sheet of the screen under the bar has the keys: 삭제 there must not delete what is selected behind it.
+      if (event.modal) return false;
       if (matchesCombo(event, 'escape')) {
         onCancel();
         return true;
@@ -1381,12 +1390,15 @@ export function BatchBar({
     choice === 'keep' ? '시간 유지' : choice === 'all_day' ? '종일' : formatTime(choice, timeFormat));
   const chevron = <Icon name="chevron-right" size={18} color={colors.textFaint} />;
   const toMain = () => setMorePage('main');
+  const fieldsTitle = single ? '할 일 수정' : `할 일 ${count}개 수정`;
+  const addSubtask = more.find((item) => item.key === 'addSubtask');
   const listMaxHeight = Math.min(440, Math.max(220, windowHeight * 0.54));
   const inputPlatformStyle = Platform.select({ web: { outlineStyle: 'none' } as object, default: {} });
 
   return (
     <>
       <View
+        onLayout={(event) => setBatchBarHeight(event.nativeEvent.layout.height)}
         style={[
           styles.wrap,
           {
@@ -1726,11 +1738,10 @@ export function BatchBar({
                   <Row icon="maximize-2" label="자세히 보기" trailing={chevron} onPress={openDetail} />
                   {focusable.has(single.id) ? <Row icon="play" label="집중 시작" onPress={focus} /> : null}
                 </>
-              ) : (
-                <Row
-                  icon="sliders" label={`할 일 ${count}개 수정`} detail="태그 · 소요 시간 · 반복" detailBelow trailing={chevron}
-                  onPress={() => setMorePage('fields')} />
-              )}
+              ) : null}
+              <Row
+                icon="sliders" label={fieldsTitle} detail={'태그 · 소요 시간 · 반복' + (addSubtask ? ' · 하위 작업' : '')} detailBelow
+                trailing={chevron} onPress={() => setMorePage('fields')} />
               {recurringSelected.length > 0 ? (
                 <Row
                   icon="skip-forward" label="이번만 건너뛰기"
@@ -1755,14 +1766,15 @@ export function BatchBar({
             </>
           ) : (
             <>
-              <PageHead title={`할 일 ${count}개 수정`} onBack={toMain} />
-              <Row icon="tag" label="태그 수정" trailing={chevron} onPress={() => openTagsSheet(true)} />
+              <PageHead title={fieldsTitle} onBack={toMain} />
+              <Row icon="tag" label="태그 수정" detail={singleTagSummary} trailing={chevron} onPress={() => openTagsSheet(true)} />
               <Row
-                icon="clock" label="소요 시간" detail={sharedDuration ? formatDurationMinutes(sharedDuration) : undefined} trailing={chevron}
+                icon="clock" label="소요 시간" detail={sharedDuration ? formatDurationMinutes(sharedDuration) : single ? '없음' : undefined} trailing={chevron}
                 onPress={() => openDurationSheet(true)} />
               <Row
-                icon="repeat" label="반복 설정" detail={describeRecurrence(sharedRepeat.rule, sharedRepeat.mode) ?? undefined} trailing={chevron}
+                icon="repeat" label="반복 설정" detail={describeRecurrence(sharedRepeat.rule, sharedRepeat.mode) ?? (single ? '없음' : undefined)} trailing={chevron}
                 onPress={() => openRepeatSheet(true)} />
+              {addSubtask ? <Row icon="corner-down-right" label="하위 작업 추가" trailing={chevron} onPress={() => runMore('addSubtask')} /> : null}
             </>
           )}
         </ScrollView>

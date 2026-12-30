@@ -34,6 +34,7 @@ import { FAB_CLEARANCE, FAB_MARGIN, FAB_SIZE, useQuickAdd } from '@/features/qui
 import { DONE_WINDOW_LABELS, LIST_SORT_LABELS } from '@/features/settings/labels';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { SelectionBatchBar } from '@/features/tasks/BatchBar';
+import { useBatchBarSpace } from '@/features/tasks/batchBarSpace';
 import { withoutNestedSubtasks } from '@/features/tasks/dayEntries';
 import { EmptyTaskCard } from '@/features/tasks/EmptyTaskCard';
 import { LIST_COLORS, listColor, listColorEntry } from '@/features/tasks/listColors';
@@ -176,6 +177,7 @@ export default function Inbox() {
 
   // Selection belongs to this screen: Android back leaves it first, and switching tabs ends it (and brings the FAB back).
   const selection = useTaskSelection();
+  const batchBarSpace = useBatchBarSpace();
   const { selectedIds, selecting, toggle: toggleSelect, start: startSelect, clear: clearSelection } = selection;
 
   // Held rows lock the list's ScrollView while they move and scroll it near the edges (SortableList).
@@ -1104,7 +1106,7 @@ export default function Inbox() {
           onLayout={onScrollLayout}
           onContentSizeChange={onContentSizeChange}
           keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{ paddingBottom: selectedIds ? 180 : FAB_CLEARANCE, flexGrow: 1 }}
+          contentContainerStyle={{ paddingBottom: selectedIds ? batchBarSpace : FAB_CLEARANCE, flexGrow: 1 }}
           refreshControl={<RefreshControl enabled={scrollEnabled} refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} colors={[colors.accent]} />}>
           <View style={styles.cards}>
           {tasks.length === 0 && listFilter !== 'all' ? (
