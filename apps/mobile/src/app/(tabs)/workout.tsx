@@ -88,17 +88,20 @@ function Workout({ owner }: { owner: string }) {
   const book = useSyncExternalStore(subscribe, read, read);
   const [failed, fail] = useState(false);
   const [attempt, retry] = useState(0);
-  const [edit, open] = useState<Draft>();
-  const [opened, select] = useState<{ entry?: Entry; record?: SessionLog }>({});
+  const [opened, open] = useState<{ draft: Draft; record?: SessionLog }>();
+  const edit = opened?.draft;
+  // A read that ends after something else was opened or closed is dropped.
+  const turn = useRef(0);
   const [all, showAll] = useState(false);
   const journal = useMemo(() => workoutJournal(owner), [owner]);
-  const editEntry = useCallback((entry: Entry, session?: SessionLog) => {
-    select({ entry, record: session });
-    if (!entry.start) return open(openDraft(entry, false, []));
+  const editEntry = useCallback((entry: Entry, record?: SessionLog) => {
+    const at = ++turn.current;
+    if (!entry.start) return open({ draft: openDraft(entry, false, []) });
     void journal.readHistory(entry).then(resumed => {
+      if (at !== turn.current) return;
       if (resumed) showToast('작성 중이던 기록을 불러왔어요.', { why: 'unseen' });
-      open(resumed ?? openDraft(entry, false, []));
-    }).catch(error);
+      open({ draft: resumed ?? openDraft(entry, false, []), record });
+    }).catch(() => { if (at === turn.current) error(); });
   }, [journal]);
   const dayStart = usePersonalPrefs().dayStartHour;
   const today = useLogicalTodayKey(dayStart);
@@ -161,8 +164,17 @@ function Workout({ owner }: { owner: string }) {
   }, [owner]);
   const start = programs.regular;
   const free = () => start(null);
+  const shut = () => {
+    turn.current++;
+    open(undefined);
+    if (active) { showPast(false); showAll(false); }
+    else if (from === 'search') safeBack();
+  };
+  // The page stays until it is gone, and what was being written stays with it for 실행 취소.
   const remove = (entry: Entry) => {
+    const at = turn.current;
     void change(b => saveEntry(b, null, entry)).then(() => {
+      if (at === turn.current) shut();
       showToast(entry.start ? '운동 기록을 삭제했어요.' : '루틴을 삭제했어요.', {
         actionLabel: '실행 취소',
         onAction: () => { void change(b => restoreEntry(b, entry)).catch(error); },
@@ -173,7 +185,7 @@ function Workout({ owner }: { owner: string }) {
     void change(b => saveEntry(b, { ...entry, id: uid(), name: entry.name + ' 복사본' }))
       .then(() => showToast('루틴을 복제했어요.', { why: 'unseen' })).catch(error);
   };
-  const create = () => { select({}); open(openDraft(null, false, [])); };
+  const create = () => { turn.current++; open({ draft: openDraft(null, false, []) }); };
   useAddShortcut(book && !pending && !active && !edit && !sort && showRoutines ? create : undefined);
   if (!book) return <Screen><Header title="운동" />{book === null || failed ? <Card style={styles.stack}>
     <Txt accessibilityRole="alert">운동 기록을 불러오지 못했어요. 원본은 그대로 두고 있어요.</Txt>
@@ -181,18 +193,12 @@ function Workout({ owner }: { owner: string }) {
   </Card> : <Loading />}</Screen>;
   if (pending) return <Screen><Header title={programCopy.workout} /><Loading /></Screen>;
   const draft = active ?? edit;
-  const { entry, record } = opened;
   // What was deleted meanwhile can still be written on, and the log of a program stays.
-  const saved = !active && entry && !record && (entry.start ? logs : plans).some(row => row.id === entry.id);
+  const saved = !active && edit && !opened.record ? (edit.start ? logs : plans).find(row => row.id === edit.id) : undefined;
   if (draft) return <Screen>
     <WorkoutEditor key={draft.id} {...{ owner, draft, focused, plans, tips, logs, programs }}
-      manage={saved ? { name: entry.name, copy: entry.start ? undefined : () => copy(entry), remove: () => remove(entry) } : undefined}
-      record={active ? undefined : record} live={!!active} close={() => {
-        open(undefined);
-        select({});
-        if (active) { showPast(false); showAll(false); }
-        else if (from === 'search') safeBack();
-      }} />
+      manage={saved ? { name: saved.name, copy: saved.start ? undefined : () => copy(saved), remove: () => remove(saved) } : undefined}
+      record={active ? undefined : opened?.record} live={!!active} close={shut} />
     {/* The tab bar fills this for the other screens. */}
     {running && <View style={{ height: insets.bottom, backgroundColor: colors.surface }} />}
     {programs.sheets()}
@@ -219,7 +225,7 @@ function Workout({ owner }: { owner: string }) {
     <FlatList ref={scroll} data={rows} keyExtractor={entryKey} contentContainerStyle={[styles.pad, { gap: space.sm }]}
       ListHeaderComponent={<View style={styles.stack}>
       <Segmented value={past ? 'history' : 'plans'} options={[{ value: 'plans', label: programCopy.workout }, { value: 'history', label: programCopy.history }]}
-        onChange={v => showPast(v === 'history')} />
+        onChange={v => { turn.current++; showPast(v === 'history'); }} />
       {(view.protected || programs.failure || programs.detached) && <Card style={styles.stack}>
         <Txt accessibilityRole="alert" tone="muted">{programs.detached ? programCopy.recovery : programCopy.protected}</Txt>
         {programs.detached ? <Link text={programCopy.recover} run={programs.recover} /> :

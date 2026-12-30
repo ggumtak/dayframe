@@ -217,6 +217,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
     getAllKeys: async () => [...phone.disk.keys()],
     multiGet: async keys => {
       if (keys.includes(phone.failRead)) throw Error('unreadable');
+      if (phone.holdRead && keys.some(k => k.includes(phone.holdRead.key))) await phone.holdRead.read.promise;
       return keys.map(k => [k, phone.disk.get(k) ?? null]);
     },
     multiSet: async pairs => {
@@ -235,7 +236,7 @@ test('routine drafts on the phone', async t => {
   let local: typeof import('../../lib/localStore.ts');
   const phone = {
     owner: 'first' as string | null, disk: new Map<string, string>(), writes: [] as string[], fail: '', focused: true, legacy: false, pending: false,
-    failRead: '', loseReply: '', hold: undefined as { key: string; write: PromiseWithResolvers<void> } | undefined,
+    failRead: '', holdRead: undefined as { key: string; read: PromiseWithResolvers<void> } | undefined, loseReply: '', hold: undefined as { key: string; write: PromiseWithResolvers<void> } | undefined,
     keyboard: false, exits: 0, session: '', presses: [] as WorkoutPress[], answered: [] as number[],
     /** How often Android cannot say what was pressed, and whether the workout stands on two screens. */
     deaf: 0, twice: false,
@@ -343,7 +344,7 @@ test('routine drafts on the phone', async t => {
     await storage.accessWorkouts('first', b => saveEntry(b, value, source));
   });
   t.beforeEach(async () => {
-    Object.assign(phone, { owner: 'first', focused: true, fail: '', failRead: '', loseReply: '', hold: undefined,
+    Object.assign(phone, { owner: 'first', focused: true, fail: '', failRead: '', holdRead: undefined, loseReply: '', hold: undefined,
       legacy: false, pending: false, writes: [], disk: new Map(), keyboard: false, exits: 0, session: '', presses: [], answered: [], deaf: 0, twice: false, frozen: false, asked: 0, old: false, programs: false });
     await launch();
     await act(async () => {
@@ -419,19 +420,75 @@ test('routine drafts on the phone', async t => {
     }
   });
 
-  await t.test('복제 waits for unsaved changes, and 삭제 asks first', async () => {
+  await t.test('복제 copies the routine as it was saved and keeps its draft, and 삭제 asks first', async () => {
     await tap('A 수정');
     await type(name, 'changed');
-    assert.equal(get('루틴 복제').disabled, true);
-    await type(name, 'A');
-    await tap('루틴 복제');
+    await tap('저장된 루틴 복제');
     assert.deepEqual(plans().map(plan => plan.name), ['A', 'B', 'A 복사본']);
     assert.deepEqual(plans()[2].blocks, plans()[0].blocks);
+    await restart();
+    await tap('A 수정');
+    assert.equal(input(), 'changed');
+    await tap('저장된 루틴 복제');
+    assert.equal(plans().length, 4);
+    assert.equal(drafts()['routine:one'].edited.name, 'changed');
+    await tap('B 수정');
+    await tap('루틴 복제');
+    assert.equal(plans()[4].name, 'B 복사본');
     await tap('A 수정');
     await tap('루틴 삭제');
-    assert.equal(plans().length, 3);
+    assert.equal(plans().length, 5);
+    await tap([...controls].reverse().find(p => p.label === '삭제' && p.kind !== 'secondary')!.label);
+    assert.deepEqual(plans().map(plan => plan.name), ['B', 'A 복사본', 'A 복사본', 'B 복사본']);
+    get('이 초안 이어 쓰기 · changed');
+  });
+
+  const past: Entry = { ...original, id: 'then', name: 'Then', start: 1000, end: 2000 };
+  async function openPast() {
+    phone.session = past.id;
+    await restart();
+  }
+  const memo = () => get('Lift 한 줄 메모').accessibilityValue?.text;
+  await t.test('기록 삭제 leaves what was written, for 실행 취소 and when it fails', async () => {
+    const toast = await import('../../lib/toast.ts');
+    t.after(toast.registerToastHost(1));
+    await act(async () => { await storage.accessWorkouts('first', b => saveEntry(b, past)); });
+    await openPast();
+    await tap('Lift 한 줄 메모');
+    await type('Lift 한 줄 메모', 'heavy');
+    await openPast();
+    assert.equal(memo(), 'heavy');
+    phone.fail = [...phone.disk.keys()].find(k => k.startsWith(workoutPrefix('first')) && phone.disk.get(k)!.includes('Then'))!;
+    await tap('기록 삭제');
     await tap('삭제');
-    assert.deepEqual(plans().map(plan => plan.name), ['B', 'A 복사본']);
+    assert.equal(toast.getToastSnapshot().toast?.tone, 'error');
+    assert.equal(memo(), 'heavy');
+    phone.fail = '';
+    await openPast();
+    await tap('기록 삭제');
+    await tap('삭제');
+    assert.equal(history(book()).length, 0);
+    get('A 수정');
+    await act(async () => { toast.triggerActiveToastAction(); });
+    assert.deepEqual(history(book()), [past]);
+    await openPast();
+    assert.equal(memo(), 'heavy');
+  });
+
+  await t.test('a record that is read late does not open over the routine opened since', async () => {
+    await act(async () => { await storage.accessWorkouts('first', b => saveEntry(b, past)); });
+    const read = Promise.withResolvers<void>();
+    phone.holdRead = { key: '/row/' + past.id, read };
+    await openPast();
+    await tap('B 수정');
+    phone.holdRead = undefined;
+    await act(async () => read.resolve());
+    assert.equal(input(), 'B');
+    await tap('루틴 삭제');
+    get('B 루틴을 삭제할까요?');
+    await tap('삭제');
+    assert.deepEqual(plans().map(plan => plan.name), ['A']);
+    assert.deepEqual(history(book()), [past]);
   });
 
   for (const trigger of ['background', 'blur', 'reopen']) await t.test('a failed discard retries on ' + trigger, async () => {

@@ -87,7 +87,7 @@ function exerciseNames(entries: Entry[]) {
   return names;
 }
 
-/** What is done with the whole of a saved routine or record. It closes the editor first. */
+/** What is done with the whole of a saved routine or record, as it was saved. `remove` closes the editor once it is gone. */
 export type Manage = { name: string; copy?: () => void; remove: () => void; resumed?: boolean };
 
 export function Editor({ initial, running, focused, logs, plans, tips, persistTip, journal, commit, close, retry, onRoutineEdit, links,
@@ -520,8 +520,7 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
     if (router.canGoBack()) router.back();
     else router.navigate(tabBeforeWorkout());
   }
-  function cancel() { leaveFor(); }
-  function leaveFor(then?: () => void) {
+  function cancel(then?: () => void) {
     if (fresh()) void own.end((_value, where) => close(where)).then(then, () => { /* It says so. */ });
   }
   useEffect(() => {
@@ -781,7 +780,7 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
       <Txt accessible={false} aria-hidden onLayout={e => measure(e.nativeEvent.layout.height)}
         style={{ position: 'absolute', opacity: 0, lineHeight: 20 }}>가</Txt>
       {!live && <Header title={past ? '기록' : '루틴'}
-        left={<Action label="취소" icon="x" run={cancel} />}
+        left={<Action label="취소" icon="x" run={() => cancel()} />}
         right={<View style={styles.row}>
           {d.blocks.length > 1 && <Action icon="move" label="운동 순서" run={() => go('sort')} />}
           <Button style={{ paddingHorizontal: 12 }} label="저장" disabled={!valid || busy} onPress={() => save()} />
@@ -796,9 +795,9 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
           {top}
         </>}
         ListFooterComponent={live ? d.blocks.length ? tools : undefined : manage && <View style={[styles.row, { gap: space.sm }]}>
-          {manage.copy && <Button kind="secondary" label="루틴 복제" disabled={edited || busy} style={styles.fill} onPress={() => leaveFor(manage.copy)} />}
+          {manage.copy && <Button kind="secondary" label={edited ? '저장된 루틴 복제' : '루틴 복제'} disabled={busy} style={styles.fill} onPress={() => cancel(manage.copy)} />}
           <Button kind="danger" label={past ? '기록 삭제' : '루틴 삭제'} disabled={busy} style={styles.fill}
-            onPress={() => ask({ title: manage.name + (past ? ' 기록을' : ' 루틴을') + ' 삭제할까요?', run: () => leaveFor(manage.remove) })} />
+            onPress={() => ask({ title: manage.name + (past ? ' 기록을' : ' 루틴을') + ' 삭제할까요?', run: () => { if (fresh()) manage.remove(); } })} />
         </View>}
         renderItem={({ item }) => <ExerciseCard group={item} source={live ? initial.source : null} meta={meta} max={view.max} program={program} guide={guide} layout={layout} warmups={warmups}
           rest={item.some(e => expanded.has(e.id)) ? d.rest?.from : undefined}
@@ -868,7 +867,7 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
       confirm={rows => confirmBodyweight(ids => new Set([...ids, ...rows.flatMap(row => row.ids)]))}
       close={() => { if (!ending) go(); }} exited={() => { queueCorrection(jump.current); jump.current = null; }}
       jump={issue => { jump.current = issue; go(); }}
-      discard={() => { if (!busy) { go(); ask({ title: '기록을 남기지 않고 운동을 끝낼까요?', label: '기록 없이 끝내기', run: cancel }); } }} />}
+      discard={() => { if (!busy) { go(); ask({ title: '기록을 남기지 않고 운동을 끝낼까요?', label: '기록 없이 끝내기', run: () => cancel() }); } }} />}
     <ConfirmSheet visible={confirmAll} title={(spot?.exercise.name ?? '') + ' 남은 세트를 모두 완료할까요?'}
       message={confirmAll && spot ? bulkMessage(spot.exercise, warmups) : undefined}
       confirmLabel="모두 완료" confirmKind="primary" icon="check-circle" onConfirm={completeAll} onClose={() => askAll(false)} />
