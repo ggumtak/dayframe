@@ -9,20 +9,19 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { useSession } from '@/data/session';
 import { useProjects, useTags, useTasks } from '@/data/tasks';
 import { activeDrawerKey, type DrawerItem, drawerSections, type DrawerTarget, formatTagQuery } from '@/features/drawer/model';
-import { closeDrawer, useDrawerOpen } from '@/features/drawer/store';
+import { closeDrawer, isFoldOpen, setFoldOpen, useDrawerOpen } from '@/features/drawer/store';
 import { KEY_PRIORITY, matchesCombo, useKeyHandler } from '@/features/keyboard';
 import { usePreference } from '@/features/settings/accountPreferences';
-import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { useTabBarConfig } from '@/features/settings/tabBarStore';
 import { listColor } from '@/features/tasks/listColors';
 import { useProjectMetaMap } from '@/features/tasks/projectMeta';
 import { useSavedFilters } from '@/features/tasks/savedFilters';
 import { TagManageSheet } from '@/features/tasks/TagManageSheet';
 import { onBack } from '@/lib/back';
-import { useMinute } from '@/lib/clock';
 import { haptic } from '@/lib/haptics';
 import { elevation, radius, space, useMotion, useTheme } from '@/theme';
 
-import { Icon, IconButton, type IconName, Txt } from './ui';
+import { Divider, Icon, type IconName, Txt } from './ui';
 
 const MAX_WIDTH = 320;
 const OPEN_MS = 220;
@@ -32,10 +31,6 @@ const CLOSE_MS = 180;
 function go(target: DrawerTarget) {
   const at = String(Date.now());
   switch (target.kind) {
-    case 'today':
-      // The list, even when 매트릭스 (its own row below) was the last view shown there.
-      router.navigate({ pathname: '/', params: { view: 'list', at } });
-      return;
     case 'upcoming':
       router.navigate('/upcoming');
       return;
@@ -58,7 +53,8 @@ function go(target: DrawerTarget) {
 }
 
 /**
- * The left drawer (DESIGN.md → Drawer): the account, then every smart list, list, tag and saved filter one tap away.
+ * The left drawer (DESIGN.md → Drawer), for going to a list: 계정 and 설정, 검색, the lists, then what is opened less often
+ * (tags and saved filters folded). What the tab bar shows is not repeated here.
  * A JS overlay on Reanimated and gesture-handler (no native module): it slides in over a scrim from the ☰ button, and
  * closes on the scrim, a swipe to the left on the panel, Android back, Esc, and after every tap that navigates. Nothing
  * is mounted while it is closed, so it never takes a touch from the screen under it.
@@ -195,15 +191,14 @@ function DrawerContent({ onManageTags }: { onManageTags: () => void }) {
   const { data: tags } = useTags();
   const projectMeta = useProjectMetaMap();
   const savedFilters = useSavedFilters();
-  const { dayStartHour } = usePersonalPrefs();
-  const minute = useMinute();
+  const { hidden } = useTabBarConfig();
   const segments = useSegments() as readonly string[];
   const listScope = usePreference('dayframe-list-scope');
   const todayView = usePreference('dayframe-today-view');
 
   const sections = useMemo(() => drawerSections({
-    tasks: tasks ?? [], projects: projects ?? [], projectMeta, tags: tags ?? [], savedFilters, nowMs: minute * 60_000, dayStartHour,
-  }), [tasks, projects, projectMeta, tags, savedFilters, minute, dayStartHour]);
+    tasks: tasks ?? [], projects: projects ?? [], projectMeta, tags: tags ?? [], savedFilters, hiddenTabs: hidden,
+  }), [tasks, projects, projectMeta, tags, savedFilters, hidden]);
   const knownScopes = useMemo(() => ({
     projectIds: projects ? new Set(projects.map((project) => project.id)) : undefined,
     filterIds: new Set(savedFilters.map((filter) => filter.id)),
@@ -233,71 +228,105 @@ function DrawerContent({ onManageTags }: { onManageTags: () => void }) {
 
   return (
     <>
-      <View style={[styles.top, { borderBottomColor: colors.border }]}>
+      <View style={styles.top}>
         <Pressable
           accessibilityRole="button" accessibilityLabel={`계정, ${email || '계정'}`} onPress={() => push('/settings/account')}
           style={({ pressed }) => [styles.account, { opacity: pressed ? 0.6 : 1 }]}>
           <View style={[styles.avatar, { backgroundColor: colors.surfaceMuted }]}>
             <Txt variant="smallStrong">{email ? email[0].toUpperCase() : '?'}</Txt>
           </View>
-          <Txt variant="smallStrong" numberOfLines={1} style={{ flexShrink: 1 }}>{email || '계정'}</Txt>
+          <Txt variant="small" tone="muted" numberOfLines={1} style={{ flexShrink: 1 }}>{email || '계정'}</Txt>
         </Pressable>
-        <IconButton name="search" label="검색" color={colors.textMuted} onPress={() => push('/search')} />
-        <IconButton name="settings" label="설정" color={colors.textMuted} onPress={() => push('/settings')} />
+        <Pressable
+          accessibilityRole="button" accessibilityLabel="설정" onPress={() => push('/settings')}
+          style={({ pressed }) => [styles.settings, pressed && { backgroundColor: colors.surfaceMuted }]}>
+          <Icon name="settings" size={18} color={colors.textMuted} />
+          <Txt variant="smallStrong">설정</Txt>
+        </Pressable>
       </View>
+      <Pressable
+        accessibilityRole="button" accessibilityLabel="검색" onPress={() => push('/search')}
+        style={({ pressed }) => [styles.search, { backgroundColor: colors.surfaceMuted, opacity: pressed ? 0.6 : 1 }]}>
+        <Icon name="search" size={18} color={colors.textMuted} />
+        <Txt variant="body" tone="muted">검색</Txt>
+      </Pressable>
 
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        {sections.smart.map(row)}
-
-        <DrawerHeading title="목록" />
+        <View style={styles.heading}>
+          <Txt variant="eyebrow" tone="muted" accessibilityRole="header" style={{ flex: 1 }}>목록</Txt>
+          <Pressable
+            accessibilityRole="button" accessibilityLabel="새 목록 추가"
+            onPress={() => {
+              haptic.tap();
+              closeDrawer();
+              router.navigate({ pathname: '/inbox', params: { create: '1', at: String(Date.now()) } });
+            }}
+            style={({ pressed }) => [styles.headingAction, { opacity: pressed ? 0.6 : 1 }]}>
+            <Icon name="plus" size={16} color={colors.accentText} />
+            <Txt variant="smallStrong" tone="accent">새 목록</Txt>
+          </Pressable>
+        </View>
         {sections.lists.map(row)}
-        <Pressable
-          accessibilityRole="button" accessibilityLabel="새 목록 추가"
-          onPress={() => {
-            haptic.tap();
-            closeDrawer();
-            router.navigate({ pathname: '/inbox', params: { create: '1', at: String(Date.now()) } });
-          }}
-          style={({ pressed }) => [styles.row, pressed && { backgroundColor: colors.surfaceMuted }]}>
-          <Icon name="plus" size={18} color={colors.textFaint} />
-          <Txt variant="body" tone="muted" style={styles.rowLabel}>새 목록 추가</Txt>
-        </Pressable>
 
+        <Divider style={styles.divider} />
+        {sections.more.map(row)}
         {sections.tags.length ? (
-          <>
-            <DrawerHeading
-              title="태그"
-              action={(
-                <Pressable accessibilityRole="button" accessibilityLabel="태그 관리" hitSlop={8}
-                  onPress={() => {
-                    haptic.tap();
-                    onManageTags();
-                  }}
-                  style={({ pressed }) => [styles.headingAction, { opacity: pressed ? 0.6 : 1 }]}>
-                  <Txt variant="smallStrong" tone="muted">관리</Txt>
-                </Pressable>
-              )} />
+          <DrawerFold id="tags" icon="tag" title="태그" count={sections.tags.length}>
             {sections.tags.map(row)}
-          </>
-        ) : null}
-
+            <DrawerAction icon="edit-2" label="태그 관리" onPress={onManageTags} />
+          </DrawerFold>
+        ) : <DrawerAction icon="tag" label="태그 관리" strong onPress={onManageTags} />}
         {sections.filters.length ? (
-          <>
-            <DrawerHeading title="저장된 필터" />
+          <DrawerFold id="filters" icon="filter" title="저장된 필터" count={sections.filters.length} startOpen={!!active?.startsWith('filter:')}>
             {sections.filters.map(row)}
-          </>
+          </DrawerFold>
         ) : null}
       </ScrollView>
     </>
   );
 }
 
-function DrawerHeading({ title, action }: { title: string; action?: ReactNode }) {
+/** A group that waits behind its name and count. It stays as it was left until the app closes. */
+function DrawerFold({ id, icon, title, count, startOpen, children }: {
+  id: string; icon: IconName; title: string; count: number; startOpen?: boolean; children: ReactNode;
+}) {
+  const { colors } = useTheme();
+  const [open, setOpen] = useState(() => isFoldOpen(id) || !!startOpen);
   return (
-    <View style={styles.heading}>
-      <Txt variant="eyebrow" tone="muted" accessibilityRole="header" style={{ flex: 1 }}>{title}</Txt>
-      {action}
-    </View>
+    <>
+      <Pressable
+        accessibilityRole="button" accessibilityLabel={`${title} ${count}개 ${open ? '접기' : '펼치기'}`} accessibilityState={{ expanded: open }}
+        onPress={() => {
+          haptic.tap();
+          setOpen(!open);
+          setFoldOpen(id, !open);
+        }}
+        style={({ pressed }) => [styles.row, pressed && { backgroundColor: colors.surfaceMuted }]}>
+        <Icon name={icon} size={18} color={colors.textMuted} />
+        <Txt variant="body" style={styles.rowLabel}>{title}</Txt>
+        <View style={styles.foldEnd}>
+          <Txt variant="small" tone="faint" tabular>{count}</Txt>
+          <Icon name={open ? 'chevron-up' : 'chevron-down'} size={16} color={colors.textMuted} />
+        </View>
+      </Pressable>
+      {open ? <View style={styles.folded}>{children}</View> : null}
+    </>
+  );
+}
+
+function DrawerAction({ icon, label, strong, onPress }: { icon: IconName; label: string; strong?: boolean; onPress: () => void }) {
+  const { colors } = useTheme();
+  return (
+    <Pressable
+      accessibilityRole="button" accessibilityLabel={label}
+      onPress={() => {
+        haptic.tap();
+        onPress();
+      }}
+      style={({ pressed }) => [styles.row, pressed && { backgroundColor: colors.surfaceMuted }]}>
+      <Icon name={icon} size={18} color={colors.textMuted} />
+      <Txt variant="body" tone={strong ? 'default' : 'muted'} style={styles.rowLabel}>{label}</Txt>
+    </Pressable>
   );
 }
 
@@ -328,15 +357,20 @@ const styles = StyleSheet.create({
     position: 'absolute', left: 0, top: 0, bottom: 0,
     borderTopRightRadius: radius.card + 4, borderBottomRightRadius: radius.card + 4,
   },
-  top: {
-    flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 56, paddingLeft: space.md, paddingRight: space.xs,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
+  top: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 52, paddingLeft: space.md, paddingRight: space.sm },
   account: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 44, minWidth: 0 },
   avatar: { width: 32, height: 32, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
+  settings: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingHorizontal: space.sm, borderRadius: radius.sm },
+  search: {
+    flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 44, marginHorizontal: space.md, marginTop: space.xs,
+    paddingHorizontal: space.md, borderRadius: radius.md,
+  },
   scroll: { paddingVertical: space.sm, paddingHorizontal: space.sm },
-  heading: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: space.md, paddingTop: space.lg, paddingBottom: space.xs, minHeight: 36 },
-  headingAction: { paddingHorizontal: space.xs, paddingVertical: 2 },
+  heading: { flexDirection: 'row', alignItems: 'center', paddingLeft: space.md, minHeight: 44 },
+  headingAction: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 44, paddingHorizontal: space.sm },
+  divider: { marginVertical: space.sm, marginHorizontal: space.md },
+  foldEnd: { flexDirection: 'row', alignItems: 'center', gap: 2, marginLeft: -space.xs, marginRight: -space.xs },
+  folded: { paddingLeft: space.xl },
   row: {
     flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 44, paddingHorizontal: space.md, borderRadius: radius.sm,
   },
