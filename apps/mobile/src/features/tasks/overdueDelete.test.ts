@@ -577,7 +577,7 @@ type Control = {
   onPointerCancel: () => void; onPointerLeave: (event: object) => void;
   label?: string; accessibilityLabel?: string; disabled?: boolean; accessibilityState?: { checked: boolean };
 };
-const VIEWS = ['PlanDaySheetInner', 'OverdueDeleteActions', 'DeleteOverdueList'];
+const VIEWS = ['PlanDaySheetInner', 'OverdueDeleteActions', 'DeleteAll', 'Halves', 'DeleteOverdueList'];
 function controls(liveToast = false) {
   const buttons = new Map<string, Control>();
   let handler: KeyHandler;

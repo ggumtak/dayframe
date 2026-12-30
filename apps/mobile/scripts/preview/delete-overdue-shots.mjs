@@ -2,7 +2,9 @@
 //   node scripts/preview/run.mjs --shots scripts/preview/delete-overdue-shots.mjs --out <dir> [--dark]
 import assert from 'node:assert/strict';
 
+import { CHECK_ONLY_TAG } from '../../../../packages/shared/taskKind.ts';
 import { overdueDeleteCopy as copy } from '../../src/features/tasks/overdueDeleteCopy.ts';
+import { kindCopy } from '../../src/features/tasks/taskKindCopy.ts';
 import { createFixtures, MORNING, USER_ID } from './fixtures.mjs';
 import { largeText, releases, rpc } from './record-preview.mjs';
 
@@ -24,6 +26,15 @@ const mixed = db => db.tasks.push(
   row(db, 3, '참석자 적기', { parent_task_id: '00000000-0000-4000-8099-000000000001', due_at: null, completed_at: new Date(MORNING - day).toISOString() }),
   row(db, 4, PLANT, repeats),
 );
+/** One more, 간단 체크: it shows in the card of 약속 · 간단 체크, and 모두 오늘로 takes it too. */
+const elsewhere = db => {
+  mixed(db);
+  const errand = row(db, 6, '치약 사기'), tag = '00000000-0000-4000-8006-000000000097';
+  db.tasks.push(errand);
+  db.tags.push({ ...db.tags[0], id: tag, name: CHECK_ONLY_TAG });
+  db.taskTags.push({ user_id: USER_ID, tag_id: tag, task_id: errand.id });
+};
+const many = db => { for (let i = 0; i < 97; i++) db.tasks.push({ ...row(db, 1, '밀린 일 ' + (i + 1)), id: '00000000-0000-4000-8098-' + String(i).padStart(12, '0') }); };
 const ended = db => row(db, 5, ENDED, { ...repeats, recurrence_rule: 'FREQ=DAILY;UNTIL=20200101T000000Z' });
 
 const named = (page, label) => page.getByLabel(label, { exact: true }).filter({ visible: true }).last();
@@ -40,10 +51,8 @@ const later = (page, ms) => page.waitForTimeout(Math.max(0, page.tapped + ms - D
 const watch = page => { page.sent = []; page.on('request', r => { if (!['GET', 'OPTIONS'].includes(r.method()) && r.url().includes('/tasks')) page.sent.push(r.method()); }); };
 const deletes = page => page.sent.filter(method => method === 'DELETE').length;
 
-// PILL_HIT in OverdueBar.tsx: hit slop is not part of the page, so it is added here. 모두 삭제 has none.
-const HIT = { top: 10, bottom: 4, left: 4, right: 4 };
-/** The touch areas of the four, the space between them, and whether a label is cut or leaves the screen. */
-const touch = (moveLabel, spreadLabel, large, sheet = false) => async page => {
+/** The size of the four, the space between them, whether the two halves match, and whether a label is cut or leaves the screen. */
+const touch = (moveLabel, spreadLabel, large) => async page => {
   const areas = {};
   for (const [name, label] of [['모두 오늘로', moveLabel], ['여러 날로', spreadLabel], ['선택 삭제', copy.pickLabel], ['모두 삭제', /^지난 할 일 \d+개 모두 삭제$/]]) {
     if (!label) continue;
@@ -51,10 +60,9 @@ const touch = (moveLabel, spreadLabel, large, sheet = false) => async page => {
     const { r, cut } = await target.evaluate(el => {
       const b = el.getBoundingClientRect();
       return { r: { x: b.x, y: b.y, w: b.width, h: b.height },
-        cut: [el, ...el.querySelectorAll('*')].some(e => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1) };
+        cut: [el, ...el.querySelectorAll('*')].filter(e => !e.closest('[style*="height: 0"]') && getComputedStyle(e).height !== '0px').some(e => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1) };
     });
-    const slop = name === '모두 삭제' || (sheet && name === '모두 오늘로') ? { top: 0, bottom: 0, left: 0, right: 0 } : HIT;
-    areas[name] = { l: r.x - slop.left, t: r.y - slop.top, r: r.x + r.w + slop.right, b: r.y + r.h + slop.bottom };
+    areas[name] = { l: r.x, t: r.y, r: r.x + r.w, b: r.y + r.h };
     assert.equal(cut, false, name + ' is cut');
     assert.ok(r.x >= 0 && r.x + r.w <= page.viewportSize().width, name + ' leaves the screen');
   }
@@ -63,10 +71,13 @@ const touch = (moveLabel, spreadLabel, large, sheet = false) => async page => {
   const all = areas['모두 삭제'], names = Object.keys(areas);
   console.log('\n  touch', page.viewportSize().width + (large ? ' large' : ''), names.map(n => n + ' ' + size(areas[n]).join('x')).join(', '),
     '| gap to 모두 삭제:', names.slice(0, -1).map(n => n + ' ' + gap(areas[n], all)).join(', '));
-  assert.ok(size(all)[1] >= 48, 'height');
+  assert.ok(size(all)[1] >= 52, 'height');
+  const twin = areas[moveLabel ? '모두 오늘로' : '선택 삭제'];
+  assert.ok(Math.abs(size(twin)[0] - size(all)[0]) <= 1 && size(twin)[1] === size(all)[1], 'the halves differ');
   for (const name of names.slice(0, -1)) {
-    assert.ok(size(all)[0] * size(all)[1] > size(areas[name])[0] * size(areas[name])[1], name + ' is larger');
-    assert.ok(gap(areas[name], all) >= (name === '선택 삭제' ? 8 : 12), name + ' is too close: ' + gap(areas[name], all));
+    assert.ok(size(areas[name])[1] >= 44, name + ' is low');
+    assert.ok(size(all)[0] * size(all)[1] >= size(areas[name])[0] * size(areas[name])[1] * 0.96, name + ' is larger');
+    assert.ok(gap(areas[name], all) >= (areas[name] === twin ? 12 : 8), name + ' is too close: ' + gap(areas[name], all));
     for (const other of names) if (other !== name) assert.ok(gap(areas[name], areas[other]) >= 0, name + ' overlaps ' + other);
   }
 };
@@ -201,13 +212,19 @@ const list = [
   // Closing deletes nothing, and the timetable reaches both through 여러 날로 나누기.
   { name: 'od-timetable', prepare: mixed, steps: [...run(watch), { click: { label: '시간표 보기' } }, { wait: 500 }, ...run(
     page => page.getByLabel(/지난 (할 )?일 4/).filter({ visible: true }).first().click({ timeout: 4000 }), page => says(page, copy.all),
-    touch(null, null, false, true),
+    touch(null, null, false),
   ), { snap: 'plan' }, ...run(
     page => press(page, copy.pickLabel), page => says(page, copy.confirm(4)),
   ), { snap: 'pick' }, ...run(
     page => page.keyboard.press('Escape'), page => page.waitForTimeout(400), page => says(page, '여러 날로 나누기'),
     page => press(page, copy.allLabel(4)), page => says(page, copy.done(3, 1)), async page => assert.equal(deletes(page), 0),
   )] },
+  // More moves than the section shows: the button says how many before the tap.
+  { name: 'od-elsewhere', prepare: elsewhere, steps: [unfold(4), { wait: 400 }, ...run(page => says(page, '5개 모두 오늘로'),
+    touch(kindCopy.moveAll(5, 1), '여러 날로 나누기')), { snap: 'bar' }, ...run(
+    page => press(page, kindCopy.moveAll(5, 1)), page => says(page, kindCopy.moved(5)), page => shows(page, NOTES, true))] },
+  { name: 'od-many', viewport: { width: 320, height: 800 }, prepare: db => { elsewhere(db); many(db); }, steps: [unfold(101), { wait: 600 }, ...run(
+    touch(kindCopy.moveAll(102, 1), '여러 날로 나누기')), { snap: 'bar' }] },
   { name: 'od-upcoming', path: '/upcoming', prepare: mixed, steps: [...run(watch,
     touch('지난 할 일 모두 오늘로 옮기기', '지난 할 일 여러 날로 나누기')), { snap: 'bar' }, ...run(
     page => press(page, copy.pickLabel), page => says(page, copy.confirm(4)), page => page.keyboard.press('Escape'), page => page.waitForTimeout(400),
@@ -222,8 +239,9 @@ export default [
     const name = width + (large ? '-large' : '');
     return [
       { ...size, name: 'od-bar-' + name, steps: [unfold(4), { wait: 500 }, ...run(listTouch(4, large))] },
+      { ...size, name: 'od-elsewhere-' + name, prepare: elsewhere, steps: [unfold(4), { wait: 500 }, ...run(touch(kindCopy.moveAll(5, 1), '여러 날로 나누기', large))] },
       { ...size, name: 'od-sheet-' + name, steps: [unfold(4), { wait: 400 }, ...run(page => press(page, copy.pickLabel))] },
-      { ...size, name: 'od-plan-' + name, steps: [unfold(4), { wait: 400 }, ...run(page => press(page, '여러 날로 나누기'), touch(null, null, large, true))] },
+      { ...size, name: 'od-plan-' + name, steps: [unfold(4), { wait: 400 }, ...run(page => press(page, '여러 날로 나누기'), touch(null, null, large))] },
       { ...size, name: 'od-upcoming-' + name, path: '/upcoming', steps: run(touch('지난 할 일 모두 오늘로 옮기기', '지난 할 일 여러 날로 나누기', large)) },
     ];
   }),
