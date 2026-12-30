@@ -39,7 +39,6 @@ const routine = (paused, active = true) => `(() => {
 })();`;
 
 const SMALL = { width: 360, height: 760 };
-const skip = (label) => [{ hold: { label } }, { wait: 700 }, { click: { text: '건너뛰기' } }, { wait: 700 }];
 // A held list row is picked up to be moved; skipping it is a swipe action.
 const swipeSkip = (label) => [{ drag: { label: label + ' 자세히 보기', dx: -200, release: true } }, { wait: 500 },
   // Every row keeps its own hidden action; the habit is the last one.
@@ -61,7 +60,6 @@ export default [
   { name: 'today-list-360', path: '/', storage: storage(), viewport: SMALL, initScript: routine(true) },
   { name: 'today-list-360-skipped', path: '/', storage: storage(), viewport: SMALL, steps: [{ scroll: 600 }, { wait: 300 }, ...swipeSkip('이불 빨래')] },
   { name: 'today-circles', path: '/', storage: storage({}, JSON.stringify({ todayHabitsPosition: 'top' })) },
-  { name: 'today-circles-skipped', path: '/', storage: storage({}, JSON.stringify({ todayHabitsPosition: 'top' })), steps: skip('명상 10분 기록') },
   { name: 'habits-skipped', path: '/habits', storage: storage(), steps: [{ scroll: 900 }, { wait: 300 }],
     prepare: db => { db.habitLogs.push({ user_id: USER_ID, habit_id: ids.weeklyHabit, log_date: today.toString(), status: 'skipped', count: 0, created_at: new Date().toISOString() }); } },
   // Holding the check button opens its menu; the row is picked up from anywhere else on it.
