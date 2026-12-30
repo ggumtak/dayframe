@@ -60,6 +60,8 @@ const roomy = selector => ({ measure: async page => {
 } });
 const small = { viewport: { width: 320, height: 640 }, deviceScaleFactor: 2, initScript: rpc + releases + largeText };
 
+const when = { measure: page => page.locator('[aria-label^="일정 "][aria-label$=" 바꾸기"]').click() };
+
 const add = [
   { name: 'ac-rest', steps: [open, { wait: 300 }, { measure: sheet(6) }] },
   { name: 'ac-typed', steps: [open, type(TYPED), { wait: 300 }, { measure: sheet(11) }] },
@@ -71,12 +73,20 @@ const add = [
     ...run(page => there(page, '시간, 오후 5:30')), click('시간 없음'), ...run(holds('치과')),
     click('소요 시간, 없음'), { wait: 200 }, { snap: 'duration' }, click('30분'), click('반복, 없음'), { wait: 200 }, { snap: 'repeat' }, click('매주'),
     ...run(page => there(page, '소요 시간, 30분')), { press: 'Escape' }, ...run(page => there(page, '소요 시간 지우기', '반복 지우기'))] },
-  // A typed time goes along to the next setting; one that cannot be read stays where it was typed.
+  // A typed time goes along to the next setting; one that cannot be read stays where it was typed. Closing 일정 drops it.
   { name: 'ac-time-carry', steps: [open, type('치과'), click('오늘 일정 바꾸기'), click('시간, 없음'), type('17:30', '시간 직접 입력'), click('소요 시간, 없음'),
     ...run(page => there(page, '시간, 오후 5:30', '소요 시간 없음')), click('30분'), click('시간, 오후 5:30'), type('엉뚱', '시간 직접 입력'), click('반복, 없음'),
-    ...run(page => there(page, '시간 직접 입력'), page => gone(page, '반복 없음')), type('18:20', '시간 직접 입력'), { measure: page => page.locator('[aria-label^="일정 "][aria-label$=" 바꾸기"]').click() },
+    ...run(page => there(page, '시간 직접 입력'), page => gone(page, '반복 없음')), type('18:20', '시간 직접 입력'), when,
     // Today or tomorrow, by the clock of the machine.
-    ...run(page => page.locator('[aria-label^="일정 "][aria-label$=" 오후 6:20 바꾸기"]').waitFor({ timeout: 3000 }), page => gone(page, '시간 직접 입력'))] },
+    ...run(page => page.locator('[aria-label^="일정 "][aria-label$=" 오후 5:30 바꾸기"]').waitFor({ timeout: 3000 }), page => gone(page, '시간 직접 입력'))] },
+  // A range is one word in the title: closing leaves it alone, and moving it keeps its length.
+  { name: 'ac-time-range', steps: [open, type('내일 회의 14:00-15:00'), when, click('시간, 오후 2:00'), type('17:30', '시간 직접 입력'), when, ...run(holds('내일 회의 14:00-15:00')),
+    when, click('시간, 오후 2:00'), type('17:30', '시간 직접 입력'), click('시간, 오후 2:00'), ...run(holds('내일 회의 14:00-15:00')),
+    click('시간, 오후 2:00'), type('17:30', '시간 직접 입력'), click('소요 시간, 1시간'), ...run(page => there(page, '시간, 오후 5:30', '소요 시간, 1시간')), { snap: 'moved' },
+    when, ...run(page => there(page, '일정 내일 오후 5:30 바꾸기', '소요 시간 지우기'))] },
+  // With recognition off a typed time never turns it on by itself.
+  { name: 'ac-plain-time', steps: [open, type('내일 회의'), ...plain, click('오늘 일정 바꾸기'), click('시간, 없음'), type('17:30', '시간 직접 입력'), click('오늘 일정 바꾸기'), asWritten, ...run(holds('내일 회의')),
+    ...['소요 시간, 없음', '반복, 없음'].flatMap(part => [click('오늘 일정 바꾸기'), click('시간, 없음'), type('17:30', '시간 직접 입력'), click(part), asWritten, ...run(holds('내일 회의')), click('오늘 일정 바꾸기')])] },
   // With recognition off, clearing a default never reads the title again.
   { name: 'ac-plain-undated', steps: [open, type('내일 회의'), ...plain, asWritten, click('오늘 일정 바꾸기'), { wait: 200 }, click('시간, 없음'), click('시간 없음'), asWritten,
     click('소요 시간, 없음'), click('소요 시간 없음'), click('반복, 없음'), click('반복 없음'), asWritten, click('반복, 없음'), click('날짜 없음'), asWritten,
@@ -105,6 +115,9 @@ const add = [
   { name: 'ac-many', steps: [open, type('우유\n계란\n내일 빵'), { wait: 300 }, { snap: 'open' }, click('오늘 일정 바꾸기'), { expectText: '날짜 없는 할 일 2개에 적용' }] },
   { name: 'ac-parent', path: '/', steps: [{ press: 'ArrowDown' }, { press: 'Shift+S' }, { wait: 600 }, ...run(page => gone(page, '목록 선택')), { snap: 'open' },
     type('색 고르기'), more, { wait: 300 }, ...run(page => gone(page, '먼저 끝낼 일', `${copy.ways}, ${copy.waysInside}`))] },
+  // A subtask has no 목록 half, so a list read from its words is cleared by its own chip.
+  { name: 'ac-parent-list', steps: [{ press: 'ArrowDown' }, { press: 'Shift+S' }, { wait: 600 }, type('회의 #업무'), { wait: 300 }, { snap: 'open' }, click('목록 지우기'),
+    ...run(holds('회의'), page => gone(page, '목록 지우기'))] },
   // The keyboard takes the lower part: the sheet shrinks into what is left, with the button in sight.
   { name: 'ac-keyboard', steps: [open, type(TYPED), { viewport: { width: 360, height: 430 } }, { wait: 300 }, { measure: async page => {
     const { y, height } = await seen(page, '할 일 추가').boundingBox();
@@ -132,9 +145,15 @@ const search = [
     // The found words are drawn on their own, so the title is not one text.
     ...run(page => page.locator('body').innerText().then(text => assert.ok(text.replace(/\s/g, '').includes('분기보고서초안제출'))))] },
   { name: 'ac-search-save', steps: [type('보고서', WORDS), click(FILTERS), { wait: 500 }, { click: { text: '필터 저장' } }, { wait: 700 }, { expectText: '목록 탭에 고정' }] },
-  // A saved filter is another search: nothing picked in the last one stays picked out of sight.
+  // Nothing picked is left in sight: picking is over.
   { name: 'ac-search-picked', steps: [type('우유', WORDS), click('할 일 여러 개 선택'), { click: { text: '모두 선택' } }, click(FILTERS), { wait: 500 }, { click: { text: '저장됨' } },
     { click: { text: '가장 중요한 일' } }, { wait: 600 }, ...run(page => there(page, '할 일 여러 개 선택'))] },
+  // Selected is what is selected and shown: a list, a word or a ready filter takes the rest out for good.
+  { name: 'ac-search-shown', steps: [type('초안', WORDS), click('할 일 여러 개 선택'), { click: { text: '모두 선택' } }, { expectText: '2개 선택됨' }, click(FILTERS), { wait: 500 }, { click: { label: '목록' } }, click('업무 5'),
+    { wait: 600 }, { expectText: '1개 선택됨' }, { snap: 'list' }, type('초안', WORDS), { wait: 500 }, { expectText: '1개 선택됨' }, { click: { text: '모두 선택' } }, { expectText: '2개 선택됨' }, type('블로그', WORDS), { wait: 500 }, { expectText: '1개 선택됨' },
+    click(FILTERS), { wait: 500 }, click('조건'), click('지난 일 2'), { wait: 600 }, click('지난 일 필터 해제'), { wait: 500 }, ...run(page => there(page, '할 일 여러 개 선택'))] },
+  { name: 'ac-search-shown-done', steps: [type('택배', WORDS), { click: { text: '완료 포함' } }, { wait: 300 }, click('완료 기록 여러 개 선택'), click('모두 선택'), ...run(page => there(page, '선택한 완료 기록 1개 삭제')),
+    type('회의실', WORDS), { wait: 500 }, ...run(page => there(page, '완료 기록 여러 개 선택')), type('택배', WORDS), { wait: 500 }, ...run(page => there(page, '완료 기록 여러 개 선택'))] },
   { name: 'ac-search-tag', steps: [{ click: { text: FILTERS } }, { wait: 500 }, { click: { label: '태그' } }, { wait: 300 }, { hold: { label: '@전화 태그 검색' } }, { wait: 800 }] },
   { name: 'ac-search-q', path: '/search?q=' + encodeURIComponent('@전화'), steps: [{ wait: 400 }, ...run(page => page.getByRole('textbox', { name: WORDS }).inputValue().then(text => assert.equal(text, '@전화')))] },
   { name: 'ac-search-320', ...small, steps: [twice, { wait: 500 }] },

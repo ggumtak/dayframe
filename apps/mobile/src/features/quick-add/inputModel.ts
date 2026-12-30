@@ -1,7 +1,7 @@
 import type { TaskReminder } from '../reminders/lead.ts';
 import { analyzeTask, type ParsedTask, type TaskAnalysis, type TaskToken } from '../../lib/shared.ts';
 import { shiftLiterals, updateBatch } from './shownDay.ts';
-import { parseChecklistEntries } from './suggest.ts';
+import { applyScheduleWord, parseChecklistEntries } from './suggest.ts';
 
 /**
  * The quick-add field: what is typed, and the words the user chose to keep in the title.
@@ -81,6 +81,18 @@ export function editAnalysisLine(
   if (!next.trim()) return resetInput(next);
   const literalTokens = shiftLiterals(text, next, state.literalTokens);
   return { text: next, literalTokens: literalTokens.length ? literalTokens : NO_LITERALS };
+}
+
+/** A new start time for a line. A range (`14:00-15:00`) is one word, so its length is written out beside the new time. */
+export function moveTime(line: string, time: string, tokens: TaskToken[]): string {
+  const old = tokens.find((token) => token.kind === 'time');
+  let length: number | null | undefined;
+  if (old && !tokens.some((token) => token.kind === 'duration')) try {
+    length = analyzeTask({ text: old.text, timezone: 'UTC' }, { draft: true }).task.duration_minutes;
+  } catch {
+    // Not a time on its own: there is no length to keep.
+  }
+  return applyScheduleWord(line, length ? `${time} ${length}분간` : time, 'time', tokens);
 }
 
 export interface ExplicitChoices {

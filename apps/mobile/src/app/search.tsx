@@ -1,6 +1,6 @@
 import { onRecordChange, recordStorage } from '@/features/sync/storage';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { memo, useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Platform, Pressable, ScrollView as PlainScroll, type ScrollViewInstance, StyleSheet, TextInput,
   type TextInputInstance, View,
@@ -34,6 +34,7 @@ import { TagManageSheet } from '@/features/tasks/TagManageSheet';
 import { CompletedInspectSheet } from '@/features/tasks/CompletedInspectSheet';
 import { type CompletedEntry, completedEntryKey, CompletedTaskRow, useCompletedEntryActions } from '@/features/tasks/CompletedTaskRow';
 import { ROWS_SHOWN, type TaskListModel, TaskListSheets, TaskRows, useTaskListModel, useTaskRowRenderers } from '@/features/tasks/TaskList';
+import { keepShown } from '@/features/tasks/batchUndo';
 import { TaskSelectionContext, useTaskSelection } from '@/features/tasks/useTaskSelection';
 import { onBack } from '@/lib/back';
 import { useLogicalTodayKey } from '@/lib/clock';
@@ -417,6 +418,13 @@ export default function Search() {
     () => doneSelectedEntries.filter((entry) => !entry.isRecurring),
     [doneSelectedEntries],
   );
+  // Whatever changed the results, a task out of sight is never one the bar changes or deletes.
+  const keepSelected = rawSelection.keep;
+  useLayoutEffect(() => {
+    keepSelected(results);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- a no-op unless something selected left the results
+    setDoneSelectedKeys((prev) => keepShown(prev, completedEntries.map((entry) => entry.key)));
+  }, [keepSelected, results, completedEntries]);
   const allDoneSelected = doneSelecting && doneSelectedEntries.length === completedEntries.length;
 
   useFocusEffect(useCallback(() => {
@@ -588,8 +596,6 @@ export default function Search() {
     saved: savedFilters.map((filter) => ({
       key: filter.id, label: filter.name, icon: savedFilterIcon(filter.icon), onPress: () => {
         setFiltering(false);
-        // It replaces the whole search: a task picked before could be out of sight and still be changed.
-        openSelection.clear();
         applySavedFilter(filter);
       },
     })),

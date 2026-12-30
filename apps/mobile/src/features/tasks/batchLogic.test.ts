@@ -4,7 +4,7 @@ import { test } from 'node:test';
 
 import type { Task } from '../../lib/shared.ts';
 import {
-  changesAny, deletePlan, isStartRelease, resolveSelected, snapshotFields, START_TAP_GUARD_MS, toggleSelectAll, toggleSelected,
+  changesAny, deletePlan, isStartRelease, keepShown, resolveSelected, snapshotFields, START_TAP_GUARD_MS, toggleSelectAll, toggleSelected,
 } from './batchUndo.ts';
 import { batchGroupTargets } from './batchGroup.ts';
 import { completedDeletePlan, completedDeleteMessage, completedEntryKey } from './completedEntries.ts';
@@ -67,6 +67,17 @@ test('selection toggles one id and select-all flips between all and none', () =>
   // Something selected outside the view does not count as "all".
   assert.deepEqual([...toggleSelectAll(new Set(['x']), ['a'])], ['a']);
   assert.deepEqual([...toggleSelectAll(new Set(), [])], []);
+});
+
+test('what leaves the list leaves the selection, for good', () => {
+  assert.deepEqual([...keepShown(new Set(['a', 'b']), ['b', 'c'])!], ['b']);
+  assert.equal(keepShown(new Set(['a']), ['b']), null);
+  assert.equal(keepShown(keepShown(new Set(['a']), []), ['a', 'b']), null);
+  // Nothing left the list: the same set, so nothing draws again. Selecting nothing yet stays that.
+  const all = new Set(['a']), none = new Set<string>();
+  assert.equal(keepShown(all, ['b', 'a']), all);
+  assert.equal(keepShown(none, ['a']), none);
+  assert.equal(keepShown(null, ['a']), null);
 });
 
 test('the release of the long press that started selection does not deselect the task', () => {
