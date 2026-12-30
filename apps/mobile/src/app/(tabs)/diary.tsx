@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { type FlatList, type ScrollViewInstance, StyleSheet, View } from 'react-native';
 
 import { ConfirmSheet } from '@/components/ConfirmSheet';
+import { MenuTile, MenuTiles } from '@/components/MenuParts';
 import { Divider, Header, IconButton, Loading, Row, safeBack, Screen, Segmented, Sheet } from '@/components/ui';
 import { useSession } from '@/data/session';
 import { BucketListBody } from '@/features/bucket/BucketList';
@@ -380,7 +381,6 @@ export default function DiaryTab() {
           onCalendarOpenChange={setCalendarOpen}
           searchOpen={searchOpen}
           onSearchOpenChange={setSearchOpen}
-          onHandoff={openHandoff}
           listRef={thoughtListRef}
           actionsRef={thoughtActionsRef}
         />
@@ -414,22 +414,31 @@ export default function DiaryTab() {
       )}
 
       {/* Header "더 보기" Sheet */}
-      <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)} title={TAB_LABELS.diary}>
+      <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)} title={activeSection === 'thought' ? undefined : TAB_LABELS.diary}>
         {menuOpen ? (
           activeSection === 'thought' ? (
             <>
-              <Row icon="feather" label="AI 주제 받기" onPress={() => {
-                setMenuOpen(false);
-                thoughtActionsRef.current?.openPrompt();
-              }} />
-              <Row icon="settings" label="설정" onPress={() => {
-                setMenuOpen(false);
-                router.push('/settings');
-              }} />
+              <View style={styles.menuTiles}>
+                <MenuTiles>
+                  <MenuTile icon="search" label="일기 검색" onPress={() => {
+                    setMenuOpen(false);
+                    setSearchOpen(true);
+                  }} />
+                  <MenuTile icon="feather" label="AI 주제 받기" onPress={() => {
+                    setMenuOpen(false);
+                    thoughtActionsRef.current?.openPrompt();
+                  }} />
+                  <MenuTile icon="book-open" label="AI랑 읽기" onPress={() => {
+                    setMenuOpen(false);
+                    openHandoff();
+                  }} />
+                </MenuTiles>
+              </View>
               {hasCurrentDiary ? (
                 <Row
                   icon="copy"
                   label="본문 복사"
+                  detail={`${(diaryMap[targetDiaryDateIso]?.content.length ?? 0).toLocaleString('en-US')}자`}
                   onPress={() => {
                     setMenuOpen(false);
                     thoughtActionsRef.current?.flush();
@@ -438,6 +447,10 @@ export default function DiaryTab() {
                   }}
                 />
               ) : null}
+              <Row icon="settings" label="설정" onPress={() => {
+                setMenuOpen(false);
+                router.push('/settings');
+              }} />
               {hasCurrentDiaryEntry ? (
                 <>
                   <Divider />
@@ -537,6 +550,7 @@ export default function DiaryTab() {
 
 const styles = StyleSheet.create({
   headerActions: { flexDirection: 'row', alignItems: 'center' },
+  menuTiles: { marginBottom: space.sm },
   segWrap: {
     paddingHorizontal: space.lg,
     paddingBottom: space.xs,

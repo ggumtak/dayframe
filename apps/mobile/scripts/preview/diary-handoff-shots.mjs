@@ -1,4 +1,4 @@
-// AI랑 읽기: the pill on the 관찰일기 tool row and its sheet, 320/360/390 dp, normal and 1.3x text. Invented sample text only.
+// AI랑 읽기: its place in ⋯ of 관찰일기, its sheet, and the date row above the page, 320/360/390 dp, normal and 1.3x text. Invented sample text only.
 //   node scripts/preview/run.mjs --shots scripts/preview/diary-handoff-shots.mjs --out <dir> [--dark]
 import assert from 'node:assert/strict';
 
@@ -25,16 +25,16 @@ const storage = (days = sample, from = back(2)) => ({
 const size = (width, height = 760) => ({ viewport: { width, height } });
 const text13 = largeText.replaceAll('2 * px', '1.3 * px').replaceAll('2 * h', '1.3 * h').replaceAll('2 * size', '1.3 * size').replaceAll('2 * height', '1.3 * height');
 const base = { path: '/diary?section=thought', storage: storage(), initScript: rpc + releases };
-const open = [{ click: { label: 'AI랑 읽기' } }, { wait: 300 }];
+const open = [{ click: { label: '더 보기' } }, { wait: 300 }, { click: { label: 'AI랑 읽기' } }, { wait: 500 }];
 
-/** Logs the tool row's parts and whether the date and search stayed on the pill's line. */
+/** The date and 하루 돌아보기 stay inside the page, and beside each other where there is room. */
 const row = (oneLine) => ({ measure: async page => {
   const box = async label => page.locator(`[aria-label${label}]`).filter({ visible: true }).first().boundingBox();
-  const pill = await box('="AI랑 읽기"'), date = await box('$=" 날짜 선택"'), find = await box('="일기 검색"'), review = await box('="하루 돌아보기"');
-  const sameLine = Math.abs(pill.y + pill.height / 2 - find.y - find.height / 2) < 12;
-  console.log(JSON.stringify({ width: page.viewportSize().width, review: review?.width, pillEnd: pill.x + pill.width, dateStart: date.x, sameLine }));
-  assert.ok(find.x + find.width <= page.viewportSize().width);
-  if (oneLine) assert.ok(sameLine, 'date and search moved to a second line');
+  const date = await box('$=" 날짜 선택"'), review = await box('="하루 돌아보기"');
+  const sameLine = Math.abs(date.y + date.height / 2 - review.y - review.height / 2) < 12;
+  console.log(JSON.stringify({ width: page.viewportSize().width, dateEnd: date.x + date.width, review: review.x, sameLine }));
+  assert.ok(Math.max(date.x + date.width, review.x + review.width) <= page.viewportSize().width);
+  if (oneLine) assert.ok(sameLine, 'the date and 하루 돌아보기 are on two lines');
 } });
 const catchFile = `(() => {
   const make = URL.createObjectURL.bind(URL);
@@ -43,11 +43,11 @@ const catchFile = `(() => {
 })();`;
 
 export default [
-  { ...base, ...size(320), name: 'handoff-row-320', steps: [row(false)] },
+  { ...base, ...size(320), name: 'handoff-row-320', steps: [row(true)] },
   { ...base, ...size(360), name: 'handoff-row-360', steps: [row(true)] },
   { ...base, ...size(390), name: 'handoff-row-390', steps: [row(true)] },
   ...[320, 360, 390].map(width => ({ ...base, ...size(width), name: 'handoff-row-past-' + width,
-    path: '/diary?section=thought&date=' + back(1) + '&at=1', steps: [row(width === 360 || width === 390)] })),
+    path: '/diary?section=thought&date=' + back(1) + '&at=1', steps: [row(true)] })),
   ...[320, 360, 390].map(width => ({ ...base, ...size(width), name: `handoff-row-past-${width}-large`, initScript: base.initScript + text13,
     path: '/diary?section=thought&date=' + back(1) + '&at=1', steps: [row(false)] })),
   { ...base, ...size(360), name: 'handoff-sheet', steps: [...open, { expectText: '우정잉 일기 기록은 포함되지 않아요.' }] },

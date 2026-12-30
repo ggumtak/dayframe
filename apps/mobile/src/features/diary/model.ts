@@ -159,6 +159,55 @@ export function buildChronologicalDiaryDates(bottomDate: Temporal.PlainDate, cou
   return dates;
 }
 
+export interface EmptyDayRun {
+  dates: string[];
+  from: string;
+  to: string;
+}
+
+/**
+ * Two or more days in a row that `keep` does not name become one line in the feed. The latest day of such a run holds the
+ * run, the days before it hold null (nothing is drawn there); days that are not in the map are drawn as ever.
+ */
+export function foldEmptyDays(dates: readonly string[], keep: (iso: string) => boolean): Map<string, EmptyDayRun | null> {
+  const folded = new Map<string, EmptyDayRun | null>();
+  let run: string[] = [];
+  const close = () => {
+    if (run.length > 1) {
+      for (const iso of run) folded.set(iso, null);
+      folded.set(run[run.length - 1], { dates: run, from: run[0], to: run[run.length - 1] });
+    }
+    run = [];
+  };
+  for (const iso of dates) {
+    if (keep(iso)) close();
+    else run.push(iso);
+  }
+  close();
+  return folded;
+}
+
+/** The days of a folded run in words: "12월 24일~28일", "11월 28일~12월 3일". */
+export function formatDaySpan(fromIso: string, toIso: string, today: Temporal.PlainDate): string {
+  const from = Temporal.PlainDate.from(fromIso), to = Temporal.PlainDate.from(toIso);
+  const end = from.year === to.year && from.month === to.month ? `${to.day}일` : formatDiaryDay(to, today, false);
+  return `${formatDiaryDay(from, today, false)}~${end}`;
+}
+
+/**
+ * How many days to show after one more step back: at least a page, and on to the next older day with writing (`dates`)
+ * while that is within `reach`, so a step back over empty weeks still ends at something to read.
+ */
+export function olderDaysToShow(
+  bottom: Temporal.PlainDate, loadedDays: number, dates: Iterable<string>, pageSize: number, reach: number, max: number,
+): number {
+  const oldest = bottom.subtract({ days: loadedDays - 1 }).toString();
+  let next = '';
+  for (const iso of dates) if (iso < oldest && iso > next) next = iso;
+  const written = next ? daysBetweenDates(bottom, Temporal.PlainDate.from(next)) + 1 : 0;
+  return Math.min(max, Math.max(loadedDays + pageSize, written <= loadedDays + reach ? written : 0));
+}
+
 /** Signed day difference `later - earlier` (positive when `earlier` is before `later`). */
 export function daysBetweenDates(later: Temporal.PlainDate, earlier: Temporal.PlainDate): number {
   return earlier.until(later, { largestUnit: 'day' }).days;

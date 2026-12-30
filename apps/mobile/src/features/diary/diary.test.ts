@@ -10,6 +10,9 @@ import {
   applyDiaryQuickInsert,
   applyOrganizedWeek,
   buildChronologicalDiaryDates,
+  foldEmptyDays,
+  formatDaySpan,
+  olderDaysToShow,
   buildReviewWeekOptions,
   buildSaturdayReviewCopyText,
   CARET_COMFORT_LINE,
@@ -768,6 +771,30 @@ test('the Android editor is always taller than its text, so a new line fits befo
   // The old layout kept the room as bottom padding: from the 11th line on, the next one never fit.
   const oldInner = (lines: number) => Math.max(base, lines * DIARY_EDITOR_LINE_HEIGHT + paddings + room) - paddings - room;
   assert.ok(12 * DIARY_EDITOR_LINE_HEIGHT > oldInner(11));
+});
+
+test('days in a row without writing are one line, held by the latest of them', () => {
+  const dates = buildChronologicalDiaryDates(Temporal.PlainDate.from('2026-12-30'), 7);
+  const folded = foldEmptyDays(dates, iso => ['2026-12-27', '2026-12-30'].includes(iso));
+  assert.deepEqual([...folded.keys()], ['2026-12-24', '2026-12-25', '2026-12-26', '2026-12-28', '2026-12-29']);
+  assert.equal(folded.get('2026-12-24'), null);
+  assert.deepEqual(folded.get('2026-12-26'), { dates: ['2026-12-24', '2026-12-25', '2026-12-26'], from: '2026-12-24', to: '2026-12-26' });
+  // One empty day alone stays a day one can write in.
+  assert.equal(foldEmptyDays(dates, iso => iso !== '2026-12-26').size, 0);
+  const today = Temporal.PlainDate.from('2026-12-30');
+  assert.equal(formatDaySpan('2026-12-24', '2026-12-26', today), '12월 24일~26일');
+  assert.equal(formatDaySpan('2026-11-28', '2026-12-03', today), '11월 28일~12월 3일');
+  assert.equal(formatDaySpan('2025-12-30', '2026-01-02', today), '2025년 12월 30일~1월 2일');
+});
+
+test('a step back over empty weeks ends at the next day with writing', () => {
+  const bottom = Temporal.PlainDate.from('2026-12-30');
+  const step = (dates: string[], loaded = 7) => olderDaysToShow(bottom, loaded, dates, 14, 60, 3650);
+  assert.equal(step([]), 21, 'a page');
+  assert.equal(step(['2026-12-20']), 21, 'already within the page');
+  assert.equal(step(['2026-11-15', '2026-10-01', '2026-12-29']), 46, 'on to 11월 15일');
+  assert.equal(step(['2026-01-01']), 21, 'too far for one step');
+  assert.equal(step([], 3645), 3650);
 });
 
 test('a comfort scroll that is still running is not started over', () => {
