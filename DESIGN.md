@@ -178,7 +178,8 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   종료 lists checked sets missing reps and unchecked sets per exercise. Tap a row to correct it or use
   이대로 저장 to keep the log as entered. An empty weight is saved as 맨몸, so the same sheet asks once about finished sets that have none, by exercise:
   one key answers for all, one goes to the first of them. It never asks about warm-ups, sets in seconds, or an exercise that was 맨몸 last time
-  (`bodyweight.ts`), and saving works without an answer.
+  (`bodyweight.ts`), and saving works without an answer. The keys under the list never move and take every press; only what the
+  answer moves inside the list ignores a press within 400 ms of it.
   The number pad takes the action bar's place
   while editing. 다음 changes fields. On the last field of an open set the same key says 세트 완료 and does what its box does;
   it stays dim until a count is typed. Rest keeps counting after the alert.

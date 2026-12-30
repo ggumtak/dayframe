@@ -162,6 +162,21 @@ shot('ask-yes', [...open, check(async page => {
   await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2);
 }), wait(700), gone(ask), check(page => page.getByLabel('기록만 저장', { exact: true }).waitFor({ timeout: 2000 })), snap('answered'),
   check(page => page.getByLabel('기록만 저장', { exact: true }).dblclick()), weights(none), tabs(true)], small);
+// One press on 기록만 저장 is enough, however soon after the answer: the button is where it was, and nothing is saved twice.
+const soon = twice => check(async page => {
+  const button = name => page.getByLabel(name, { exact: true }).last(), middle = b => [b.x + b.width / 2, b.y + b.height / 2];
+  const before = await button('이대로 저장').boundingBox(), answer = await button(yes).boundingBox();
+  await page.mouse.click(...middle(answer));
+  await button('기록만 저장').waitFor({ timeout: 2000 });
+  const after = await button('기록만 저장').boundingBox();
+  assert.ok(Math.abs(before.y - after.y) < 1 && Math.abs(before.height - after.height) < 1, JSON.stringify({ before, after }));
+  assert.ok(answer.y + answer.height <= after.y, 'the answer stood on the button');
+  await page.mouse.click(...middle(before), { clickCount: twice ? 2 : 1 });
+});
+for (const [name, size] of Object.entries({ 360: { width: 360, height: 780 }, 320: { width: 320, height: 640 }, '320L': { width: 320, height: 690, large: true },
+  '360L': { width: 360, height: 780, large: true }, tablet: { width: 834, height: 1112 }, land: { width: 780, height: 360 } }))
+  shot('ask-soon-' + name, [...open, soon(), weights(none), tabs(true)], { ...size, storage: doubt });
+shot('ask-soon-twice', [...open, soon(true), weights(none), tabs(true)], small);
 shot('ask-fill', [...open, tap(fill), wait(700), check(async page => {
   const kg = n => page.getByLabel('종이학 날리기 ' + n + '세트 무게 kg', { exact: true });
   await kg(1).fill('22.5');
