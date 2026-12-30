@@ -32,3 +32,29 @@ export function weekRangeLabel(days: readonly Temporal.PlainDate[], today: Tempo
   const lastYear = last.year !== first.year ? `${last.year}년 ` : '';
   return `${year}${first.month}월 ${first.day}일 ~ ${lastYear}${last.month}월 ${last.day}일`;
 }
+
+/**
+ * The day 월 lists: the one the person chose, else today, else in another month the one it opened on. Null lists the
+ * month. Only `chosen` is a place to add or paste to: a day that merely shows itself is not a date anyone asked for.
+ */
+export function monthDayShown({ all, chosen, opened, month, today }: {
+  all: boolean; chosen: string | null; opened: string | null; month: string; today: string;
+}): string | null {
+  if (all) return null;
+  return chosen ?? (today.startsWith(month) ? today : opened?.startsWith(month) ? opened : null);
+}
+
+/** Whether an open task is selected that the list does not show, itself or under its parent. */
+export function selectedOutOfSight<T extends { id: string; parent_task_id: string | null }>(
+  selected: ReadonlySet<string> | null, visible: readonly T[], byId: ReadonlyMap<string, T>,
+): boolean {
+  if (!selected?.size) return false;
+  const shown = new Set(visible.map((task) => task.id));
+  for (const id of selected) {
+    let task = byId.get(id);
+    if (!task) continue;
+    while (task && !shown.has(task.id)) task = task.parent_task_id ? byId.get(task.parent_task_id) : undefined;
+    if (!task) return true;
+  }
+  return false;
+}

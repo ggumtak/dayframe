@@ -42,6 +42,44 @@ const whole = async (page, names) => {
   return all;
 };
 
+/** A phone at 200%: the letters are drawn twice as large, and the app is told so (react-native-web always says 1). */
+const twice = { measure: async page => {
+  await page.route(/\/_expo\/static\/js\/.*\.js/, async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, body: (await response.text()).replaceAll('fontScale:1', 'fontScale:2') });
+  });
+  await page.reload();
+  await page.waitForTimeout(1500);
+} };
+const apart = async (page, today, name) => {
+  const button = await seen(page, today).boundingBox(), range = await text(page, name).boundingBox();
+  assert.ok(button.y >= range.y + range.height - 1 || button.x >= range.x + range.width, JSON.stringify([button, range]));
+};
+
+/** The database behind the page: what was really saved. */
+let db;
+const keep = { prepare: data => { db = data; } };
+const none = data => { db = data; data.me.new_task_date = 'none'; };
+const add = (title, due) => async page => {
+  await press(page, '할 일 빠른 추가');
+  await page.getByRole('textbox').filter({ visible: true }).last().fill(title);
+  await press(page, '할 일 추가');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(500);
+  const saved = db.tasks.find(task => task.title === title);
+  assert.ok(saved, 'not saved');
+  assert.equal(saved.due_at && new Date(Date.parse(saved.due_at) + 9 * 3_600_000).toISOString().slice(0, 10), due);
+};
+const FAR = '모임 장소 예약';
+const far = data => { db = data; data.tasks.push({ ...data.tasks[0], id: '00000000-0000-4000-8098-000000000001', title: FAR, notes: null, project_id: null,
+  section_id: null, due_at: new Date(MORNING + 12 * day).toISOString() }); };
+const hold = async (page, title) => {
+  await page.getByText(title).filter({ visible: true }).first().click({ delay: 700 });
+  await says(page, '1개 선택됨');
+};
+const free = async page => { await page.waitForTimeout(500); assert.equal(await page.getByText(/개 선택됨$/).filter({ visible: true }).count(), 0, 'still selecting'); };
+const later = page => page.getByLabel(/^1월 \d+일 이후/).filter({ visible: true }).click();
+
 const NEXT = '2027-01-15';
 const open = [{ click: { label: '지난 할 일 여러 날로 나누기' } }, { wait: 500 }];
 const pick = title => new RegExp('^' + title + ', .* 추천, 다른 날짜 선택$');
@@ -126,6 +164,21 @@ const list = [
     }
   }) },
   { name: 'month-link', path: '/upcoming?view=month&date=' + NEXT + '&at=1', steps: run(page => heading(page, '1월 15일')) },
+  // Only a chosen day is where a new task goes: one that shows itself is not.
+  { name: 'add-month', prepare: none, steps: run(page => segment(page, '월'), add('날짜 없는 일', null), page => press(page, '다음 달'), add('다음 달을 보다 적은 일', null),
+    page => page.getByLabel(/^1월 12일/).filter({ visible: true }).first().click(), add('고른 날의 일', '2027-01-12')) },
+  { name: 'add-month-today', ...keep, steps: run(page => segment(page, '월'), page => press(page, '다음 달'), add('우산 챙기기', '2026-12-30')) },
+  // No selected task is out of sight: a fold, a day, another week or month ends the selection that it would hide.
+  { name: 'hide-fold', prepare: far, steps: run(later, page => page.getByText(FAR).filter({ visible: true }).first().scrollIntoViewIfNeeded(), page => hold(page, FAR), later, free) },
+  { name: 'hide-day', steps: run(page => hold(page, DENTIST), page => page.getByRole('tab', { name: /^1월 1일/ }).click(), free) },
+  { name: 'hide-today', prepare: far, steps: run(page => press(page, '다음 주'), page => press(page, '다음 주'), page => hold(page, FAR), page => press(page, '이번 주로 돌아가기'), free) },
+  { name: 'hide-month', steps: run(page => segment(page, '월'), page => press(page, '다음 달'), page => hold(page, '분리수거'), page => press(page, '오늘 선택'), free) },
+  // Opening a fold hides nothing, and the selection stays.
+  { name: 'keep-fold', prepare: far, steps: run(page => hold(page, DENTIST), later, page => says(page, '1개 선택됨')) },
+  // Nothing today: 여러 개 선택 in the month lists what there is to select.
+  { name: 'month-select', prepare: data => { data.tasks = data.tasks.filter(task => !task.due_at || Date.parse(task.due_at) > MORNING + day / 2); },
+    steps: run(page => segment(page, '월'), page => press(page, '더 보기'), page => press(page, '여러 개 선택'), page => tap(page, '모두 선택'),
+      page => page.getByText(/^[1-9]\d*개 선택됨$/).filter({ visible: true }).waitFor({ timeout: 3000 })) },
   { name: 'year', steps: run(page => segment(page, '연'), page => press(page, '다음 해'), page => press(page, '올해로 이동'), page => says(page, '2026년'),
     page => page.getByLabel(/^2026년 12월/).filter({ visible: true }).first().click(), page => selected(page, '월'),
     async page => { await page.waitForTimeout(400); assert.equal(await days(page), 1); await segment(page, '연'); }) },
@@ -157,22 +210,33 @@ const list = [
   { name: 'suggest', prepare: late, steps: [...open, ...run(page => tap(page, '추천 7'), page => says(page, '오늘 예정 1시간 45분'), page => whole(page, ['자동으로 넣기', 'AI 하루 계획']))] },
   { name: 'suggest-ai', prepare: late, steps: [...open, ...run(page => tap(page, '추천 7'), page => press(page, 'AI 하루 계획'), page => page.waitForFunction(() => !location.pathname.startsWith('/upcoming'), null, { timeout: 4000 }))] },
 ];
-// Not `week-day`: the page has no text scale to read, so 오늘 goes under the range by width alone (`pc-week-narrow`).
-const pictures = ['week', 'month', 'menu', 'plan', 'suggest'];
+const pictures = ['week', 'week-day', 'month', 'month-next', 'menu', 'plan', 'suggest'];
 
 export default [
   ...list.map(shot => ({ ...base, ...shot, name: 'pc-' + shot.name })),
   ...list.filter(shot => pictures.includes(shot.name)).map(shot => ({
     ...base, ...shot, name: 'pc-' + shot.name + '-large', viewport: { width: 320, height: 780 }, initScript: base.initScript + largeText,
     // Under each other: the four are no longer one grid.
-    steps: shot.name === 'plan' ? [...open, ...run(page => whole(page, ACTIONS))] : shot.steps,
+    steps: [twice, ...shot.name === 'plan' ? [...open, ...run(page => whole(page, ACTIONS))] : shot.steps],
   })),
-  { ...base, name: 'pc-week-narrow', viewport: { width: 250, height: 780 }, steps: run(async page => {
-    await press(page, '다음 주');
-    const today = await seen(page, '이번 주로 돌아가기').boundingBox();
-    const range = await text(page, '2027. 1/4 ~ 1/10').boundingBox();
-    assert.ok(today.y >= range.y + range.height, JSON.stringify([today, range]));
-  }) },
+  ...[['주', '다음 주', '이번 주로 돌아가기', '2027. 1/4 ~ 1/10'], ['월', '다음 달', '오늘 선택', '2027년 1월']].map(([view, next, today, name], i) => ({
+    ...base, name: 'pc-today-large-' + i, viewport: { width: 320, height: 780 }, initScript: base.initScript + largeText,
+    steps: [twice, ...run(page => segment(page, view), page => press(page, next), page => apart(page, today, name))] })),
+  // The cursor's row is in view, however tall the rows are: x completes it.
+  { ...base, name: 'pc-plan-keys-large', viewport: { width: 320, height: 780 }, initScript: base.initScript + largeText, prepare: late, steps: [twice, ...open, ...run(async page => {
+    await sheet(page).getByLabel(pick(DENTIST)).click();
+    for (let i = 0; i < 10; i++) {
+      await page.keyboard.press('j');
+      await page.waitForTimeout(600);
+      const at = await sheet(page).evaluate(root => {
+        const row = [...root.querySelectorAll('[role=checkbox]')].map(box => box.parentElement.parentElement).find(el => getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)');
+        let list = row; while (getComputedStyle(list).overflowY !== 'auto') list = list.parentElement;
+        const a = row.querySelector('[role=checkbox]').getBoundingClientRect(), b = list.getBoundingClientRect();
+        return { in: a.top >= b.top - 1 && a.bottom <= b.bottom + 1, a: a.top, b: [b.top, b.bottom] };
+      });
+      assert.ok(at.in, i + ' ' + JSON.stringify(at));
+    }
+  })] },
   { ...base, name: 'pc-plan-narrow', viewport: { width: 250, height: 780 }, prepare: late, steps: [...open, ...run(async page => {
     await sheet(page).getByLabel(pick(DENTIST)).click();
     await page.waitForTimeout(300);

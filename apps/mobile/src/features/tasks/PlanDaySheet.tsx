@@ -254,11 +254,15 @@ function PlanDaySheetInner({
   const nextMonday = now.add({ days: 8 - now.dayOfWeek });
   const activeTab = overdue.length === 0 ? 'suggest' : tab;
   const activeItems: readonly { task: Task }[] = activeTab === 'overdue' ? proposals : suggestions;
-  const cursor = useListCursor(activeItems, itemTaskId, {
-    enabled: visible,
-    scrollRef,
-    estimatedRowHeight: activeTab === 'overdue' ? 56 : 60,
-  });
+  const cursor = useListCursor(activeItems, itemTaskId, { enabled: visible });
+  // The real places of the rows: they grow with the text and with the days of the open one, and x completes the row
+  // the cursor is on, which must be in view.
+  const rowTops = useRef(new Map<string, number>());
+  const focusedId = cursor.focusedId;
+  useEffect(() => {
+    const top = focusedId === null ? undefined : rowTops.current.get(focusedId);
+    if (top !== undefined) scrollRef.current?.scrollTo({ y: Math.max(0, top - space.xl), animated: true });
+  }, [focusedId, activeTab]);
 
   useKeyHandler(
     (event) => {
@@ -351,6 +355,7 @@ function PlanDaySheetInner({
               return (
                 <View
                   key={task.id}
+                  onLayout={(event) => { rowTops.current.set(task.id, event.nativeEvent.layout.y); }}
                   style={[
                     index > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
                     cursor.focusedId === task.id && { backgroundColor: colors.accentSoft, borderRadius: radius.sm },
@@ -453,6 +458,7 @@ function PlanDaySheetInner({
                   return (
                     <View
                       key={task.id}
+                      onLayout={(event) => { rowTops.current.set(task.id, event.nativeEvent.layout.y); }}
                       style={[
                         styles.suggestRow,
                         { borderColor: colors.border },
