@@ -1,6 +1,6 @@
 import { AssistantButton, useAssistantSource } from '@/features/ai/assistantSource';
 import { router, useLocalSearchParams } from 'expo-router';
-import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, type ScrollViewInstance, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector, RefreshControl, ScrollView } from 'react-native-gesture-handler';
 
@@ -35,7 +35,7 @@ import { useBatchBarSpace } from '@/features/tasks/batchBarSpace';
 import { type TaskListModel, TaskListSheets, TaskRows, useTaskListModel } from '@/features/tasks/TaskList';
 import { useScreenDefaults } from '@/features/tasks/useScreenDefaults';
 import { useTaskFlow } from '@/features/tasks/useTaskFlow';
-import { monthDayShown, selectedOutOfSight, weekDays, weekRangeLabel } from '@/features/tasks/weekNav';
+import { monthDayShown, weekDays, weekRangeLabel } from '@/features/tasks/weekNav';
 import { TaskSelectionContext, useTaskSelection, useTaskSelectionContext } from '@/features/tasks/useTaskSelection';
 import { DateStrip } from '@/features/today/DateStrip';
 import type { DayDotMeta } from '@/lib/calendarDots';
@@ -86,7 +86,7 @@ export function UpcomingScreen({ view, setStoredView }: {
   const isFocused = useScreenFocused();
   useScreenContext('upcoming', isFocused);
   const prefs = usePersonalPrefs();
-  const { tasks, byId, roots, isLoading, refetch } = useTaskIndex();
+  const { tasks, roots, isLoading, refetch } = useTaskIndex();
   const { progress: subtaskProgress } = useSubtaskProgress();
   const taskActions = useTaskActions();
   const clipboard = useItemClipboard();
@@ -322,14 +322,12 @@ export function UpcomingScreen({ view, setStoredView }: {
       : view === 'month' ? '월 ' + shownMonth : '연 ' + (yearShown ?? now.year),
     taskIds: [...(selection.selectedIds ?? [])], taskRows: activeVisibleTasks.slice(0, 80).map(taskIdOf),
   });
-  // Another day, week or month, or a closed fold, takes rows away: a task out of sight must not stay selected.
-  const listed = [view, weekOffset, selected, laterOpen, shownMonth, shownDay, todayKey].join('|');
-  const lastListed = useRef(listed);
-  useEffect(() => {
-    if (lastListed.current === listed) return;
-    lastListed.current = listed;
-    if (selectedOutOfSight(selection.selectedIds, activeVisibleTasks, byId)) clearSelection();
-  }, [listed, selection.selectedIds, activeVisibleTasks, byId, clearSelection]);
+  // A fold, another day or week, or a change of the task itself takes rows away: what is not a row is not selected.
+  // Before the screen is drawn, so no press falls between the two.
+  const keepOnly = selection.keepOnly;
+  useLayoutEffect(() => {
+    if (selecting) keepOnly(activeVisibleTasks);
+  }, [selecting, activeVisibleTasks, keepOnly]);
   const canSelect = selecting || (
     view === 'month' && !monthDay ? [...monthDays.values()].some((day) => day.real.length > 0)
       : activeVisibleTasks.length > 0 || (view === 'week' && weekOffset === 0 && !selected && overdue.length > 0)

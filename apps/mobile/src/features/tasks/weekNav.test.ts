@@ -3,8 +3,9 @@ import { test } from 'node:test';
 
 import { Temporal } from '@js-temporal/polyfill';
 
+import { keepSelected } from './batchUndo.ts';
 import { dayWord } from './todayList.ts';
-import { monthDayShown, selectedOutOfSight, startOfWeekOf, weekDays, weekOffsetOf, weekRangeLabel } from './weekNav.ts';
+import { monthDayShown, startOfWeekOf, weekDays, weekOffsetOf, weekRangeLabel } from './weekNav.ts';
 
 const d = (value: string) => Temporal.PlainDate.from(value);
 const keys = (days: Temporal.PlainDate[]) => days.map((day) => day.toString());
@@ -97,16 +98,12 @@ test('월 lists the chosen day, else today, else the day the month opened on', (
   assert.equal(monthDayShown({ ...at, all: true, chosen: '2026-12-04' }), null);
 });
 
-test('a selected task the list does not show is found, and a child under a shown parent is not one', () => {
-  const task = (id: string, parent_task_id: string | null = null) => ({ id, parent_task_id });
-  const rows = [task('a'), task('b'), task('child', 'a'), task('hidden', 'b')];
-  const byId = new Map(rows.map((row) => [row.id, row]));
-  const hides = (...ids: string[]) => selectedOutOfSight(new Set(ids), [rows[0]], byId);
-  assert.equal(selectedOutOfSight(null, [], byId), false);
-  assert.equal(hides(), false);
-  assert.equal(hides('a', 'child'), false);
-  assert.equal(hides('a', 'b'), true);
-  assert.equal(hides('hidden'), true);
-  // Done or deleted meanwhile: no action reaches it.
-  assert.equal(hides('gone'), false);
+test('only what is itself a row stays selected', () => {
+  const selected = new Set(['a', 'child', 'b']);
+  // Selecting hides subtasks: a child does not stay because its parent is a row.
+  assert.deepEqual([...keepSelected(selected, ['a', 'c'])!], ['a']);
+  assert.deepEqual([...keepSelected(selected, [])!], []);
+  // Nothing left the list: the same set, so nothing is drawn again.
+  assert.equal(keepSelected(selected, ['c', 'b', 'child', 'a']), selected);
+  assert.equal(keepSelected(null, ['a']), null);
 });
