@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 
 import { quickAddCopy as copy } from '../../src/features/quick-add/copy.ts';
-import { createFixtures } from './fixtures.mjs';
+import { createFixtures, USER_ID } from './fixtures.mjs';
 import { largeText, releases, rpc } from './record-preview.mjs';
 
 const viewport = { width: 360, height: 780 };
@@ -84,6 +84,8 @@ const add = [
     when, click('시간, 오후 2:00'), type('17:30', '시간 직접 입력'), click('시간, 오후 2:00'), ...run(holds('내일 회의 14:00-15:00')),
     click('시간, 오후 2:00'), type('17:30', '시간 직접 입력'), click('소요 시간, 1시간'), ...run(page => there(page, '시간, 오후 5:30', '소요 시간, 1시간')), { snap: 'moved' },
     when, ...run(page => there(page, '일정 내일 오후 5:30 바꾸기', '소요 시간 지우기'))] },
+  { name: 'ac-time-range-apply', steps: [open, type('내일 회의 14:00-15:00'), when, click('시간, 오후 2:00'), type('17:30', '시간 직접 입력'), click('적용'), ...run(page => there(page, '시간, 오후 5:30', '소요 시간, 1시간')),
+    click('오후 2시'), ...run(page => there(page, '시간, 오후 2:00', '소요 시간, 1시간'))] },
   // With recognition off a typed time never turns it on by itself.
   { name: 'ac-plain-time', steps: [open, type('내일 회의'), ...plain, click('오늘 일정 바꾸기'), click('시간, 없음'), type('17:30', '시간 직접 입력'), click('오늘 일정 바꾸기'), asWritten, ...run(holds('내일 회의')),
     ...['소요 시간, 없음', '반복, 없음'].flatMap(part => [click('오늘 일정 바꾸기'), click('시간, 없음'), type('17:30', '시간 직접 입력'), click(part), asWritten, ...run(holds('내일 회의')), click('오늘 일정 바꾸기')])] },
@@ -131,7 +133,35 @@ const add = [
 
 const WORDS = '검색어', FILTERS = '필터로 찾기';
 const recents = ['메일', '치과', '운동', '영수증', '보고서'];
+/** What the server holds. */
+let db;
+const MAIL = '메일함 정리하고 답장하기';
+const mail = () => db.tasks.find(task => task.title === MAIL);
+const until = (check, what) => async page => {
+  for (const end = Date.now() + 20000; !check(); await page.waitForTimeout(100)) if (Date.now() > end) assert.fail(what);
+};
+/** Made while offline for a task found here; the bar is gone and another task is picked when it lands. The task still gets it. */
+const late = (name, way, field, button, followed) => ({ name, prepare: next => { db = next; }, steps: [type('메일함', WORDS), click('할 일 여러 개 선택'), { click: { text: '모두 선택' } }, { expectText: '1개 선택됨' }, ...way, { wait: 400 },
+  { measure: async page => {
+    await page.context().setOffline(true);
+    await seen(page, field).fill('새벽');
+    await page.getByRole('button', { name: button, exact: true }).filter({ visible: true }).last().click();
+    await page.waitForTimeout(600);
+    assert.equal(followed(), false);
+    for (let i = 0; i < 4 && await page.getByRole('dialog').filter({ visible: true }).count(); i += 1) {
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(500);
+    }
+  } }, type('', WORDS), { wait: 500 }, type('우유', WORDS), click('할 일 여러 개 선택'), { click: { text: '모두 선택' } }, { expectText: '1개 선택됨' }, { snap: 'other' },
+  ...run(page => page.context().setOffline(false), until(followed, 'nothing followed ' + field)), { expectText: '1개 선택됨' },
+  { click: { text: '실행 취소' } }, ...run(until(() => !followed(), 'the undo did nothing'))] });
+const named = list => list.find(item => item.name === '새벽')?.id;
+const group = [click('옮기기'), { wait: 400 }, { click: { text: '새 목록으로 묶기' } }, { wait: 600 }];
 const search = [
+  late('ac-late-tag', [click('더 많은 기능'), { wait: 400 }, { click: { text: '할 일 수정' } }, { wait: 400 }, { click: { text: '태그 수정' } }], '새 태그 이름', '추가',
+    () => !!named(db.tags) && db.taskTags.some(link => link.task_id === mail().id && link.tag_id === named(db.tags))),
+  late('ac-late-list', group, '새 목록 이름', '묶기', () => !!named(db.projects) && mail().project_id === named(db.projects)),
+  late('ac-late-section', [...group, { click: { text: '새 섹션' } }], '새 섹션 이름', '묶기', () => !!named(db.sections) && mail().section_id === named(db.sections)),
   { name: 'ac-search', steps: [{ wait: 300 }, { measure: async page => {
     const rows = await page.getByRole('button').filter({ visible: true }).count();
     assert.ok(rows <= 4, rows + ' things to press');
@@ -152,6 +182,10 @@ const search = [
   { name: 'ac-search-shown', steps: [type('초안', WORDS), click('할 일 여러 개 선택'), { click: { text: '모두 선택' } }, { expectText: '2개 선택됨' }, click(FILTERS), { wait: 500 }, { click: { label: '목록' } }, click('업무 5'),
     { wait: 600 }, { expectText: '1개 선택됨' }, { snap: 'list' }, type('초안', WORDS), { wait: 500 }, { expectText: '1개 선택됨' }, { click: { text: '모두 선택' } }, { expectText: '2개 선택됨' }, type('블로그', WORDS), { wait: 500 }, { expectText: '1개 선택됨' },
     click(FILTERS), { wait: 500 }, click('조건'), click('지난 일 2'), { wait: 600 }, click('지난 일 필터 해제'), { wait: 500 }, ...run(page => there(page, '할 일 여러 개 선택'))] },
+  // A saved filter changes the ready filters at once and the words a moment later. What both searches show stays picked.
+  { name: 'ac-search-settled', storage: { 'dayframe-account': USER_ID, 'account-sync/mirror-owner': USER_ID, 'dayframe-saved-filters-v1': JSON.stringify([{ id: 'mail', name: '메일 찾기', icon: 'filter', query: '메일함', quickFilters: [], includeCompleted: false, pinned: false }]) },
+    steps: [{ click: { text: FILTERS } }, { wait: 500 }, { measure: page => page.getByRole('button', { name: /^오늘 \d/ }).filter({ visible: true }).click() }, { wait: 500 }, click('할 일 여러 개 선택'), { click: { text: '모두 선택' } },
+      click(FILTERS), { wait: 500 }, { click: { text: '저장됨' } }, { click: { text: '메일 찾기' } }, { wait: 600 }, { expectText: '1개 선택됨' }] },
   { name: 'ac-search-shown-done', steps: [type('택배', WORDS), { click: { text: '완료 포함' } }, { wait: 300 }, click('완료 기록 여러 개 선택'), click('모두 선택'), ...run(page => there(page, '선택한 완료 기록 1개 삭제')),
     type('회의실', WORDS), { wait: 500 }, ...run(page => there(page, '완료 기록 여러 개 선택')), type('택배', WORDS), { wait: 500 }, ...run(page => there(page, '완료 기록 여러 개 선택'))] },
   { name: 'ac-search-tag', steps: [{ click: { text: FILTERS } }, { wait: 500 }, { click: { label: '태그' } }, { wait: 300 }, { hold: { label: '@전화 태그 검색' } }, { wait: 800 }] },

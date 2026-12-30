@@ -895,7 +895,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     if (word === null) {
       updateAnalysisLine((current, lineTokens) => removeTokens(current, lineTokens, (t) => t.kind === 'time'));
     } else {
-      updateAnalysisLine((current, lineTokens) => applyScheduleWord(current, word, 'time', lineTokens));
+      updateAnalysisLine((current, lineTokens) => moveTime(current, word, lineTokens));
     }
   };
 
