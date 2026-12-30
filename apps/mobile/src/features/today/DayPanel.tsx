@@ -138,7 +138,7 @@ export function DayPanel({
               <Txt variant="heading" tabular>{tile.count}</Txt>
               <Txt variant="small" tone="muted">{tile.label}</Txt>
               {tile.note ? (
-                <Txt variant="smallStrong" numberOfLines={1} style={styles.shrink}><PriorityMark priority={tile.note.priority} />{tile.note.name}</Txt>
+                <Txt variant="smallStrong" numberOfLines={2} style={styles.note}><PriorityMark priority={tile.note.priority} />{tile.note.name}</Txt>
               ) : null}
             </Pressable>
           ))}
@@ -165,6 +165,7 @@ const styles = StyleSheet.create({
   summary: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   copy: { flex: 1, gap: 3 },
   shrink: { flexShrink: 1 },
+  note: { flexShrink: 1, textAlign: 'center' },
   detail: { gap: 3, minHeight: 44, justifyContent: 'center' },
   pressed: { opacity: 0.65 },
   date: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 2, minHeight: 44 },
