@@ -11,8 +11,8 @@ export const credits = [
 ] as const;
 export const copy = {
   title: '명상', start: '명상 시작', playing: '명상 중', pause: '일시정지', resume: '이어하기', time: '시간 설정',
-  sound: '배경 소리', bell: '종소리', target: '할 일·습관', none: '정하지 않음', unbind: '연결 안 함',
-  mine: '내 음악', import: '파일 가져오기', rename: '이름 바꾸기', remove: '삭제', listen: '미리 듣기',
+  sounds: '소리', sound: '배경 소리', bell: '종소리', target: '할 일·습관', none: '정하지 않음', unbind: '연결 안 함',
+  mine: '내 음악', import: '파일 가져오기', track: '이 음악', rename: '이름 바꾸기', remove: '삭제', listen: '미리 듣기',
   privacy: '가져온 음악은 이 기기에만 저장돼요. 동기화되거나 백업되지 않아요.',
   limits: '곡마다 앞부분 40분까지만 가져오고, 모두 30곡까지 넣어 둘 수 있어요.',
   trimmed: '40분이 넘는 곡이라 앞부분 40분만 가져왔어요.',
@@ -24,7 +24,7 @@ export const copy = {
   bind: '할 일·습관 연결', effect: '끝나면 연결한 항목을 자동으로 완료해요.',
   once: '명상마다 1회씩 기록해요.', again: '다시 골라 주세요.', later: '다음 일정', done: '오늘 완료',
   only: '집중 시간만 기록', both: '연결 항목도 완료', short: '1분 미만은 기록되지 않아요.',
-  cancel: '취소', close: '닫기', complete: '명상 마치기',
+  cancel: '취소', close: '닫기', back: '뒤로', complete: '명상 마치기',
   cancelTitle: '명상 취소', discard: '지금까지 명상한 시간은 기록되지 않아요.', discardAct: '기록 없이 취소', keep: '계속 명상', endShort: '기록 없이 마치기',
   extend: '+5분',
   pending: '저장 대기 중', offline: '인터넷에 연결되면 자동으로 기록할게요.', interrupted: '명상이 중간에 멈춰 기록하지 못했어요.',
@@ -44,13 +44,13 @@ export const copy = {
     none: '명상이 중간에 끊겨 그때까지의 시간은 저장했어요.',
   },
   credit: '음원 출처', creditNote: 'Freesound.org 음원을 잘라 처음과 끝을 이어 붙이고 소리 크기를 조절했어요.',
-  fade: '소리 작아지는 때', fadeOff: '끝까지 소리가 이어져요', silent: '이제 소리 없이 명상 중이에요.', inputFade: '1~180분',
+  fade: '소리 작아지는 때', fadeOff: '끝까지 이어짐', silent: '이제 소리 없이 명상 중이에요.', inputFade: '1~180분',
   fadeLate: '작아지는 때보다 명상이 짧아서 이번에는 끝까지 소리가 이어져요.',
   fadeNote: '배경 소리가 ' + fadeMinutes + '분 동안 천천히 작아지고, 그 뒤에는 종소리만 울려요.',
   fadeOnly: '배경 소리가 ' + fadeMinutes + '분 동안 천천히 작아져요.',
   break: '휴식을 끝내고 명상으로 바꿀까요?', hold: '불러오는 중', direct: '직접 입력', off: '없음', saved: '저장',
 };
-export const fadeAfter = (minutes: number) => minutes + '분 뒤 소리가 작아져요';
+export const fadeAfter = (minutes: number) => minutes ? minutes + '분 뒤 작아짐' : copy.fadeOff;
 /** Why the linked item cannot simply be completed. Without internet, choosing it again would not help. */
 export const targetReason = (t: { name?: string; detail?: string; overdue?: boolean; repeat?: boolean }) => [t.name && t.name + ' ·', t.detail,
   t.overdue ? copy.overdue : t.repeat ? copy.repeat : t.detail === copy.habitOffline ? undefined : copy.again].filter(Boolean).join(' ');
@@ -63,6 +63,11 @@ export function bellTimes(interval: number, total: number) {
   if (count < 1) return;
   const times = Array.from({ length: Math.min(count, 4) }, (_, i) => (i + 1) * interval).join(', ');
   return times + (count > 4 ? '…' : '') + '분에 중간 종소리가 ' + count + '번 울려요';
+}
+/** 소리 on the page: the sound, and the bells that will ring with it. */
+export function soundLine(name: string, interval: number, s: Meditation, bellVolume = s.bellVolume) {
+  const bell = !bellVolume ? '' : interval ? interval + '분마다 종' : s.endBell ? '마무리 종' : '';
+  return bell ? name + ' · ' + bell : name;
 }
 export function bells(s: Meditation) {
   return s.intervalBellMinutes ? s.intervalBellMinutes + '분마다' + (s.endBell ? ' · 마무리 종' : '')

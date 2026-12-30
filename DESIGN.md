@@ -118,12 +118,14 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   목록, 예정 (one card per day with tasks; empty days are one quiet line between cards), 검색, 완료한 일 and 설정 follow
   the same canvas and cards. The habit circles wrap into more rows with a count of hidden habits and an explicit
   expand or collapse button. 기록 한눈에 보기 shows achieved counts above the daily bars.
-- **집중** does one thing: one session. Before a start it holds the four named modes, the clock (its one sheet has the
-  length, the sets and the breaks), a grey line that says what the next press runs, the last three lengths used, one line for
+- **집중** does one thing: one session. Before a start it holds the four named modes, the clock (its one sheet has
+  the length, and two boxes, 반복 횟수 and 휴식, that open in place), a grey line that says what the next press runs, the last three lengths used, one line for
   what it is for, 집중 시작, and today's time. While it runs there is ⋯, what it is for, 일시정지, `+5분` and 완료; 취소 takes the
   place of `+5분` while paused. At most 16 pressable things before a start and 5 while it runs, the box and subtasks of a
   linked task aside, in 20, 16 and 13 only beside the clock (`calm-focus-shots.mjs` counts both). Suggestions wait in
   the sheet of `무엇에 집중할까요?` and never link themselves. The daily goal, the week and the records are on 집중 기록.
+  While it runs ⋯ holds what changes this session and four places; the rest is in 집중 설정. 명상 has the same shape: clock, three lengths,
+  할 일·습관, 소리, start.
 - **성장** starts with a seed and one name. The branch uses the chosen accent and a fixed leaf layout. Rest days
   leave it intact. Resume from the last written cue, see one weekly commitment and compare dated records under
   처음과 지금. Keep measurements neutral. Linked practice details stay local to the app's views. The calendar
@@ -187,7 +189,8 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   local 화면 찾기 and the prompt. Recent conversations and a two-column grid of tools follow. The composer
   shows the source and a one-request writing attachment. Edits have selectable previews and deletes have a separate confirmation.
 - **기록** uses a fixed `관찰일기 · 실수노트 · 우정잉 일기` strip. 모아보기 opens 깨달음 or 버킷리스트.
-  관찰일기 puts the current time first on its writing toolbar; the other keys say what they write or do (`->` · `새줄 ->` · `목록` · `내리기`). Every date on the records screens is written `12월 18일 (금)`, with the year only from another year and the weekday left out where it is tight. `AI랑 읽기` sits beside 하루 돌아보기 as the same outline pill, text only. An empty page offers `AI 주제 받기` under its grey words until the first letter. 깨달음 can show one 다짐 at the start of the scrollable 할 일 list across time filters.
+  관찰일기 at rest has one filled button, `10:00 기록 남기기`. The writing keys (time, `->`, `줄바꿈 ->`, `목록`, `내리기`) come with the cursor, in a bar that
+  keeps its height. Search, topics and AI랑 읽기 are in ⋯. Two empty days or more are one line that opens. Every date on the records screens is written `12월 18일 (금)`, with the year only from another year and the weekday left out where it is tight. `AI랑 읽기` sits beside 하루 돌아보기 as the same outline pill, text only. An empty page offers `AI 주제 받기` under its grey words until the first letter. 깨달음 can show one 다짐 at the start of the scrollable 할 일 list across time filters.
   버킷리스트 uses the 기록 app bar and keeps wishes in the chosen order. 우정잉 일기 replaces the original editor with a black
   cover (`redaction`) and light writing (`onRedaction`). Only saved rewrites appear in search and count in the last
   seven days. 우정잉 일기는 하루에 여러 편을 쓴 순서대로 보여 주며, 원문은 글마다 그 자리에서 열고 날짜나 화면을 벗어나면 다시 가린다.

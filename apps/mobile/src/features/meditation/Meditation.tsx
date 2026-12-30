@@ -1,27 +1,31 @@
+import { Temporal } from '@js-temporal/polyfill';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
-import { AppState, Linking, Pressable, ScrollView, TextInput, useWindowDimensions, View } from 'react-native';
+import { AppState, Linking, Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle } from 'react-native-svg';
 
-import { Button, Card, Divider, Icon, Sheet, Txt } from '@/components/ui';
+import { useMenuStack } from '@/components/MenuParts';
+import { Button, Chip, Divider, Icon, IconButton, Row, Sheet, Txt } from '@/components/ui';
 import { useSession } from '@/data/session';
 import { useProjects } from '@/data/tasks';
 import { useScreenFocused } from '@/features/keyboard';
 import type { FocusMode } from '@/features/focus/model';
+import { ToggleRow } from '@/features/settings/SettingsKit';
 import { accessMeditation, meditationSnapshot, onRecordChange } from '@/features/sync/storage';
 import { useUpdate } from '@/features/update/useUpdate';
+import { formatDate } from '@/lib/dates';
 import { dueDate } from '@/lib/dayMath';
 import { haptic } from '@/lib/haptics';
 import { whileBusy } from '@/lib/inUse';
 import type { Habit, Task } from '@/lib/shared';
 import { showToast } from '@/lib/toast';
 import { useUnsaved } from '@/lib/useUnsaved';
-import { useTheme } from '@/theme';
+import { space, useTheme } from '@/theme';
 
-import { bells, bellTimes, copy as c, credits, fadeAfter, importError, soundNames, targetReason } from './copy';
-import { changeSettings, defaults, meditationPrefix, type Meditation, settings, sounds } from './state';
+import { bells, bellTimes, copy as c, credits, fadeAfter, importError, soundLine, soundNames, targetReason } from './copy';
+import { changeSettings, meditationPrefix, type Meditation, settings, sounds } from './state';
 import type { Receipt } from './settlement';
 import { prepare, resolveTarget, startMeditation } from './targets';
 import { audio, command, invoke, type Live, report, type Snapshot, useMeditation } from './transport';
@@ -32,9 +36,20 @@ const row = { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap:
 const stack = { alignSelf: 'stretch', gap: 9 } as const;
 const numbers = {
   durationMinutes: { items: [5,10,15,20,30], min: 1, max: 180, hint: c.inputDuration },
-  fadeAfterMinutes: { items: [2,4,6,10], min: 1, max: 180, hint: c.inputFade },
+  fadeAfterMinutes: { items: [2,4,6,10,0], min: 1, max: 180, hint: c.inputFade },
   intervalBellMinutes: { items: [0,1,3,5,10], min: 0, max: 60, hint: c.inputInterval },
 };
+/** Where Back, 닫기 and a made choice lead from a page of the one sheet: to the page that opened it, or out ('' or none). */
+const parents: Record<string, string> = {
+  [c.sound]: c.sounds, [c.fade]: c.sounds, [c.bell]: c.sounds, [c.credit]: c.sound, [c.track]: c.sound, [c.rename]: c.sound, [c.remove]: c.sound,
+};
+/** Three lengths under the clock. Another one that is set takes the place of the nearest. */
+function threeLengths(minutes: number) {
+  const usual = [5, 10, 20];
+  if (usual.includes(minutes)) return usual;
+  const near = usual.reduce((a, b) => Math.abs(b - minutes) < Math.abs(a - minutes) ? b : a);
+  return usual.map(n => n === near ? minutes : n);
+}
 const key = (owner: string) => 'local/meditation-tab/' + owner;
 
 export function useMeditationTab() {
@@ -122,15 +137,16 @@ function Clock({ state, minutes, small = false }: { state?: ReturnType<typeof us
   }, [sec, state?.owner, live]);
   const text = String(Math.floor(sec / 60)).padStart(2, '0') + ':' + String(sec % 60).padStart(2, '0');
   if (small) return <Txt variant="smallStrong" tabular>{text} · {c.title}</Txt>;
-  const size = Math.min(width - 76, height < 500 ? 158 : live ? 224 : 181);
+  // As large as the clock of 뽀모도로, so nothing jumps between the two.
+  const size = Math.min(width - 76, height < 700 ? 160 : 248);
   return <View style={{ alignSelf: 'center', minHeight: size, justifyContent: 'center', alignItems: 'center' }}>
     {labelWidth <= size * .86 && <Svg width={size} height={size} style={{ position: 'absolute' }} viewBox="0 0 220 220">
-      <Circle cx="110" cy="110" r="104" fill={colors.surface} stroke={colors.border} strokeWidth="5" />
-      <Circle cx="110" cy="110" r="104" fill="none" stroke={colors.accent} strokeWidth="5" strokeLinecap="round"
-        strokeDasharray={[654, 654]} strokeDashoffset={654 * (1 - remaining / total)} rotation="-90" origin="110,110" />
+      <Circle cx="110" cy="110" r="106.5" fill={colors.surface} stroke={colors.border} strokeWidth="6" />
+      {live && <Circle cx="110" cy="110" r="106.5" fill="none" stroke={colors.accent} strokeWidth="6" strokeLinecap="round"
+        strokeDasharray={[670, 670]} strokeDashoffset={670 * (1 - remaining / total)} rotation="-90" origin="110,110" />}
     </Svg>}
     <View onLayout={e => measure(e.nativeEvent.layout.width)}>
-    <Txt tabular variant="bodyStrong" style={{ fontSize: Math.min(46, size / (text.length * .76)), lineHeight: size * .33, textAlign: 'center' }}>{text}</Txt>
+    <Txt tabular variant="display" style={{ fontSize: Math.min(size < 200 ? 38 : 54, size / (text.length * .76)), lineHeight: size < 200 ? 46 : 64, letterSpacing: -1, textAlign: 'center' }}>{text}</Txt>
     </View>
     <Txt variant="smallStrong" tone="accent">{live ? live.phase === 'paused' ? c.pause : c.playing : c.time}</Txt>
   </View>;
@@ -138,20 +154,58 @@ function Clock({ state, minutes, small = false }: { state?: ReturnType<typeof us
 
 function Level({ label, value, set, min = 0 }: { label: string; value: number; set(n: number): void; min?: number }) {
   return <View style={row}>
-    <Txt variant="smallStrong" style={{ flexGrow: 1 }}>{label}</Txt>
+    <Txt style={{ flexGrow: 1 }}>{label}</Txt>
+    <View style={{ ...row, flexWrap: 'nowrap' }}>
     <Action label="−" disabled={value <= min} onPress={() => set(Math.max(min, Math.round(value * 10 - 1) / 10))} />
-    <Txt tabular>{Math.round(value * 100)}%</Txt>
+    <Txt tabular style={{ minWidth: 44, textAlign: 'center' }}>{Math.round(value * 100)}%</Txt>
     <Action label="＋" disabled={value >= 1} onPress={() => set(Math.min(1, Math.round(value * 10 + 1) / 10))} />
+    </View>
   </View>;
 }
 
-function Info({ title, value, open }: { title: string; value: string; open(): void }) {
+/** A line of the page, as 무엇에 집중할까요? is in the other modes: what it is, what it stands at, and the sheet to change it. */
+function Line({ title, value, open, last, live }: { title: string; value: string; open(): void; last?: boolean; live?: boolean }) {
   const { colors } = useTheme();
-  return <Pressable accessibilityRole="button" onPress={open} style={{ ...row, flexWrap: 'nowrap', minHeight: 48, paddingVertical: 8 }}>
-    <View style={{ ...row, flex: 1 }}>
-    <Txt variant="bodyStrong" style={{ flexGrow: 1 }}>{title}</Txt>
-    <Txt tone="muted" style={{ flexShrink: 1 }}>{value}</Txt></View><Icon name="chevron-right" size={17} color={colors.textMuted} />
+  return <Pressable accessibilityRole="button" accessibilityLabel={title + ', ' + value} onPress={() => { haptic.tap(); open(); }}
+    style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 56, paddingVertical: space.sm, opacity: pressed ? .7 : 1,
+      borderColor: colors.border, borderTopWidth: StyleSheet.hairlineWidth, borderBottomWidth: last ? StyleSheet.hairlineWidth : 0 })}>
+    <Txt>{title}</Txt>
+    <Txt variant="small" tone="muted" accessibilityLiveRegion={live ? 'polite' : 'none'} style={{ flex: 1, textAlign: 'right' }}>{value}</Txt>
+    <Icon name="chevron-right" size={16} color={colors.textMuted} />
   </Pressable>;
+}
+
+/** Everything beside the one filled button: an outline, all of them equally wide. */
+function Side({ label, disabled, onPress }: { label: string; disabled?: boolean; onPress(): void }) {
+  const { colors } = useTheme();
+  return <Button kind="secondary" label={label} disabled={disabled} onPress={onPress}
+    style={{ flexGrow: 1, flexBasis: 96, paddingHorizontal: space.xs, backgroundColor: 'transparent', borderWidth: 1, borderColor: colors.control }} />;
+}
+
+/** The day it is for, only when that is not today; or why it will not be completed. */
+function dayOrReason(detail: string | undefined, today: string) {
+  if (!detail || !/^\d{4}-\d\d-\d\d$/.test(detail)) return detail;
+  return detail === today ? undefined : formatDate(Temporal.PlainDate.from(detail), Temporal.PlainDate.from(today));
+}
+
+const go = (color: string) => <Icon name="chevron-right" size={16} color={color} />;
+
+/** One sound to choose: its name chooses it, the button at the right lets one hear it first. */
+function Tune({ name, on, pick, play, more }: { name: string; on: boolean; pick(): void; play?(): void; more?(): void }) {
+  const { colors } = useTheme();
+  return <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+    <View style={{ flex: 1, minWidth: 0 }}><Goal label={name} on={on} pick={pick} /></View>
+    {play ? <IconButton name="volume-2" label={name + ' ' + c.listen} color={colors.textMuted} onPress={play} style={big} /> : null}
+    {more ? <IconButton name="more-horizontal" label={name + ' 더 보기'} color={colors.textMuted} onPress={more} style={big} /> : null}
+  </View>;
+}
+const big = { width: 48, height: 48 };
+
+/** One line of a list with a single choice. The mark keeps its room, so the names stay under each other. */
+function Goal({ label, detail, on, pick }: { label: string; detail?: string; on: boolean; pick(): void }) {
+  const { colors } = useTheme();
+  return <Row radioChecked={on} label={label} detail={detail || undefined} detailBelow={!!detail} onPress={pick}
+    leading={<View style={{ width: 20 }}>{on ? <Icon name="check" size={20} color={colors.accentText} /> : null}</View>} />;
 }
 
 export function MeditationPanel({ tasks, habits, date }: { tasks: Task[]; habits: Habit[]; date: string }) {
@@ -159,6 +213,7 @@ export function MeditationPanel({ tasks, habits, date }: { tasks: Task[]; habits
   const owner = useSession().account?.id ?? '';
   const { data: projects } = useProjects();
   const update = useUpdate();
+  const stacked = useMenuStack();
   const state = useMeditation();
   const native = state?.owner === owner ? state : undefined;
   const live = native?.live;
@@ -173,13 +228,18 @@ export function MeditationPanel({ tasks, habits, date }: { tasks: Task[]; habits
   useUnsaved(!!sheet);
   const [track, choose] = useState('');
   const [busy, wait] = useState(false);
-  const [fade, remember] = useState(defaults.fadeAfterMinutes); // What playing to the end replaced.
   const [decision, decide] = useState<Awaited<ReturnType<typeof prepare>>>();
   const [review, check] = useState<Receipt>();
   const local = native?.local;
   const tracks = native?.tracks ?? {};
   const name = local ? tracks[local] ?? c.missing : soundNames[s.soundId];
-  const close = useCallback(() => { open(''); input(''); void audio.stopPreview(); }, []);
+  const close = () => { open(''); input(''); void audio.stopPreview(); };
+  // A choice may be saved after its page was left by hand: that must not bring the page before it back.
+  const leave = (from = sheet) => {
+    open(now => now === from ? parents[from] ?? '' : now);
+    input('');
+    void audio.stopPreview();
+  };
   useEffect(() => () => { void audio.stopPreview(); }, [focused, live?.id]);
   useEffect(() => {
     let valid = true;
@@ -188,8 +248,8 @@ export function MeditationPanel({ tasks, habits, date }: { tasks: Task[]; habits
     }).catch(() => {});
     return () => { valid = false; };
   }, [native?.pending, native?.sequence, owner]);
-  const save = (patch: Partial<Meditation>, exit = false) => report(accessMeditation(owner, b => changeSettings(b, patch)).then(() => { if (exit) close(); }));
-  const localOp = (op: 'delete' | 'select' | 'rename', id: string) => report(invoke(owner, op, { id, name: text }).then(close));
+  const save = (patch: Partial<Meditation>, exit = false) => report(accessMeditation(owner, b => changeSettings(b, patch)).then(() => { if (exit) leave(); }));
+  const localOp = (op: 'delete' | 'select' | 'rename', id: string) => report(invoke(owner, op, { id, name: text }).then(() => leave()));
   const preview = (source: string) => report(invoke(owner, 'preview', { source, spec: { settings: s } }));
   const start = async () => {
     wait(true);
@@ -208,11 +268,15 @@ export function MeditationPanel({ tasks, habits, date }: { tasks: Task[]; habits
       if (!picked) return;
       const { trimmed } = await invoke(owner, 'import', picked);
       if (trimmed) showToast(c.trimmed, { why: 'unseen' });
-      close();
+      leave(c.sound);
     } catch (error) {
       const text = importError((error as { code?: string }).code);
       if (text) showToast(text, { tone: 'error' });
     } finally { wait(false); }
+  };
+  const day = (t: (typeof tasks)[number]) => {
+    const due = dueDate(t);
+    return due && formatDate(due, Temporal.PlainDate.from(date));
   };
   const bind = (completionTarget: Meditation['completionTarget']) => save({ completionTarget }, true);
   const volume = (key: 'soundVolume' | 'bellVolume') => <Level label={key === 'soundVolume' ? c.volume : c.bellVolume}
@@ -229,13 +293,11 @@ export function MeditationPanel({ tasks, habits, date }: { tasks: Task[]; habits
     if (live && key === 'intervalBellMinutes') report(command(live, 'levels', { bed: live.bed, bell: live.bell, interval: n }));
     save({ [key]: n }, exit);
   };
-  const presets = (key: keyof typeof numbers, direct?: string) => {
-    const { items } = numbers[key];
+  const presets = (key: keyof typeof numbers) => {
     const value = key === 'intervalBellMinutes' ? interval : s[key];
-    const other = !items.includes(value);
     return <View style={row}>
-      {items.map(n => <Action key={n} grow selected={n === value} label={n ? n + '분' : c.off} onPress={() => setMinutes(key, n, !!sheet)} />)}
-      {direct && <Action grow selected={other && !!value} label={other && value ? value + '분' : c.direct} onPress={() => open(direct)} />}
+      {numbers[key].items.map(n => <Action key={n} grow selected={n === value}
+        label={n ? n + '분' : key === 'fadeAfterMinutes' ? c.fadeOff : c.off} onPress={() => setMinutes(key, n, true)} />)}
     </View>;
   };
   const times = bellTimes((live ? live.bell : s.bellVolume) ? interval : 0, live ? live.total / 60000 : s.durationMinutes);
@@ -247,20 +309,18 @@ export function MeditationPanel({ tasks, habits, date }: { tasks: Task[]; habits
       <Clock state={native} minutes={s.durationMinutes} />
     </Pressable>
     {live ? <>
-      <Txt variant="bodyStrong" accessibilityLiveRegion="polite" style={{ textAlign: 'center' }}>{live.silent ? c.silent : name}</Txt>
-      {live.spec.name && <Txt>{live.spec.name} · {live.spec.date}</Txt>}
+      {live.spec.name && <Txt style={{ textAlign: 'center' }}>{live.spec.name} · {live.spec.date}</Txt>}
       {!native.notifications && <Txt>{c.notice}</Txt>}
-      <View style={row}>
-        <Action label={c.extend} disabled={live.remaining <= 6500 || live.total > 10500000} onPress={() => report(command(live, 'extend'))} />
-        <Action primary grow label={live.phase === 'paused' ? c.resume : c.pause} onPress={() => live.reason === 'route' ? open(c.resume)
+      <Line last title={c.sounds} live value={live.silent ? c.silent : soundLine(name, interval, s, live.bell)} open={() => open(c.sounds)} />
+      <Button label={live.phase === 'paused' ? c.resume : c.pause} icon={live.phase === 'paused' ? 'play' : 'pause'}
+        onPress={() => live.reason === 'route' ? open(c.resume)
           : report(command(live, live.phase === 'paused' ? 'resume' : 'pause').then(result => {
             if (result.live?.reason === 'route') open(c.resume);
           }))} />
-      </View>
-      {!live.silent && volume('soundVolume')}{volume('bellVolume')}
-      <Card><Info title={c.interval} value={times ?? c.off} open={() => open(c.bell)} /></Card>
-      <View style={row}>
-        <Action grow label={c.cancel} onPress={() => open(c.cancel)} /><Action grow label={c.complete} onPress={() => report(invoke(owner, 'snapshot').then(updated => {
+      <View style={{ ...row, gap: space.sm }}>
+        <Side label={c.cancel} onPress={() => open(c.cancel)} />
+        <Side label={c.extend} disabled={live.remaining <= 6500 || live.total > 10500000} onPress={() => report(command(live, 'extend'))} />
+        <Side label={c.complete} onPress={() => report(invoke(owner, 'snapshot').then(updated => {
           if (updated.live?.id !== live.id) return;
           // With nothing linked there is only one way to finish, so there is nothing to ask.
           if (updated.live.active >= 60000 && !updated.live.spec.target) return command(live, 'stop', { outcome: 'save' });
@@ -268,92 +328,104 @@ export function MeditationPanel({ tasks, habits, date }: { tasks: Task[]; habits
         }))} />
       </View>
     </> : <>
-      {presets('durationMinutes', c.time)}
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: space.sm }}>
+        {threeLengths(s.durationMinutes).map(n => <Chip key={n} label={n + '분'} selected={n === s.durationMinutes}
+          style={{ minHeight: 48, minWidth: 64, justifyContent: 'center' }} onPress={() => { haptic.tap(); setMinutes('durationMinutes', n); }} />)}
+      </View>
+      <View>
+        <Line title={c.target} value={target.name ? [target.name, s.completionTarget.kind === 'habit' ? '(습관)' : '(할 일)', dayOrReason(target.detail, date)].filter(Boolean).join(' ') : target.detail ?? c.none} open={() => open(c.bind)} />
+        <Line last title={c.sounds} value={soundLine(name, s.intervalBellMinutes, s)} open={() => open(c.sounds)} />
+      </View>
       {!s.soundVolume && <Txt>{c.bedRequired}</Txt>}
       {!audio.available && <Txt>{process.env.EXPO_OS === 'web' ? c.web : c.unsupported}</Txt>}
       {!audio.available && process.env.EXPO_OS === 'android' && <Action label="업데이트 확인" onPress={update.check} />}
       {native && !native.notifications && <Txt>{c.notice}</Txt>}
-      <Action label={c.start} primary disabled={!native || !book || busy || !s.soundVolume || !!(local && !tracks[local])} onPress={() => report(start())} />
-      <Card>
-        <Info title={c.sound} value={name} open={() => open(c.sound)} />
-        <View style={{ ...row, paddingBottom: 9 }}>
-          <Action grow selected={!!s.fadeAfterMinutes} label={fadeAfter(s.fadeAfterMinutes || fade)} onPress={() => {
-            if (s.fadeAfterMinutes) open(c.fade); else save({ fadeAfterMinutes: fade });
-          }} />
-          <Action grow selected={!s.fadeAfterMinutes} label={c.fadeOff} onPress={() => { remember(s.fadeAfterMinutes || fade); save({ fadeAfterMinutes: 0 }); }} />
-          {s.fadeAfterMinutes >= s.durationMinutes && <Txt variant="small" tone="muted">{c.fadeLate}</Txt>}
-        </View><Divider />
-        <Info title={c.bell} value={bells(s)} open={() => open(c.bell)} />
-        <View style={{ gap: 6, paddingBottom: 9 }}>
-          {presets('intervalBellMinutes', c.bell)}
-          {times && <Txt variant="small" tone="muted">{times}</Txt>}
-          {s.intervalBellMinutes >= s.durationMinutes && <Txt variant="small" tone="muted">{c.intervalNote}</Txt>}
-        </View><Divider />
-        <Info title={c.target} value={target.name ? [target.name, s.completionTarget.kind === 'habit' ? '(습관)' : '(할 일)', target.detail].filter(Boolean).join(' ') : target.detail ?? c.none} open={() => open(c.bind)} />
-      </Card>
+      <Button label={c.start} icon="play" disabled={!native || !book || busy || !s.soundVolume || !!(local && !tracks[local])} onPress={() => report(start())} />
     </>}
-    <Sheet visible={focused && !!sheet} title={sheet === c.cancel ? c.cancelTitle : sheet} onClose={close}>
+    <Sheet visible={focused && !!sheet} title={sheet === c.cancel ? c.cancelTitle : sheet === c.track ? tracks[track] : sheet} onClose={close}
+      onBack={() => leave()}>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12, paddingBottom: 24 }}>
+        {sheet === c.sounds && (live ? <>
+          {!live.silent && volume('soundVolume')}{volume('bellVolume')}
+          <Row label={c.interval} detail={interval ? interval + '분마다' : c.off} detailBelow={stacked} trailing={go(colors.textMuted)} onPress={() => open(c.bell)} />
+        </> : <View>
+          <Row label={c.sound} detail={name} detailBelow={stacked} trailing={go(colors.textMuted)} onPress={() => open(c.sound)} />
+          <Row label={c.fade} detail={fadeAfter(s.fadeAfterMinutes)} detailBelow={stacked} trailing={go(colors.textMuted)} onPress={() => open(c.fade)} />
+          <Row label={c.bell} detail={bells(s)} detailBelow={stacked} trailing={go(colors.textMuted)} onPress={() => open(c.bell)} />
+        </View>)}
         {minutes && field && <>
-          {minutes === 'intervalBellMinutes' && <Txt>{c.interval}</Txt>}{minutes === 'fadeAfterMinutes' && <Txt>{s.bellVolume && (s.endBell || times) ? c.fadeNote : c.fadeOnly}</Txt>}
+          {minutes === 'intervalBellMinutes' && !live && <Txt variant="small" tone="muted">{c.interval}</Txt>}
           {presets(minutes)}
-          <TextInput accessibilityLabel={c.direct} placeholder={field.hint} keyboardType="number-pad"
-            style={{ color: colors.text, minHeight: 48, borderBottomWidth: 1, borderColor: colors.border, fontSize: 18 }}
-            placeholderTextColor={colors.textMuted} value={text} onChangeText={input} />
-          <Action label={c.saved} disabled={!/^\d+$/.test(text) || custom < field.min || custom > field.max} onPress={() => setMinutes(minutes, custom, true)} />
+          <View style={stacked ? { gap: space.sm } : { flexDirection: 'row', alignItems: 'center', gap: space.md }}>
+            <TextInput accessibilityLabel={c.direct} placeholder={c.direct + ' · ' + field.hint} keyboardType="number-pad"
+              style={{ ...(stacked ? null : { flex: 1, minWidth: 0 }), color: colors.text, minHeight: 48, borderBottomWidth: 1, borderColor: colors.border, fontSize: 16 }}
+              placeholderTextColor={colors.textMuted} value={text} onChangeText={input} />
+            <Action label={c.saved} disabled={!/^\d+$/.test(text) || custom < field.min || custom > field.max} onPress={() => setMinutes(minutes, custom, true)} />
+          </View>
+          {minutes === 'fadeAfterMinutes' && !!s.fadeAfterMinutes && <Txt variant="small" tone="muted">{s.fadeAfterMinutes >= s.durationMinutes ? c.fadeLate
+            : s.bellVolume && (s.endBell || times) ? c.fadeNote : c.fadeOnly}</Txt>}
+          {minutes === 'intervalBellMinutes' && (times || interval >= (live ? live.total / 60000 : s.durationMinutes))
+            && <Txt variant="small" tone="muted">{times ?? c.intervalNote}</Txt>}
           {minutes === 'intervalBellMinutes' && !live && <>
-            <Action selected={s.endBell} label={(s.endBell ? '✓ ' : '') + c.final} onPress={() => save({ endBell: !s.endBell })} />
-            <Txt tone="muted">{c.endNote}</Txt>{volume('bellVolume')}
+            <Divider />
+            <ToggleRow label={c.final} description={c.endNote} value={s.endBell} onValueChange={endBell => save({ endBell })} />
+            {volume('bellVolume')}
             <Action label={c.bellPreview} disabled={!native || !s.bellVolume} onPress={() => preview('bell')} />
           </>}
         </>}
         {sheet === c.sound && <>
-          {sounds.map(id => <View key={id} style={row}>
-            <Action grow selected={!local && s.soundId === id} label={soundNames[id]} onPress={() => {
-              report(accessMeditation(owner, b => changeSettings(b, { soundId: id })).then(async () => {
-                if (local) await invoke(owner, 'select', { id: '' });
-                close();
-              }));
-            }} />
-            <Action disabled={!native || !s.soundVolume} label={c.listen} onPress={() => preview(id)} />
-          </View>)}
-          {volume('soundVolume')}<Txt tone="muted">{c.mine}</Txt>
-          {Object.entries(tracks).map(([id, title]) => <View key={id} style={row}>
-            <Action grow selected={local === id} label={title} onPress={() => localOp('select', id)} />
-            <Action label={c.listen} onPress={() => preview(id)} />
-            <Action label={c.rename} onPress={() => { choose(id); input(title); open(c.rename); }} />
-            <Action label={c.remove} onPress={() => { choose(id); open(c.remove); }} />
-          </View>)}
-          {native?.importing === undefined ? <Action label={c.import} disabled={!native || busy} onPress={() => void pick()} />
-            : <View style={row}>
-              <Txt tabular style={{ flexGrow: 1 }}>{c.hold} {native.importing}%</Txt>
-              <Action label={c.cancel} onPress={() => report(invoke(owner, 'cancelImport'))} />
-            </View>}
-          <Txt>{c.privacy}</Txt><Txt tone="muted">{c.limits}</Txt><Txt tone="muted">{c.dnd}</Txt>
-          <View style={{ gap: 4 }}>
-            <Txt variant="caption" tone="muted">{c.credit}</Txt>
-            <Txt variant="caption" tone="muted">{c.creditNote}</Txt>
-            {credits.map(item => <Txt key={item.sound} variant="caption" tone="muted">
-              {soundNames[item.sound]}: <Link url={item.url}>{item.by}</Link>
-              {'terms' in item && <> · <Link url={item.terms}>{item.licence}</Link></>}
-            </Txt>)}
+          <View accessibilityRole="radiogroup" accessibilityLabel={c.sound}>
+            {sounds.map(id => <Tune key={id} name={soundNames[id]} on={!local && s.soundId === id} play={native && s.soundVolume ? () => preview(id) : undefined}
+              pick={() => {
+                report(accessMeditation(owner, b => changeSettings(b, { soundId: id })).then(async () => {
+                  if (local) await invoke(owner, 'select', { id: '' });
+                  leave();
+                }));
+              }} />)}
+            {Object.entries(tracks).map(([id, title]) => <Tune key={id} name={title} on={local === id} play={() => preview(id)}
+              pick={() => localOp('select', id)} more={() => { choose(id); open(c.track); }} />)}
           </View>
+          {volume('soundVolume')}
+          <Divider />
+          <View>
+            {native?.importing === undefined ? <Row icon="music" label={c.import} trailing={go(colors.textMuted)} onPress={!native || busy ? undefined : () => void pick()} />
+              : <View style={row}>
+                <Txt tabular style={{ flexGrow: 1 }}>{c.hold} {native.importing}%</Txt>
+                <Action label={c.cancel} onPress={() => report(invoke(owner, 'cancelImport'))} />
+              </View>}
+            <Row icon="info" label={c.credit} trailing={go(colors.textMuted)} onPress={() => open(c.credit)} />
+          </View>
+          <Txt variant="small" tone="muted">{c.privacy} {c.limits} {c.dnd}</Txt>
         </>}
+        {sheet === c.credit && <>
+          <Txt variant="small" tone="muted">{c.creditNote}</Txt>
+          {credits.map(item => <Txt key={item.sound} variant="small" tone="muted">
+            {soundNames[item.sound]}: <Link url={item.url}>{item.by}</Link>
+            {'terms' in item && <> · <Link url={item.terms}>{item.licence}</Link></>}
+          </Txt>)}
+        </>}
+        {sheet === c.track && <View>
+          <Row icon="edit-2" label={c.rename} onPress={() => { input(tracks[track] ?? ''); open(c.rename); }} />
+          <Row icon="trash-2" tone="danger" label={c.remove} onPress={() => open(c.remove)} />
+        </View>}
         {sheet === c.rename && <>
           <TextInput value={text} maxLength={80} accessibilityLabel={c.rename} onChangeText={input} style={{ minHeight: 48, color: colors.text, fontSize: 18 }} />
           <Action disabled={!text.trim()} label={c.saved} onPress={() => localOp('rename', track)} />
         </>}
-        {sheet === c.remove && <><Txt>{tracks[track]}</Txt><Action label={c.remove} onPress={() => localOp('delete', track)} /></>}
+        {sheet === c.remove && <><Txt>{tracks[track]}</Txt><Button kind="danger" icon="trash-2" label={c.remove} onPress={() => localOp('delete', track)} /></>}
         {sheet === c.bind && <>
-          <Txt>{c.effect}</Txt><Txt tone="muted">{c.once}</Txt>
-          <Action label={c.unbind} onPress={() => bind({ kind: 'none' })} />
-          <Txt variant="bodyStrong">오늘·반복 할 일</Txt>
-          {tasks.filter(t => !t.completed_at && (!t.due_at || t.recurrence_rule || String(dueDate(t)) <= date)).map(t =>
-            <Action key={t.id} selected={s.completionTarget.kind === 'task' && s.completionTarget.id === t.id}
-              label={[t.title, projects?.find(p => p.id === t.project_id)?.name, dueDate(t)?.toString()].filter(Boolean).join(' · ')}
-              onPress={() => bind({ kind: 'task', id: t.id })} />)}
-          <Txt variant="bodyStrong">습관</Txt>
-          {habits.filter(h => !h.archived_at).map(h => <Action key={h.id} label={h.name} selected={s.completionTarget.kind === 'habit' && s.completionTarget.id === h.id} onPress={() => bind({ kind: 'habit', id: h.id })} />)}
+          <Txt variant="small" tone="muted">{c.effect} {c.once}</Txt>
+          <View accessibilityRole="radiogroup" accessibilityLabel={c.bind}>
+            <Goal label={c.unbind} on={s.completionTarget.kind === 'none'} pick={() => bind({ kind: 'none' })} />
+            <Txt variant="small" tone="muted" style={{ marginTop: space.md }}>오늘·반복 할 일</Txt>
+            {tasks.filter(t => !t.completed_at && (!t.due_at || t.recurrence_rule || String(dueDate(t)) <= date)).map(t =>
+              <Goal key={t.id} on={s.completionTarget.kind === 'task' && s.completionTarget.id === t.id} label={t.title}
+                detail={[projects?.find(p => p.id === t.project_id)?.name, day(t)].filter(Boolean).join(' · ')}
+                pick={() => bind({ kind: 'task', id: t.id })} />)}
+            <Txt variant="small" tone="muted" style={{ marginTop: space.md }}>습관</Txt>
+            {habits.filter(h => !h.archived_at).map(h => <Goal key={h.id} label={h.name} on={s.completionTarget.kind === 'habit' && s.completionTarget.id === h.id}
+              pick={() => bind({ kind: 'habit', id: h.id })} />)}
+          </View>
         </>}
         {sheet === c.target && decision && <>
           <Txt>{targetReason(decision.target)}</Txt>
@@ -371,9 +443,9 @@ export function MeditationPanel({ tasks, habits, date }: { tasks: Task[]; habits
           {review.spec.name && <Txt>{review.spec.name}</Txt>}
           <Action label={c.check} onPress={() => report(invoke(owner, 'ack', { id: review.id }).then(close))} />
         </>}
-        {/* Settings are saved as they are changed, so their sheets only close. */}
-        <Action onPress={close} label={sheet === c.cancel || sheet === c.complete ? c.keep
-          : sheet === c.rename || sheet === c.remove || sheet === c.target || sheet === c.resume ? c.cancel : c.close} />
+        {/* Settings are saved as they are changed, so their sheets only close, back to the page they came from. */}
+        <Action onPress={() => leave()} label={sheet === c.cancel || sheet === c.complete ? c.keep
+          : sheet === c.rename || sheet === c.remove || sheet === c.target || sheet === c.resume ? c.cancel : parents[sheet] ? c.back : c.close} />
       </ScrollView>
     </Sheet>
   </View>;

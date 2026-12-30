@@ -107,7 +107,7 @@ export default [
     tap('다시 쓴 글 모아보기'), { expectText: past[0].rewrite }, { expectText: second.rewrite }, { expectText: past[1].rewrite },
   ] },
   { name: 'rewrite-private-search', path, storage: multi, steps: [
-    tap('우정잉 일기 검색'), fill('다시 쓴 글 검색', '비를 맞고'), { expectText: '일치하는 글이 없어요.' },
+    tap('더 보기'), tap('우정잉 일기 검색'), fill('다시 쓴 글 검색', '비를 맞고'), { expectText: '일치하는 글이 없어요.' },
   ] },
   { name: 'rewrite-pretend', path, viewport: narrow, steps: [
     ...cover, tap('그냥 우기기'), tap('한 줄 남기기'), { expectText: '오늘은 정말 최고로 행복했다!' },

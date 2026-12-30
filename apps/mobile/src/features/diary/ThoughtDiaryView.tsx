@@ -1,6 +1,6 @@
 import * as Clipboard from 'expo-clipboard';
 import { router, useFocusEffect } from 'expo-router';
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   AppState,
@@ -57,13 +57,17 @@ import {
   diaryEditorMinHeight,
   diaryEndRoom,
   type DiaryQuickInsertKind,
+  type EmptyDayRun,
+  foldEmptyDays,
   formatCurrentHHMM,
   formatDiaryDay,
   formatDiaryDividerDate,
+  formatDaySpan,
   insertPromptIntoContent,
   joinDiaryText,
   keyboardFreeListHeight,
   MAX_DIARY_CHARS,
+  olderDaysToShow,
   parsePlainDate,
   pickFallbackPrompts,
   planDiaryDateJump,
@@ -94,41 +98,25 @@ const KEY_PROBLEM_KINDS = new Set<AiErrorKind>([
   'no_key', 'bad_key', 'no_credit', 'permission', 'model_unavailable', 'spend_limit',
 ]);
 const keyExtractorIso = (iso: string) => iso;
+/** In a browser a press on the bar would take the cursor out of the day it writes into. */
+const keepFocus = (e: { preventDefault: () => void }) => { if (Platform.OS === 'web') e.preventDefault(); };
+const QUICK_KEYS: readonly { kind: DiaryQuickInsertKind; text: string; label: string }[] = [
+  { kind: 'arrow', text: '->', label: '화살표 넣기' },
+  { kind: 'nextLineArrow', text: '줄바꿈 ->', label: '다음 줄 화살표 넣기' },
+  { kind: 'bullet', text: '목록', label: '목록 기호 넣기' },
+];
 
-interface DraftLenSnapshot {
-  iso: string;
-  length: number;
-}
-
-interface DraftLenStore {
-  subscribe: (listener: () => void) => () => void;
-  getSnapshot: () => DraftLenSnapshot | null;
-  set: (iso: string, length: number) => void;
-}
-
-function createDraftLenStore(): DraftLenStore {
-  let current: DraftLenSnapshot | null = null;
-  const listeners = new Set<() => void>();
-  return {
-    subscribe: (listener) => {
-      listeners.add(listener);
-      return () => { listeners.delete(listener); };
-    },
-    getSnapshot: () => current,
-    set: (iso, length) => {
-      if (current && current.iso === iso && current.length === length) return;
-      current = { iso, length };
-      listeners.forEach((listener) => listener());
-    },
-  };
-}
-
-/** Leaf component so minute ticks only re-render the timestamp pill, never the diary FlatList. */
+/**
+ * Leaf component so minute ticks only re-render the timestamp, never the diary FlatList. The one filled button of the page
+ * while nobody writes, the first of the writing keys (`small`) after that.
+ */
 const DiaryQuickBarTimestamp = memo(function DiaryQuickBarTimestamp({
   timeZone,
+  small,
   onPress,
 }: {
   timeZone: string;
+  small?: boolean;
   onPress: () => void;
 }) {
   const { colors } = useTheme();
@@ -142,33 +130,15 @@ const DiaryQuickBarTimestamp = memo(function DiaryQuickBarTimestamp({
       accessibilityRole="button"
       accessibilityLabel={`현재 시간 ${currentHHMM} 넣기`}
       onPress={onPress}
-      hitSlop={4}
       style={({ pressed }) => [
-        styles.quickKey,
-        { backgroundColor: colors.accent, minHeight: 38, opacity: pressed ? 0.75 : 1 },
+        small ? styles.quickKey : styles.startKey,
+        { backgroundColor: small ? colors.accentSoft : colors.accent, opacity: pressed ? 0.75 : 1 },
       ]}>
-      <Icon name="clock" size={16} color={colors.onAccent} />
-      <Txt variant="smallStrong" style={{ color: colors.onAccent }} tabular>{currentHHMM}</Txt>
+      {small ? null : <Icon name="clock" size={18} color={colors.onAccent} />}
+      <Txt variant="smallStrong" style={{ color: small ? colors.accentText : colors.onAccent }} tabular>
+        {small ? currentHHMM : `${currentHHMM} 기록 남기기`}
+      </Txt>
     </Pressable>
-  );
-});
-
-/** Leaf component so per-keystroke character count updates never re-render ThoughtDiaryView or its FlatList. */
-const DiaryCharCount = memo(function DiaryCharCount({
-  store,
-  displayDateIso,
-  storedLength,
-}: {
-  store: DraftLenStore;
-  displayDateIso: string;
-  storedLength: number;
-}) {
-  const live = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
-  const charCount = live?.iso === displayDateIso ? live.length : storedLength;
-  return (
-    <Txt variant="caption" tone="faint" tabular accessibilityLabel={`글자 수 ${charCount}자`}>
-      {`${charCount.toLocaleString('en-US')}자`}
-    </Txt>
   );
 });
 
@@ -210,7 +180,6 @@ export interface ThoughtDiaryViewProps {
   onCalendarOpenChange: (open: boolean) => void;
   searchOpen: boolean;
   onSearchOpenChange: (open: boolean) => void;
-  onHandoff: () => void;
   listRef: React.RefObject<FlatList<string> | null>;
   actionsRef: React.RefObject<ThoughtDiaryActions | null>;
 }
@@ -224,7 +193,8 @@ interface DiaryDayBlockProps {
   otherTexts?: string[];
   viewportHeight?: number;
   onFocusDay: (iso: string) => void;
-  onDraftLengthChange: (iso: string, length: number) => void;
+  /** An editor took or lost the cursor, or was typed in. */
+  onWriting: () => void;
   /** True for spoken words that came after the entry was deleted. */
   tooLate: (iso: string, text: string) => boolean;
   registerHandle: (iso: string, handle: DayBlockHandle | null) => void;
@@ -350,15 +320,15 @@ const DiaryDayBlock = memo(function DiaryDayBlock({
           inputRef.current?.focus();
         }}
         style={styles.dayDividerRow}>
-        <View style={[styles.dayDividerLine, { backgroundColor: isActive ? colors.accent : colors.border }]} />
+        <View style={[styles.dayDividerLine, { backgroundColor: colors.border }]} />
         <Txt
-          variant="meta"
+          variant="small"
           tone={isActive ? 'accent' : 'faint'}
           tabular
           style={styles.dayDividerLabel}>
-          {dividerLabel}
+          {isToday ? '오늘' : dividerLabel}
         </Txt>
-        <View style={[styles.dayDividerLine, { backgroundColor: isActive ? colors.accent : colors.border }]} />
+        <View style={[styles.dayDividerLine, { backgroundColor: colors.border }]} />
       </Pressable>
 
       {otherTexts?.length ? (
@@ -370,7 +340,7 @@ const DiaryDayBlock = memo(function DiaryDayBlock({
 });
 
 function DiaryEditor({
-  dateIso, dividerLabel, isToday, isActive, storedContent, onFocusDay, onDraftLengthChange, tooLate, registerHandle, onCaretMove, onPrompt, inputRef, appendRef,
+  dateIso, dividerLabel, isToday, isActive, storedContent, onFocusDay, onWriting, tooLate, registerHandle, onCaretMove, onPrompt, inputRef, appendRef,
   blockMinHeight, endRoom,
 }: Omit<DiaryDayBlockProps, 'viewportHeight'> & {
   inputRef: React.RefObject<TextInputInstance | null>;
@@ -434,8 +404,7 @@ function DiaryEditor({
     setBlank(true);
     selectionRef.current = { start: 0, end: 0 };
     replaceText('');
-    onDraftLengthChange(dateIso, 0);
-  }, [dateIso, onDraftLengthChange, replaceText]);
+  }, [replaceText]);
 
   const handleChangeText = useCallback((text: string) => {
     if (tooLate(dateIso, text)) return replaceText(draftRef.current);
@@ -443,10 +412,10 @@ function DiaryEditor({
     setBlank(!text);
     dirtyRef.current = true;
     typedText(text);
-    onDraftLengthChange(dateIso, text.length);
+    onWriting();
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(flush, AUTOSAVE_DELAY_MS);
-  }, [dateIso, flush, onDraftLengthChange, replaceText, tooLate, typedText]);
+  }, [dateIso, flush, onWriting, replaceText, tooLate, typedText]);
 
   const moveCaret = useCallback((pos: number) => {
     selectionRef.current = { start: pos, end: pos };
@@ -597,10 +566,12 @@ function DiaryEditor({
       onFocus={() => {
         setFocused(true);
         onFocusDay(dateIso);
+        onWriting();
       }}
       onBlur={() => {
         setFocused(false);
         flush();
+        onWriting();
       }}
       onLayout={(e) => {
         const width = e.nativeEvent.layout.width;
@@ -635,11 +606,28 @@ function DiaryEditor({
   );
 }
 
+/** A run of days without writing, as one line that opens them all. */
+const FoldedDays = memo(function FoldedDays({ run, today, onOpen }: {
+  run: EmptyDayRun; today: Temporal.PlainDate; onOpen: (dates: readonly string[]) => void;
+}) {
+  const { colors } = useTheme();
+  const span = formatDaySpan(run.from, run.to, today);
+  return (
+    <Pressable
+      accessibilityRole="button" accessibilityLabel={`${span} · ${run.dates.length}일 펼치기`} aria-expanded={false}
+      onPress={() => onOpen(run.dates)} style={({ pressed }) => [styles.foldedDays, pressed && { opacity: 0.6 }]}>
+      <Txt variant="small" tone="muted" tabular>{span}</Txt>
+      <Icon name="chevron-down" size={14} color={colors.textFaint} />
+    </Pressable>
+  );
+});
+
 /**
  * 관찰일기: Chronological infinite-scroll diary feed (KakaoTalk + Logseq hybrid).
  * Yesterday sits directly above today's writing space so scrolling up immediately surfaces prior context,
  * while data and FlatList virtualization stay cleanly split by date so years of notes never slow down.
- * Includes a one-tap quick-insert bar (`->`, newline `->`, current `HH:MM`) right above the keyboard.
+ * At rest one button starts writing with the time; the other quick-insert keys (`->`, newline `->`, list) are there only
+ * while somebody writes. The bar keeps its height, so nothing moves under the cursor when they come and go.
  */
 export function ThoughtDiaryView({
   today,
@@ -657,12 +645,10 @@ export function ThoughtDiaryView({
   onCalendarOpenChange,
   searchOpen,
   onSearchOpenChange,
-  onHandoff,
   listRef,
   actionsRef,
 }: ThoughtDiaryViewProps) {
   const { colors } = useTheme();
-  const { width, fontScale } = useWindowDimensions();
   const { dayStartHour } = usePersonalPrefs();
   const diaryMap = useDiaryMap();
   const aiKey = useAiKeyStatus();
@@ -696,7 +682,6 @@ export function ThoughtDiaryView({
   // The list's height with the keyboard down: what today's block is sized from (see `keyboardFreeListHeight`).
   const [listHeight, setListHeight] = useState(0);
   const [initialPositioned, setInitialPositioned] = useState(false);
-  const [draftLenStore] = useState(createDraftLenStore);
 
   // AI writing prompt state
   const [promptVisible, setPromptVisible] = useState(false);
@@ -748,6 +733,19 @@ export function ThoughtDiaryView({
   useEffect(() => {
     streamDatesRef.current = streamDates;
   }, [streamDates]);
+
+  // Empty days are one quiet line, except those opened on this visit: an editor that had the cursor is never taken away.
+  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set([activeDateIso]));
+  if (!opened.has(activeDateIso)) setOpened(new Set([...opened, activeDateIso]));
+  const folded = useMemo(() => foldEmptyDays(streamDates, (iso) => iso >= todayIso || iso === streamBottomDateIso
+    || opened.has(iso) || !!diaryMap[iso]?.content || !!diaryMap[iso]?.otherTexts?.length), [diaryMap, opened, streamBottomDateIso, streamDates, todayIso]);
+  const foldedRef = useRef(folded);
+  useLayoutEffect(() => { foldedRef.current = folded; }, [folded]);
+  const unfoldDays = useCallback((dates: readonly string[]) => {
+    haptic.tap();
+    userScrolledRef.current = true;
+    setOpened((prev) => new Set([...prev, ...dates]));
+  }, []);
 
   const diaryDates = useMemo(() => calendarOpen ? diaryDatesSet(diaryMap) : undefined, [calendarOpen, diaryMap]);
 
@@ -853,9 +851,31 @@ export function ThoughtDiaryView({
     else handlesRef.current.delete(iso);
   }, []);
 
-  const handleDraftLengthChange = useCallback((iso: string, length: number) => {
-    draftLenStore.set(iso, length);
-  }, [draftLenStore]);
+  // The writing keys follow the cursor, not the keyboard: with a hardware keyboard no other one ever opens. They also go
+  // when the keyboard is put away, and are back with the next letter. The wait is for the cursor on its way from one day,
+  // or from a key of the bar, to the next.
+  const [writing, setWriting] = useState(false);
+  const writingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const writingBarRef = useRef(false);
+  const settleWriting = useCallback(() => {
+    if (writingTimerRef.current !== null) clearTimeout(writingTimerRef.current);
+    writingTimerRef.current = null;
+    const focused = [...handlesRef.current.values()].some((handle) => handle.isFocused());
+    if (focused) return setWriting(true);
+    writingTimerRef.current = setTimeout(() => {
+      writingTimerRef.current = null;
+      setWriting(writingBarRef.current || [...handlesRef.current.values()].some((handle) => handle.isFocused()));
+    }, 200);
+  }, []);
+  useEffect(() => {
+    const shown = Keyboard.addListener('keyboardDidShow', settleWriting);
+    const hidden = Keyboard.addListener('keyboardDidHide', () => setWriting(false));
+    return () => {
+      shown.remove();
+      hidden.remove();
+      if (writingTimerRef.current !== null) clearTimeout(writingTimerRef.current);
+    };
+  }, [settleWriting]);
 
   const flushAllBlocks = useCallback(() => {
     for (const handle of handlesRef.current.values()) {
@@ -883,11 +903,13 @@ export function ThoughtDiaryView({
     if (Platform.OS === 'web') {
       webPrependPrevHeightRef.current = contentHeightRef.current;
     }
-    setLoadedDays((prev) => Math.min(MAX_STREAM_DAYS, prev + PAGE_SIZE));
+    setLoadedDays(olderDaysToShow(streamBottomDate, loadedDays, Object.keys(getDiaryMap()), PAGE_SIZE, MAX_INLINE_EXPAND_DAYS, MAX_STREAM_DAYS));
     setTimeout(() => {
       loadingOlderRef.current = false;
+      // Days that joined a folded line added no height: the next letter must not be taken for them.
+      webPrependPrevHeightRef.current = null;
     }, 350);
-  }, [loadedDays]);
+  }, [loadedDays, streamBottomDate]);
 
   const jumpToDate = useCallback((iso: string, shouldFocus: boolean) => {
     const plan = planDiaryDateJump(iso, today, streamBottomIso, loadedDays, STREAM_BOUNDS);
@@ -901,7 +923,8 @@ export function ThoughtDiaryView({
     const sameWindow = plan.streamBottomIso === streamBottomIso && plan.loadedDays === loadedDays;
     const listReady = listHeightRef.current > 0 && Boolean(listRef.current);
 
-    if (sameWindow && listReady) {
+    // A day inside a folded line has to be drawn before it can be scrolled to.
+    if (sameWindow && listReady && !foldedRef.current.has(iso)) {
       const idx = streamDatesRef.current.indexOf(iso);
       if (idx >= 0) {
         pendingJumpRef.current = null;
@@ -942,10 +965,11 @@ export function ThoughtDiaryView({
     const pending = pendingJumpRef.current;
     if (!pending || listHeight <= 0) return;
     const idx = streamDates.indexOf(pending.iso);
-    if (idx < 0) return;
-    pendingJumpRef.current = null;
+    if (idx < 0 || folded.has(pending.iso)) return;
     const animated = pending.animated ?? true;
     const timer = setTimeout(() => {
+      if (pendingJumpRef.current !== pending) return;
+      pendingJumpRef.current = null;
       if (pending.toEnd || idx === streamDates.length - 1) {
         pendingBottomSyncRef.current = false;
         scrollToBottomExact(animated);
@@ -958,7 +982,7 @@ export function ThoughtDiaryView({
       }
     }, 80);
     return () => clearTimeout(timer);
-  }, [listHeight, markInitialPositioned, scrollToBottomExact, scrollToStreamIndex, streamDates]);
+  }, [folded, listHeight, markInitialPositioned, scrollToBottomExact, scrollToStreamIndex, streamDates]);
 
   // Honor external deep-link jumps (e.g. /diary?date=2026-01-15 while already mounted).
   useEffect(() => {
@@ -1088,7 +1112,7 @@ export function ThoughtDiaryView({
       setDisplayDateIso(activeDateRef.current);
       return;
     }
-    const first = viewableItems[0]?.item;
+    const first = viewableItems.find((v) => typeof v.item === 'string' && !foldedRef.current.has(v.item))?.item;
     if (typeof first === 'string') setDisplayDateIso(first);
   }, []);
 
@@ -1164,6 +1188,13 @@ export function ThoughtDiaryView({
   const handleTimestampInsert = useCallback(() => {
     handleQuickInsert('timestamp');
   }, [handleQuickInsert]);
+
+  // The cursor can still be in a day whose keyboard was put away: only a fresh focus brings that one back.
+  const handleStartWriting = useCallback(() => {
+    const input = handlesRef.current.get(resolveTargetDateIso())?.input();
+    if (Platform.OS !== 'web' && input?.isFocused() && !Keyboard.isVisible()) input.blur();
+    handleQuickInsert('timestamp');
+  }, [handleQuickInsert, resolveTargetDateIso]);
 
   const handleDismissKeyboard = useCallback(() => {
     haptic.tap();
@@ -1323,6 +1354,9 @@ export function ThoughtDiaryView({
 
   const openPromptForPage = useCallback(() => actionsRef.current?.openPrompt(), [actionsRef]);
   const renderDayItem = useCallback(({ item: dateIso }: { item: string }) => {
+    const run = folded.get(dateIso);
+    if (run === null) return null;
+    if (run) return <FoldedDays run={run} today={today} onOpen={unfoldDays} />;
     const dateObj = parsePlainDate(dateIso);
     const dividerLabel = dateObj ? formatDiaryDividerDate(dateObj, today) : dateIso;
     const isBottomAnchor = dateIso === streamBottomDateIso;
@@ -1336,20 +1370,18 @@ export function ThoughtDiaryView({
         storedContent={diaryMap[dateIso]?.content ?? ''}
         viewportHeight={isBottomAnchor ? listHeight : undefined}
         onFocusDay={handleFocusDay}
-        onDraftLengthChange={handleDraftLengthChange}
+        onWriting={settleWriting}
         tooLate={tooLate}
         registerHandle={registerHandle}
         onCaretMove={ensureCaretComfort}
         onPrompt={dateIso === activeDateIso && !promptVisible ? openPromptForPage : undefined}
       />
     );
-  }, [activeDateIso, openPromptForPage, promptVisible, diaryMap, ensureCaretComfort, handleDraftLengthChange, handleFocusDay, listHeight, registerHandle, streamBottomDateIso, today, todayIso, tooLate]);
+  }, [activeDateIso, openPromptForPage, promptVisible, diaryMap, ensureCaretComfort, folded, handleFocusDay, listHeight, registerHandle, settleWriting, streamBottomDateIso, today, todayIso, tooLate, unfoldDays]);
 
   const headerDate = useMemo(() => parsePlainDate(displayDateIso) ?? today, [displayDateIso, today]);
   const dateStamp = formatDiaryDay(headerDate, today);
   const isAtToday = isViewingToday && displayDateIso === todayIso && streamBottomIso === null;
-  const compactTools = width / fontScale < (isAtToday ? 390 : 428);
-  const shortDate = formatDiaryDay(headerDate, today, !compactTools);
   const noKeyNeedsNotice = promptVisible && aiKey.ready && !aiKey.hasKey && promptBatch.length === 0 && promptState.status !== 'loading';
 
   const listHeader = loadedDays < MAX_STREAM_DAYS ? (
@@ -1369,64 +1401,37 @@ export function ThoughtDiaryView({
 
   return (
     <ScreenKeyboardAvoid>
-      {/* Reflection and navigation share one row. */}
+      {/* The day at the left, the one thing to do with a whole day at the right. 검색 and AI랑 읽기 are in ⋯. */}
       <View style={styles.paperTopRow}>
-        <View style={styles.paperTopLeft}>
-          {displayDateIso <= todayIso ? (
-            <Pressable
-              accessibilityRole="button" accessibilityLabel="하루 돌아보기"
-              onPress={handleOpenReview} hitSlop={4}
-              style={({ pressed }) => [styles.promptTrigger, { borderColor: colors.border, backgroundColor: pressed ? colors.surfaceMuted : colors.surface }]}>
-              <Icon name="sun" size={14} color={colors.accentText} />
-              <Txt variant="metaStrong" tone="accent">{compactTools ? '돌아보기' : '하루 돌아보기'}</Txt>
-            </Pressable>
-          ) : null}
-          <Pressable
-            accessibilityRole="button" accessibilityLabel="AI랑 읽기"
-            onPress={onHandoff} hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
-            style={({ pressed }) => [styles.promptTrigger, { borderColor: colors.border, backgroundColor: pressed ? colors.surfaceMuted : colors.surface }]}>
-            <Txt variant="metaStrong" tone="accent">{compactTools ? 'AI 읽기' : 'AI랑 읽기'}</Txt>
-          </Pressable>
-        </View>
-
-        <View style={styles.paperTopRight}>
-          {!isAtToday ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="오늘 일기로 돌아가기"
-              hitSlop={8}
-              onPress={handleReturnTodayPress}
-              style={({ pressed }) => [styles.todayLink, pressed && { opacity: 0.6 }]}>
-              <Txt variant="metaStrong" tone="accent">오늘</Txt>
-            </Pressable>
-          ) : null}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${dateStamp} 날짜 선택`}
+          onPress={() => {
+            haptic.tap();
+            onCalendarOpenChange(true);
+          }}
+          style={({ pressed }) => [styles.topKey, pressed && { opacity: 0.6 }]}>
+          <Txt variant="bodyStrong" tabular>{dateStamp}</Txt>
+          <Icon name="chevron-down" size={16} color={colors.textMuted} />
+        </Pressable>
+        {!isAtToday ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={`${dateStamp} 날짜 선택`}
-            hitSlop={8}
-            onPress={() => {
-              haptic.tap();
-              onCalendarOpenChange(true);
-            }}
-            style={({ pressed }) => [styles.dateStampBtn, pressed && { opacity: 0.6 }]}>
-            <Txt variant="meta" tone={isAtToday ? 'faint' : 'accent'} tabular>{shortDate}</Txt>
-            <Icon name="chevron-down" size={12} color={isAtToday ? colors.textFaint : colors.accentText} />
+            accessibilityLabel="오늘 일기로 돌아가기"
+            onPress={handleReturnTodayPress}
+            style={({ pressed }) => [styles.topKey, pressed && { opacity: 0.6 }]}>
+            <Txt variant="smallStrong" tone="accent">오늘</Txt>
           </Pressable>
+        ) : null}
+        {displayDateIso <= todayIso ? (
           <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="일기 검색"
-            hitSlop={6}
-            onPress={() => {
-              haptic.tap();
-              onSearchOpenChange(true);
-            }}
-            style={({ pressed }) => [
-              styles.topIconBtn,
-              pressed && { backgroundColor: colors.surfaceMuted },
-            ]}>
-            <Icon name="search" size={15} color={colors.textMuted} />
+            accessibilityRole="button" accessibilityLabel="하루 돌아보기"
+            onPress={handleOpenReview}
+            style={({ pressed }) => [styles.topKey, styles.reviewKey, pressed && { opacity: 0.6 }]}>
+            <Icon name="sun" size={16} color={colors.accentText} />
+            <Txt variant="smallStrong" tone="accent">하루 돌아보기</Txt>
           </Pressable>
-        </View>
+        ) : null}
       </View>
 
       {/* Optional AI writing prompt strip */}
@@ -1552,62 +1557,48 @@ export function ThoughtDiaryView({
 
       {/* Slim one-tap writing toolbar anchored cleanly above the keyboard */}
       <VoiceStrip target={speech} style={styles.voiceStrip}><DictationTidySwitch /></VoiceStrip>
-      <View style={[styles.quickBar, { borderTopColor: colors.border, backgroundColor: colors.background }]}>
-        <View style={styles.quickBarLeft}>
-          <DiaryQuickBarTimestamp timeZone={timeZone} onPress={handleTimestampInsert} />
+      <View
+        onPointerDown={keepFocus}
+        onFocus={() => {
+          writingBarRef.current = writing;
+          settleWriting();
+        }}
+        onBlur={() => {
+          writingBarRef.current = false;
+          settleWriting();
+        }}
+        style={[styles.quickBar, { borderTopColor: colors.border, backgroundColor: colors.background }]}>
+        {writing ? (
+          <ScrollView
+            key="keys" horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always"
+            style={styles.quickKeysBox} contentContainerStyle={styles.quickKeys}>
+            <DiaryQuickBarTimestamp small timeZone={timeZone} onPress={handleTimestampInsert} />
+            {QUICK_KEYS.map(({ kind, text, label }) => (
+              <Pressable
+                key={kind}
+                accessibilityRole="button"
+                accessibilityLabel={label}
+                onPress={() => handleQuickInsert(kind)}
+                style={({ pressed }) => [
+                  styles.quickKey,
+                  { backgroundColor: colors.surfaceMuted, opacity: pressed ? 0.65 : 1 },
+                ]}>
+                <Txt variant="smallStrong" tabular>{text}</Txt>
+              </Pressable>
+            ))}
+          </ScrollView>
+        ) : <DiaryQuickBarTimestamp key="start" timeZone={timeZone} onPress={handleStartWriting} />}
+        <VoiceButton key="voice" target={speech} />
+        {writing ? (
           <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="화살표 넣기"
-            onPress={() => handleQuickInsert('arrow')}
-            hitSlop={4}
-            style={({ pressed }) => [
-              styles.quickKey,
-              { backgroundColor: colors.surfaceMuted, opacity: pressed ? 0.65 : 1 },
-            ]}>
-            <Txt variant="smallStrong" tone="accent" tabular>{'->'}</Txt>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="다음 줄 화살표 넣기"
-            onPress={() => handleQuickInsert('nextLineArrow')}
-            hitSlop={4}
-            style={({ pressed }) => [
-              styles.quickKey,
-              { backgroundColor: colors.surfaceMuted, opacity: pressed ? 0.65 : 1 },
-            ]}>
-            <Txt variant="smallStrong" tone="muted" tabular>{'줄바꿈 ->'}</Txt>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="목록 기호 넣기"
-            onPress={() => handleQuickInsert('bullet')}
-            hitSlop={4}
-            style={({ pressed }) => [
-              styles.quickKey,
-              { backgroundColor: colors.surfaceMuted, opacity: pressed ? 0.65 : 1 },
-            ]}>
-            <Txt variant="smallStrong" tone="muted">목록</Txt>
-          </Pressable>
-        </View>
-        <View style={styles.quickBarRight}>
-          <DiaryCharCount
-            store={draftLenStore}
-            displayDateIso={displayDateIso}
-            storedLength={diaryMap[displayDateIso]?.content.length ?? 0}
-          />
-          <VoiceButton target={speech} />
-          <Pressable
+            key="down"
             accessibilityRole="button"
             accessibilityLabel="키보드 내리기"
             onPress={handleDismissKeyboard}
-            hitSlop={6}
-            style={({ pressed }) => [
-              styles.dismissKey,
-              { backgroundColor: pressed ? colors.surfaceMuted : 'transparent' },
-            ]}>
+            style={({ pressed }) => [styles.quickKey, { flexGrow: 0, opacity: pressed ? 0.6 : 1 }]}>
             <Txt variant="smallStrong" tone="muted">내리기</Txt>
           </Pressable>
-        </View>
+        ) : null}
       </View>
 
       <Sheet visible={!!reviewDate} onClose={() => onReviewDateChange(null)}
@@ -1633,52 +1624,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: space.sm,
+    columnGap: space.md,
     paddingHorizontal: space.lg,
-    paddingTop: space.md,
-    paddingBottom: space.md,
+    paddingTop: space.xs,
   },
-  paperTopLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: space.sm,
-    flexShrink: 1,
-  },
-  paperTopRight: {
-    flexDirection: 'row',
-    marginLeft: 'auto',
-    alignItems: 'center',
-    gap: space.xs,
-    flexShrink: 0,
-  },
-  promptTrigger: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 10,
-    minHeight: 30,
-    borderRadius: radius.pill,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  todayLink: {
-    paddingHorizontal: 6,
-    paddingVertical: 4,
-  },
-  dateStampBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    paddingVertical: 4,
-    paddingLeft: 4,
-  },
-  topIconBtn: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  topKey: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44 },
+  reviewKey: { marginLeft: 'auto' },
   promptOuter: {
     paddingHorizontal: space.lg,
     paddingBottom: space.xs,
@@ -1775,48 +1726,39 @@ const styles = StyleSheet.create({
   },
   blankPrompt: { position: 'absolute', top: 0, left: 0, right: 0 },
   blankRoom: { opacity: 0, pointerEvents: 'none' },
-  blankChip: { alignSelf: 'flex-start', marginTop: space.sm },
+  blankChip: { alignSelf: 'flex-start', marginTop: space.sm, minHeight: 44 },
   voiceStrip: { marginHorizontal: space.sm, marginBottom: space.xs },
   quickBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    flexWrap: 'wrap',
-    gap: space.xs,
-    paddingHorizontal: 6,
+    gap: space.sm,
+    paddingHorizontal: space.sm,
     paddingVertical: 4,
+    // The filled button, its padding and the line above: the same with the smaller keys in it.
+    minHeight: 57,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
-  quickBarLeft: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    flexShrink: 1,
-    alignItems: 'center',
-    gap: 4,
-  },
-  quickBarRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: space.xs,
-    marginLeft: 'auto',
-    flexShrink: 0,
-  },
+  quickKeysBox: { flex: 1 },
+  quickKeys: { flexGrow: 1, alignItems: 'center', gap: 6 },
   quickKey: {
+    flexGrow: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: space.sm,
+    minWidth: 44,
+    height: 44,
+    borderRadius: radius.md,
+  },
+  startKey: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 4,
-    paddingHorizontal: 6,
-    minHeight: 34,
-    borderRadius: radius.sm,
+    gap: space.sm,
+    height: 48,
+    borderRadius: radius.pill,
   },
-  dismissKey: {
-    paddingHorizontal: 6,
-    minHeight: 34,
-    borderRadius: radius.sm,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  foldedDays: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, minHeight: 48 },
   versionItem: {
     paddingVertical: space.md,
     gap: space.sm,
