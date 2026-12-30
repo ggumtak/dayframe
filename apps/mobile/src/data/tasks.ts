@@ -1178,6 +1178,7 @@ export function useSectionActions() {
       create.mutate({ project_id: projectId, name, ...(position !== undefined ? { position } : {}) }, { onSuccess }),
     rename: (id: string, name: string) => rename.mutate({ id, patch: { name } }),
     remove: (id: string) => remove.mutate(id),
+    createAsync: create.mutateAsync,
     creating: create.isPending,
   };
 }
@@ -1191,6 +1192,7 @@ export function useProjectActions() {
     create: (name: string, onSuccess?: (project: Project) => void, look?: ListLook) => create.mutate({ name, look }, { onSuccess }),
     rename: (id: string, name: string) => rename.mutate({ id, name }),
     remove: (id: string) => remove.mutate(id),
+    createAsync: create.mutateAsync,
     creating: create.isPending,
   };
 }
@@ -1202,6 +1204,7 @@ export function useTagActions() {
   const remove = useMutation<void, Error, string>({ mutationKey: writes.deleteTag, scope });
   return {
     create: (name: string, onSuccess?: (tag: Tag) => void) => create.mutate(name, { onSuccess }),
+    createAsync: create.mutateAsync,
     rename: (id: string, name: string) => rename.mutate({ id, name }),
     remove: (id: string) => remove.mutate(id),
   };

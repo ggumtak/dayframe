@@ -10,7 +10,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { MonthCalendar } from '@/components/MonthCalendar';
 import { Button, Chip, Divider, Icon, IconButton, type IconName, Row, Segmented, Sheet, Txt } from '@/components/ui';
-import { queryClient } from '@/data/client';
+import { afterWrite } from '@/data/afterWrite';
+import { claimedAccountId, queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
 import {
   hideTasks, nextPosition, openFamily, unhideTasks, useProjectActions, useProjects, useSectionActions, useSections,
@@ -155,6 +156,13 @@ export function BatchBar({
   const [sectionProjectId, setSectionProjectId] = useState<string | null>(null);
   const [newTag, setNewTag] = useState('');
   const deferTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // A new list, section or tag can come back after this bar is gone: the tasks still follow, but the next selection stays.
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   useEffect(() => () => {
     if (deferTimer.current) {
@@ -772,17 +780,17 @@ export function BatchBar({
     const targets = [...movable];
     const snapshot = snapshotFields(targets, ['project_id', 'section_id']);
     const what = single ? subject : `할 일 ${targets.length}개`;
-    projectActions.create(trimmed, (created) => {
+    afterWrite(projectActions.createAsync({ name: trimmed }), claimedAccountId, (created) => {
       haptic.success();
       for (const task of targets) {
         actions.update(task.id, { project_id: created.id, section_id: null });
       }
-      setSheet(null);
+      if (mounted.current) setSheet(null);
       showToast(`${what}${josa(what, '을/를')} #${created.name} 목록으로 묶었어요.`, {
         actionLabel: '실행 취소',
         onAction: () => restore(actions.update, snapshot),
       });
-      onCancel();
+      if (mounted.current) onCancel();
     });
   };
 
@@ -801,18 +809,18 @@ export function BatchBar({
     const snapshot = snapshotFields(targets, ['project_id', 'section_id']);
     const what = single ? subject : `할 일 ${targets.length}개`;
     const projectLabel = projectNameById.get(targetProjectId);
-    sectionActions.create(targetProjectId, trimmed, nextPos, (created) => {
+    afterWrite(sectionActions.createAsync({ project_id: targetProjectId, name: trimmed, position: nextPos }), claimedAccountId, (created) => {
       haptic.success();
       for (const task of targets) {
         actions.update(task.id, { project_id: created.project_id, section_id: created.id });
       }
-      setSheet(null);
+      if (mounted.current) setSheet(null);
       const destLabel = projectLabel ? `#${projectLabel} · ${created.name}` : `‘${created.name}’ 섹션`;
       showToast(`${what}${josa(what, '을/를')} ${destLabel}${josa(destLabel, '으로/로')} 묶었어요.`, {
         actionLabel: '실행 취소',
         onAction: () => restore(actions.update, snapshot),
       });
-      onCancel();
+      if (mounted.current) onCancel();
     });
   };
 
@@ -867,7 +875,7 @@ export function BatchBar({
     }
     const targetIds = [...selectedIds];
     const currentSubject = subject;
-    tagActions.create(name, (created) => {
+    afterWrite(tagActions.createAsync(name), claimedAccountId, (created) => {
       haptic.tap();
       for (const taskId of targetIds) actions.setTags({ taskId, attach: [created.id], detach: [] });
       showToast(`${currentSubject}에 @${created.name} 태그를 붙였어요.`, {
