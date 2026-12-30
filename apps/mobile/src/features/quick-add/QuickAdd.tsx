@@ -64,7 +64,7 @@ import { elevation, priorityTone, radius, space, type, useMotion, useTheme } fro
 import { parseErrorMessage, quickAddCopy } from './copy';
 import { HighlightInput, type PillPalette } from './HighlightInput';
 import {
-  changeInput, deriveAppliedValues, editAnalysisLine, type InputState, keepLiteral, resetInput,
+  changeInput, deriveAppliedValues, editAnalysisLine, type InputState, keepLiteral, moveTime, resetInput,
 } from './inputModel';
 import { draftKey, hasAnchoredDate } from './shownDay';
 import { clockInDigits } from './spokenClock';
@@ -907,11 +907,20 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
     }
     applyPickedTime(timeInputText(parsedCustomTime, personalPrefs.timeFormat));
   };
-  /** Going on from a typed time takes it along. False while it cannot be read: it stays on screen, marked. */
+  /**
+   * Going on to another setting takes a typed time along. False while it cannot be read: it stays on screen, marked.
+   * With recognition off it is left behind: only 적용 may turn that on and read the title again.
+   */
   const takeTypedTime = () => {
-    if (openPane !== 'time' || !customTimeText.trim() || (parsedCustomTime !== null && parsedCustomTime === draftMinutes)) return true;
-    applyCustomTime();
-    return parsedCustomTime !== null;
+    if (openPane !== 'time' || plainText || !customTimeText.trim()) return true;
+    if (parsedCustomTime === null) {
+      haptic.warning();
+      return false;
+    }
+    if (parsedCustomTime === draftMinutes) return true;
+    const time = timeInputText(parsedCustomTime, personalPrefs.timeFormat);
+    updateAnalysisLine((current, lineTokens) => moveTime(current, time, lineTokens));
+    return true;
   };
 
   const applyPickedDuration = (word: string | null, minutes?: number) => {
@@ -972,8 +981,10 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
 
   /** A part of 일정: the same press goes back to the days. */
   const toggleSchedulePart = (pane: 'time' | 'duration' | 'repeat' | 'reminder') => {
-    if (!takeTypedTime()) return;
-    if (openPane !== pane) return togglePane(pane);
+    if (openPane !== pane) {
+      if (takeTypedTime()) togglePane(pane);
+      return;
+    }
     haptic.tap();
     openCalendarPane();
   };
@@ -1256,11 +1267,16 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
   const notesAway = !showNotes && !!notes.trim();
   // What was set and has no tile of its own. An open pane already shows its own part.
   const inMore = openPane === 'more';
-  const showPills = !scheduleOpen && !!(durationLabel || repeat || reminderChipLabel || afterName || draft?.tags.some(tag => !isHiddenTag(tag))
+  const showPills = !scheduleOpen && !!(durationLabel || repeat || reminderChipLabel || afterName || (parent && draft?.project) || draft?.tags.some(tag => !isHiddenTag(tag))
       || (!inMore && ((draft && draft.priority < 4) || kindOverride || isKeepOpenOn || notesAway)));
   const typedList = !!draft?.project;
   const listValue = [typedList ? draft?.project + (isNewProject ? ' · 새 목록' : '') : defaultProjectName ?? '미분류', selectedSectionName]
     .filter(Boolean).join(' · ');
+  const clearList = () => {
+    stripToken((token) => token.kind === 'project');
+    setClearedDefaultProject(true);
+    setChosenSectionId(null);
+  };
   const moreTile = (
     <ValueTile names label={quickAddCopy.more} value={large ? undefined : quickAddCopy.moreInside}
       a11yLabel="더 많은 설정" open={MORE_PANES.includes(openPane)} onPress={() => togglePane('more')} />
@@ -1272,7 +1288,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
         a11yLabel={due ? `일정 ${due} 바꾸기` : applied.defaultDate === 'default' ? `${defaultLabel} 일정 바꾸기` : '날짜 선택'}
         clearLabel="일정 지우기" onPress={() => {
           haptic.tap();
-          if (takeTypedTime()) toggleCalendarPane();
+          toggleCalendarPane();
         }}
         onClear={due ? () => {
           if (applied.schedule === 'recurrence') {
@@ -1287,11 +1303,7 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
           label="목록" value={listValue} muted={!typedList} line={large} open={openPane === 'project'}
           a11yLabel={typedList ? `목록 ${listValue} 바꾸기` : defaultProjectName ? `기본 목록 ${listValue} 바꾸기` : '목록 선택'}
           clearLabel="목록 지우기" onPress={() => togglePane('project')}
-          onClear={typedList ? () => {
-            stripToken((token) => token.kind === 'project');
-            setClearedDefaultProject(true);
-            setChosenSectionId(null);
-          } : undefined} />
+          onClear={typedList ? clearList : undefined} />
       )}
     </Pair>
   );
@@ -1864,6 +1876,18 @@ function QuickAddSheet({ defaults, frame, onClose, onOpenTemplates }: {
                   clearLabel="먼저 끝낼 일 지우기"
                   onEdit={() => togglePane('after')}
                   onClear={() => setAfterChoice(undefined)} />
+              </Animated.View>
+            ) : null}
+
+            {/* A subtask has no 목록 half: a list read from the words is cleared here. */}
+            {parent && draft?.project ? (
+              <Animated.View entering={pillEnter}>
+                <EditablePill
+                  icon="hash"
+                  label={draft.project + (isNewProject ? ' · 새 목록' : '')}
+                  editLabel={`목록 ${draft.project}`}
+                  clearLabel="목록 지우기"
+                  onClear={clearList} />
               </Animated.View>
             ) : null}
 
