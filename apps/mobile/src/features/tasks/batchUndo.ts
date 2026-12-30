@@ -48,6 +48,13 @@ export function toggleSelectAll(prev: ReadonlySet<string> | null, ids: readonly 
   return all ? new Set() : new Set(ids);
 }
 
+/** What stays selected once a list shows only `shown`: nothing out of sight, and no selection mode when that was all of it. */
+export function keepShown(prev: Set<string> | null, shown: readonly string[]): Set<string> | null {
+  if (!prev?.size) return prev;
+  const kept = new Set(shown.filter((id) => prev.has(id)));
+  return kept.size === prev.size ? prev : kept.size ? kept : null;
+}
+
 /** The selected tasks that still exist, in the order of `ids`; ids of tasks that are gone (done, deleted) drop out. */
 export function resolveSelected<T>(ids: ReadonlySet<string>, byId: ReadonlyMap<string, T>): T[] {
   const out: T[] = [];

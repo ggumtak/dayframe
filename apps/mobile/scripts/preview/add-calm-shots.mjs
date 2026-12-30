@@ -132,7 +132,7 @@ const search = [
     // The found words are drawn on their own, so the title is not one text.
     ...run(page => page.locator('body').innerText().then(text => assert.ok(text.replace(/\s/g, '').includes('분기보고서초안제출'))))] },
   { name: 'ac-search-save', steps: [type('보고서', WORDS), click(FILTERS), { wait: 500 }, { click: { text: '필터 저장' } }, { wait: 700 }, { expectText: '목록 탭에 고정' }] },
-  // A saved filter is another search: nothing picked in the last one stays picked out of sight.
+  // Nothing picked is left in sight: picking is over.
   { name: 'ac-search-picked', steps: [type('우유', WORDS), click('할 일 여러 개 선택'), { click: { text: '모두 선택' } }, click(FILTERS), { wait: 500 }, { click: { text: '저장됨' } },
     { click: { text: '가장 중요한 일' } }, { wait: 600 }, ...run(page => there(page, '할 일 여러 개 선택'))] },
   { name: 'ac-search-tag', steps: [{ click: { text: FILTERS } }, { wait: 500 }, { click: { label: '태그' } }, { wait: 300 }, { hold: { label: '@전화 태그 검색' } }, { wait: 800 }] },
@@ -142,3 +142,9 @@ const search = [
 ].map(shot => ({ ...base, path: '/search', ...shot }));
 
 export default [...add, ...search];
+  // Selected is what is selected and shown: a list, a word or a ready filter takes the rest out for good.
+  { name: 'ac-search-shown', steps: [type('초안', WORDS), click('할 일 여러 개 선택'), { click: { text: '모두 선택' } }, { expectText: '2개 선택됨' }, click(FILTERS), { wait: 500 }, { click: { label: '목록' } }, click('업무 5'),
+    { wait: 600 }, { expectText: '1개 선택됨' }, { snap: 'list' }, type('초안', WORDS), { wait: 500 }, { expectText: '1개 선택됨' }, { click: { text: '모두 선택' } }, { expectText: '2개 선택됨' }, type('블로그', WORDS), { wait: 500 }, { expectText: '1개 선택됨' },
+    click(FILTERS), { wait: 500 }, click('조건'), click('지난 일 2'), { wait: 600 }, click('지난 일 필터 해제'), { wait: 500 }, ...run(page => there(page, '할 일 여러 개 선택'))] },
+  { name: 'ac-search-shown-done', steps: [type('택배', WORDS), { click: { text: '완료 포함' } }, { wait: 300 }, click('완료 기록 여러 개 선택'), click('모두 선택'), ...run(page => there(page, '선택한 완료 기록 1개 삭제')),
+    type('회의실', WORDS), { wait: 500 }, ...run(page => there(page, '완료 기록 여러 개 선택')), type('택배', WORDS), { wait: 500 }, ...run(page => there(page, '완료 기록 여러 개 선택'))] },
