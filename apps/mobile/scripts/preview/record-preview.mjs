@@ -61,6 +61,6 @@ export const record = { measure: async page => {
 export const pickSlot = name => async page => {
   await page.getByLabel('더 보기', { exact: true }).last().click({ timeout: 3000 });
   await page.getByLabel(/^시간대/).last().click({ timeout: 3000 });
-  await page.getByRole('button', { name: new RegExp('^' + name + '( \\d+)?$') }).last().click({ timeout: 3000 });
+  await page.getByRole('tab', { name: new RegExp('^' + name + '( \\d+)?$') }).last().click({ timeout: 3000 });
   await page.waitForTimeout(450);
 };

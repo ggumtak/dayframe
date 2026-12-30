@@ -41,7 +41,7 @@ const shots = [
   { name: 'today-all-done', path: '/', steps: allDone },
   { name: 'today-timeline', path: '/', steps: [{ click: { label: '시간표 보기' } }, { wait: 500 }] },
   { name: 'today-matrix', path: '/', steps: [{ click: { label: '더 보기' } }, { wait: 400 }, { click: { label: '우선순위표' } }, { wait: 500 }] },
-  { name: 'plan-day', path: '/', steps: [{ click: { label: '더 보기' } }, { wait: 400 }, { click: { label: '오늘 정리' } }, { wait: 500 }] },
+  { name: 'plan-day', path: '/', steps: [{ click: { text: '하루 한눈에' } }, { wait: 400 }, { click: { label: '오늘 정리' } }, { wait: 500 }] },
   { name: 'quick-add', path: '/', steps: [
     { click: { label: '할 일 빠른 추가' } }, { fill: { label: '할 일 입력', value: '내일 저녁 7시 운동 #건강 p1' } }, { wait: 300 },
   ] },

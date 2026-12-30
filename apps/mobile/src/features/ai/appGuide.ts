@@ -38,7 +38,7 @@ export interface GuideEntry {
 }
 
 const guides: Record<TabName, string> = {
-  index: '위쪽 날짜를 누르면 원하는 날을 고를 수 있어요. ‘시간표’ 버튼을 누르면 시간표를 볼 수 있어요. 오른쪽 아래 + 버튼으로 할 일을 추가해요. ‘더 보기’에는 ‘우선순위표’, ‘시간대’, ‘하루 한눈에’, ‘검색’이 있어요. ' + runCopy.guide,
+  index: '위쪽 날짜를 누르면 원하는 날을 고를 수 있어요. ‘시간표’ 버튼을 누르면 시간표를 볼 수 있어요. 오른쪽 아래 + 버튼으로 할 일을 추가해요. ‘하루 한눈에’에서 ‘오늘 정리’, ‘남은 일 내일로’, ‘오늘 돌아보기’를 할 수 있어요. ‘더 보기’에서는 ‘우선순위표’, ‘시간대’, ‘정렬’, ‘그룹’으로 목록 보는 방식을 바꿔요. ' + runCopy.guide,
   inbox: '위쪽은 목록과 고정 필터, 그 아래는 오늘까지·날짜 없음·중요·하위 작업 필터예요. 미분류는 정리, 날짜 없는 일은 날짜 정리로 하나씩 처리해요. 길게 누르면 여러 개를 선택해요.',
   upcoming: '위쪽에서 주·월·년을 바꿔요. 달력의 날짜를 누르면 아래에 일정이 나와요. 빨간 점은 지난 할 일, 빈 점은 반복 예정이에요. 주 보기의 주간 비교에서 요일별 개수와 예상 시간을 봐요.',
   habits: '하루 유형 관리에서 기본·추가 유형을 보고 에일리가 합치거나 삭제한 유형과 연결을 되돌려요. 오른쪽 위 더 보기에서 오늘 남은 습관만 보고 차례로 시작해요. 습관 오른쪽 원으로 기록하고, 오른쪽 위에서 습관을 추가하거나 순서를 바꿔요.',
@@ -60,7 +60,7 @@ const other: GuideEntry[] = [
   { id: 'newHabit', title: '새 습관', icon: 'plus', location: '습관 오른쪽 위', search: '매일 매주', description: '목표 횟수, 요일, 알림, 순서를 정해요.', route: '/habit/new' },
   { id: 'habitOrder', title: '습관 순서', icon: 'sliders', location: '습관 오른쪽 위', search: '순서 바꾸기', description: '하루 유형에 맞춰 습관을 정렬해요.', route: '/habit-order' },
   { id: 'habitOverview', title: '습관 한눈에 보기', icon: 'grid', location: '습관 → 한눈에 보기', search: '주간 월간 기록 보기', description: '여러 습관의 기록을 한눈에 비교해요.', route: '/habit/overview' },
-  { id: 'overview', title: '하루 한눈에', icon: 'pie-chart', location: '할 일 → 더 보기 → 하루 한눈에', search: '진행률', description: '다음 할 일에 집중하고, 남은 습관이나 하루 돌아보기로 이동해요.', route: '/?view=list&overview=1' },
+  { id: 'overview', title: '하루 한눈에', icon: 'pie-chart', location: '할 일 → 하루 한눈에', search: '진행률', description: '다음 할 일에 집중하고, 오늘 정리와 남은 일 내일로, 오늘 돌아보기를 한곳에서 해요.', route: '/?view=list&overview=1' },
   { id: 'undated', title: '날짜 없는 일 정리', icon: 'list', location: '목록 → 전체 → 날짜 없음', description: '날짜 정리를 눌러 앞으로 7일의 일정과 예상 시간을 보고 날짜를 골라요.', route: '/inbox?scope=all&filter=undated' },
   { id: 'remaining', title: '오늘 남은 습관', icon: 'repeat', location: '습관 → 더 보기', search: '미완료 습관', description: '남은 습관만 모아 차례로 시작해요.', route: '/habits?remaining=1' },
   { id: 'dayReview', title: '하루 돌아보기', icon: 'book-open', location: '기록 → 관찰일기', description: '완료한 일, 달성한 습관과 집중 기록을 골라 일기 끝에 추가해요.', route: '/diary?section=thought&review=1' },

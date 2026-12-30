@@ -20,7 +20,7 @@ import { HabitHistoryRetry } from '@/features/habits/HabitHistoryRetry';
 import { byPosition, byPriority, bySchedule, useDoneOn, useTaskActions } from '@/data/tasks';
 import { AI_ROUTES } from '@/features/ai';
 import {
-  clipboardSummaryLabel, pasteHabitsFromClipboard, pasteLocationLabel, pasteTasksFromClipboard, useItemClipboard,
+  pasteHabitsFromClipboard, pasteLocationLabel, pasteTasksFromClipboard, useItemClipboard,
 } from '@/features/clipboard/itemClipboard';
 import { PasteBanner } from '@/features/clipboard/PasteBanner';
 import { DayKindPickerSheet, useDayKindToggle } from '@/features/dayType/DayKindChip';
@@ -39,11 +39,11 @@ import {
   useAddShortcut, useScreenContext, useScreenFocused, useTaskShortcuts, viewStep,
 } from '@/features/keyboard';
 import { FAB_CLEARANCE, FAB_MARGIN, FAB_SIZE, useQuickAdd } from '@/features/quick-add/QuickAdd';
-import { TodayResolution } from '@/features/insights/TodayResolution';
+import { PICK_TITLE, ResolutionPicker, TodayResolution, useNoResolution } from '@/features/insights/TodayResolution';
 import { TodayPlans, TodayReading } from '@/features/reading/TodayPlans';
 import { RoutineBar } from '@/features/routineRun/RoutineBar';
 import { useRoutineRun } from '@/features/routineRun/run';
-import { setPersonalPrefs, usePersonalPrefs } from '@/features/settings/prefsStore';
+import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { SelectionBatchBar } from '@/features/tasks/BatchBar';
 import { groupDoneToday } from '@/features/tasks/doneGrouping';
 import { DoneToday, openDoneToday } from '@/features/tasks/DoneToday';
@@ -137,7 +137,8 @@ function Aside({ off, children }: { off: boolean; children: ReactNode }) {
 /**
  * 할 일: finish one thing now. The date, one line for the day (done, 지난 일, 시간표), then one list of its tasks that can be
  * dragged into any order: the task to do now carries a badge, every row starts itself. Below it quiet lines
- * for what is still open elsewhere (습관, 읽을 책, 피드백) and the folded 완료한 일. Everything else is named in ⋯.
+ * for what is still open elsewhere (습관, 읽을 책, 피드백) and the folded 완료한 일. The day's count opens 하루 한눈에, and ⋯ says how
+ * the list looks.
  */
 export default function Today() {
   const { colors } = useTheme();
@@ -249,6 +250,12 @@ export default function Today() {
   const now = useMinute() * 60_000;
   const clockHour = new Date(now).getHours();
   const inEvening = clockHour >= 18 || clockHour < prefs.dayStartHour;
+  const noResolution = useNoResolution();
+  const [pickingResolution, setPickingResolution] = useState(false);
+  const pickResolution = () => setPickingResolution(true);
+  // Opens the routine chooser, while there is a routine to start.
+  const [openRoutines, setOpenRoutines] = useState<(() => void) | null>(null);
+  const offerRoutines = useCallback((open: (() => void) | null) => setOpenRoutines(() => open), []);
 
   const foldedGroups = useTodayFoldedGroups(todayIso);
   const [expandedPast, setExpandedPast] = useState('');
@@ -312,7 +319,6 @@ export default function Today() {
     return habitRemaining(habit, habitMeta[habit.id], habitDetails.get(habit.id)?.logs ?? [], on,
       kindOf(on), activeDayKindIds, prefs.startOfWeek);
   }), [activeHabits, habitDates, dayIso, habitMeta, habitDetails, kindOf, activeDayKindIds, prefs.startOfWeek]);
-  const highlightedHabit = pendingHabits.find(habit => habitPriority(habitMeta[habit.id]) < 4);
   const listHabitsDone = listHabits.filter(habit => habitStatus.get(habit.id) === 'done').length;
   // A day ahead shows its habits, but they are checked in on their day.
   const habitsReadOnly = !habitsCheckableOn(dayOffset);
@@ -643,8 +649,6 @@ export default function Today() {
     habitRows: mainView === 'list' && prefs.todayHabitsPosition !== 'hidden' ? slotHabits.slice(0, 80).map(habit => habit.id) : undefined,
   });
   const openAssistant = () => router.push(AI_ROUTES.hub);
-  const openSettings = () => router.push('/settings');
-  const openSearch = () => router.push('/search');
   const openMenu = useCallback(() => {
     haptic.tap();
     setMenuOpen(true);
@@ -663,12 +667,13 @@ export default function Today() {
   const cardsTop = useRef(0);
   const linesTop = useRef(0);
   const doneTop = useRef(0);
-  // The day whose feedback field was asked for in ⋯.
+  // The day whose feedback field was asked for in 하루 한눈에.
   const [askedFeedback, setAskedFeedback] = useState('');
   const answerFeedback = useCallback(() => setAskedFeedback(''), []);
   const doneScroll = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(doneScroll.current), []);
   const showDone = () => {
+    clearSelection();
     if (mainView !== 'list') switchView('list');
     if (timeTab !== 'all') selectTimeTab('all');
     openDoneToday();
@@ -679,6 +684,7 @@ export default function Today() {
     }, 350);
   };
   const askFeedback = () => {
+    clearSelection();
     if (mainView !== 'list') switchView('list');
     clearTimeout(doneScroll.current);
     // Once the menu has gone, or its closing would take the keyboard along.
@@ -778,7 +784,6 @@ export default function Today() {
     enabled: todayShortcutsEnabled && mainView !== 'list',
   });
 
-  const hasClipboard = !!clipboard && clipboard.items.length > 0;
   const effectivePasteSlot = mainView === 'list' ? timeTab : 'all';
   const pasteLoc = useMemo(() => {
     if (!clipboard || clipboard.items.length === 0) return '';
@@ -870,6 +875,13 @@ export default function Today() {
   );
 
   const slotTitle = timeTab === 'all' ? undefined : SLOT_LABELS[timeTab];
+  // With 시간대 on, that part of the day comes first and the whole day second.
+  const deferChoices = isToday && remaining > 0
+    ? tomorrowChoices(allVisibleToday, slotDue, mainView === 'list' ? slotTitle : undefined) : [];
+  // Until noon choosing a 다짐 is a line of today's list. After that, and on the other views, it is in 하루 한눈에.
+  const resolutionLine = isToday && noResolution && !inEvening && clockHour < 12 && !selecting;
+  // Its line stands on today's list. Elsewhere, and while a run is on that line, ⋯ has the routines.
+  const routineLine = isToday && mainView === 'list' && !isLoading && taskSteps?.date !== todayIso;
   const hideDayHeading = condensed || isToday;
   const showTaskHeading = !hideDayHeading && !listHabits.length && dayList.length > 0;
   const listCount = grouped
@@ -989,7 +1001,10 @@ export default function Today() {
                 ) : null}
               </>
             ) : holdOrder ? null : emptyLine ? (
-              <View style={styles.empty}><Txt variant="bodyStrong" tone="muted" style={styles.emptyText}>{emptyLine}</Txt></View>
+              <View style={styles.empty}>
+                <Txt variant="bodyStrong" tone="muted" style={styles.emptyText}>{emptyLine}</Txt>
+                {isToday && !slotTitle && !done.length ? <Button label="오늘 정리" kind="ghost" onPress={() => openPlanning()} /> : null}
+              </View>
             ) : !todayEntries.length ? null : (
               // Show a local count separately from overdue tasks and habit progress.
               <SectionCard style={taskSectionStyle}
@@ -1023,6 +1038,10 @@ export default function Today() {
             {habitsPosition === 'bottom' ? <Aside off={selecting}>{habitsBlock}</Aside> : null}
             {isToday ? <Aside off={selecting}><TodayPlans day={todayIso} quiet onOpen={openReading} /></Aside> : null}
             {ready ? <PlanningEveningEntry today={isToday && !selecting} /> : null}
+            {resolutionLine ? <QuietLine title={PICK_TITLE} onPress={pickResolution} /> : null}
+            {ready && !selecting && inEvening && deferChoices[0]?.tasks.length ? (
+              <QuietLine icon="moon" title={deferChoices[0].label} onPress={() => deferRemainingToTomorrow(deferChoices[0].tasks)} />
+            ) : null}
             {!selecting && dayOffset <= 0 ? (
               <FeedbackLine date={dayIso} past={!isToday} today={todayIso} due={!isToday || inEvening} asked={askedFeedback === dayIso} onAsked={answerFeedback}
                 onEditingDay={setEditingDay} />
@@ -1041,7 +1060,7 @@ export default function Today() {
 
   return (
     <TaskSelectionContext.Provider value={selection}><Screen maxWidth={twoPane ? PANE_FRAME_MAX : undefined}>
-      <RoutineBar condensed={condensed} hidden={selecting || !isToday} renderToday={(openRoutines) => (
+      <RoutineBar condensed={condensed} hidden={selecting || !isToday} onChooser={offerRoutines} renderToday={() => (
         <>
           {/* Swiping the app bar steps ±1 day. Rows below keep their own swipes. */}
           <DaySwipe onStep={stepDay}>
@@ -1054,42 +1073,26 @@ export default function Today() {
           <DaySummary
             overdue={!compactPast ? undefined : mainView === 'list' ? { count: pastCount, onPress: togglePast }
               : { count: overdue.length, onPress: () => openPlanning('overdue'), opensSheet: true }}
-            view={mainView} other={otherView} onView={switchView} dayLabel={dayLabel}
+            view={mainView} other={otherView} onView={switchView} onOverview={() => setOverview(true)} dayLabel={dayLabel}
             remaining={timeCounts.all} done={doneTopLevel.length + listHabitsDone}
             estimatedMinutes={estimatedMinutes} previews={repeatPreviews.length} />
-          {mainView === 'list' ? (
-            <Aside off={selecting}><PasteBanner accept="both" locationLabel={pasteLoc} onPaste={handlePaste} /></Aside>
-          ) : null}
+          <Aside off={selecting}><PasteBanner accept="both" locationLabel={pasteLoc} onPaste={handlePaste} /></Aside>
           <HabitHistoryRetry details={habitDetails} />
           <UnclaimedAdds />
           <UpdateBanner />
           <TodayMenu
             visible={menuOpen} onClose={() => setMenuOpen(false)}
-            view={mainView} views={views.filter(next => next !== mainView && next !== otherView)} onView={switchView}
-            onOverview={selecting || !ready ? undefined : () => setOverview(true)}
-            slot={timeTab} slotCounts={timeCounts} onSlot={selectTimeTab} onRoutine={openRoutines}
-            feedback={isToday ? feedbackCopy.todayTitle : feedbackCopy.title} onFeedback={dayOffset <= 0 && !selecting ? askFeedback : undefined}
+            view={mainView} views={views} onView={switchView}
+            slot={timeTab} slotCounts={timeCounts} onSlot={selectTimeTab}
             grouping={grouping} onGrouping={setGrouping} sort={sort} onSort={chooseSort}
             onResetManualOrder={sort === 'manual' ? resetManualOrder : undefined}
-            habitsPosition={prefs.todayHabitsPosition} onHabitsPosition={(todayHabitsPosition) => setPersonalPrefs({ todayHabitsPosition })}
-            hasHabits={hasHabits}
-            onSearch={openSearch}
-            onPlan={() => openPlanning()}
-            deferChoices={isToday && remaining > 0
-              ? tomorrowChoices(allVisibleToday, slotDue, mainView === 'list' ? slotTitle : undefined)
-              : []}
-            onDefer={deferRemainingToTomorrow}
+            onRoutine={isToday && !selecting && !routineLine ? openRoutines ?? undefined : undefined}
             onSelect={(mainView === 'list' || mainView === 'matrix') && (selecting || (mainView === 'list' ? checkRows.length + slotOverdue.length + slotDue.length > 0 : roots.length > 0)) ? () => {
               haptic.tap();
               if (selecting) clearSelection();
               else selection.enter();
             } : undefined}
-            selecting={selecting}
-            pasteLabel={hasClipboard ? `${clipboardSummaryLabel(clipboard)} 붙여넣기` : undefined}
-            pasteDetail={hasClipboard ? (pasteLoc || undefined) : undefined}
-            onPaste={hasClipboard ? handlePaste : undefined}
-            onShare={shareToday} dayLabel={dayLabel} estimatedMinutes={estimatedMinutes}
-            onSettings={openSettings} showsResolution={isToday && mainView === 'list'} />
+            selecting={selecting} onShare={shareToday} dayLabel={dayLabel} />
         </>
       )} />
       <View style={twoPane ? styles.panes : styles.single}>
@@ -1098,7 +1101,7 @@ export default function Today() {
             <PlanningEntry today={isToday} focused={isFocused} />
             {isToday && inEvening ? <EveningPlanEntry /> : null}
           </Aside>
-          {isToday && mainView === 'list' && !isLoading ? <Aside off={selecting}><TaskRunBar rows={visibleFocus} byId={byId} /></Aside> : null}
+          {isToday && mainView === 'list' && !isLoading ? <Aside off={selecting}><TaskRunBar rows={visibleFocus} byId={byId} onRoutine={openRoutines ?? undefined} /></Aside> : null}
           {mainView === 'list' ? list : isLoading ? <Loading /> : failed ? failed : (
             <>
               {top}
@@ -1124,16 +1127,17 @@ export default function Today() {
 
       <Sheet visible={overview} title="하루 한눈에" onClose={() => setOverview(false)}>
         {overview ? (
-          <DayPanel day={day} offset={dayOffset} done={doneTopLevel.length} remaining={allVisibleToday.length}
-            estimate={estimatedMinutes} previews={repeatPreviews.length} overdue={overdue.length}
-            undated={roots.filter(task => !task.due_at).length}
-            pendingHabits={isToday ? pendingHabits.length : 0}
-            highlight={highlightedHabit && { name: highlightedHabit.name, priority: habitPriority(habitMeta[highlightedHabit.id]) }}
-            next={cue?.kind === 'habit' ? null : nowTask}
+          <DayPanel day={day} offset={dayOffset} ready={ready} done={doneTopLevel.length} remaining={allVisibleToday.length}
+            estimate={estimatedMinutes} previews={repeatPreviews.length} undated={roots.filter(task => !task.due_at).length}
+            pendingHabits={isToday ? pendingHabits.length : 0} next={cue?.kind === 'habit' ? null : nowTask}
             close={() => setOverview(false)} showDone={showDone}
-            plan={() => openPlanning(overdue.length ? 'overdue' : 'suggest')} />
+            plan={() => openPlanning(overdue.length ? 'overdue' : undefined)}
+            defer={deferChoices} onDefer={deferRemainingToTomorrow}
+            feedback={isToday ? feedbackCopy.todayTitle : feedbackCopy.title} onFeedback={dayOffset <= 0 ? askFeedback : undefined}
+            onResolution={isToday && noResolution && !(resolutionLine && mainView === 'list') ? pickResolution : undefined} />
         ) : null}
       </Sheet>
+      {pickingResolution ? <ResolutionPicker onExited={() => setPickingResolution(false)} /> : null}
       <PlanDaySheet
         visible={planning} onClose={() => setPlanning(false)} initialTab={planInitialTab}
         overdue={allOverdue} allOpen={tasks} openRoots={roots} subtaskProgress={subtaskProgress} />

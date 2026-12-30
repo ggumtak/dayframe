@@ -29,7 +29,8 @@ import { chosenOn, useEvening } from './useDaily';
 import { Settled, useSaving } from './useSaving';
 import { noteKey } from './writingDraftsModel';
 
-const PICK_TITLE = '하루의 다짐 정하기', CHANGE_TITLE = '다른 다짐으로 바꾸기';
+export const PICK_TITLE = '하루의 다짐 정하기';
+const CHANGE_TITLE = '다른 다짐으로 바꾸기';
 
 type Panel = { mode: 'actions' | DraftMode; target: ResolutionTarget };
 
@@ -131,13 +132,12 @@ function NextStep({ today, chosen, dayStartHour }: { today: string; chosen: bool
   );
 }
 
-/** The 할 일 ⋯ menu's row. Shown only while no 다짐 is active, once the stored ones are read. */
-export function ResolutionRow({ onPress }: { onPress: () => void }) {
+/** No 다짐 is active, once the stored ones are read: the time to offer choosing one. */
+export function useNoResolution(): boolean {
   const list = insights.useValue();
   const selection = resolutionSelection.useValue();
   const ready = [insights.useHydrated(), resolutionSelection.useHydrated()].every(Boolean);
-  if (!ready || activeResolution(list, selection)) return null;
-  return <Row icon="sun" label={PICK_TITLE} onPress={onPress} />;
+  return ready && !activeResolution(list, selection);
 }
 
 /** Writes or picks the 하루의 다짐 in the same sheet the card uses to replace one. `current`: the one to replace. */

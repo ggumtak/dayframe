@@ -103,7 +103,7 @@ export default [
   ] },
   { name: 'planning-triage', path: '/morning-plan', steps: [
     tap(createFixtures().tasks.find(task => task.id === ids.detailTask).title),
-    expect('0 / 3'), { click: { text: copy.planningTriage } }, expect('오늘 정리'),
+    expect('0 / 3'), { click: { text: copy.planningTriage } }, expect('여러 날로 나누기'),
   ] },
   // Two existing synthetic daily habits bound as planning habits (open today in the fixtures).
   { name: 'planning-habit-today', path: '/', storage: bound, steps: [

@@ -1,13 +1,9 @@
 import { useState } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 
-import { Chip, Icon, type IconName, Row, Sheet, Txt } from '@/components/ui';
-import { ResolutionPicker, ResolutionRow } from '@/features/insights/TodayResolution';
-import { TODAY_HABITS_POSITIONS, type TodayHabitsPosition } from '@/features/settings/prefs';
+import { Icon, type IconName, Segmented, Sheet, Txt } from '@/components/ui';
 import { TODAY_GROUP_LABELS, TODAY_SORT_LABELS, TODAY_VIEW_LABELS } from '@/features/settings/labels';
 import type { TodayGrouping, TodayTimeSlot } from '@/features/tasks/todayList';
-import type { Task } from '@/lib/shared';
-import { formatDurationMinutes } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { radius, space, useTheme } from '@/theme';
 
@@ -24,218 +20,198 @@ const sortLabels: Record<TodaySort, string> = TODAY_SORT_LABELS;
 
 const groupLabels: Record<TodayGrouping, string> = TODAY_GROUP_LABELS;
 
-const habitPositionLabels: Record<TodayHabitsPosition, string> = {
-  top: '한 줄 · 위',
-  bottom: '한 줄 · 아래',
-  list: '할 일 목록',
-  hidden: '숨김',
-};
-
 const SLOTS: readonly TodayTimeSlot[] = ['all', 'morning', 'afternoon', 'evening'];
 export const SLOT_LABELS: Record<TodayTimeSlot, string> = { all: '전체', morning: '오전', afternoon: '오후', evening: '저녁' };
 
-const groupIcons: Record<TodayGrouping, IconName> = { none: 'list', project: 'hash', time: 'clock', priority: 'flag' };
-const sortIcons: Record<TodaySort, IconName> = { schedule: 'calendar', smart: 'zap', priority: 'flag', manual: 'menu' };
-const habitIcons: Record<TodayHabitsPosition, IconName> = { top: 'arrow-up', bottom: 'arrow-down', list: 'list', hidden: 'eye-off' };
+const SORTS = ['schedule', 'smart', 'priority', 'manual'] as const;
+const GROUPS = ['none', 'project', 'time', 'priority'] as const;
 
 export const isTodayView = (value: string): value is TodayView => value === 'list' || value === 'timeline' || value === 'matrix';
 export const isTodaySort = (value: string): value is TodaySort => value in sortLabels;
 export const isTodayGrouping = (value: string): value is TodayGrouping => value in groupLabels;
 
-function ChipGroup<T extends string>({ title, options, value, labels, icons, onChange }: {
-  title: string; options: readonly T[]; value: T; labels: Record<T, string>; icons: Record<T, IconName>; onChange: (value: T) => void;
-}) {
-  return (
-    <View style={styles.chipGroup}>
-      <Txt variant="small" tone="muted">{title}</Txt>
-      <View style={styles.chips}>
-        {options.map((option) => (
-          <Chip
-            key={option} icon={icons[option]} label={labels[option]} selected={value === option}
-            onPress={() => onChange(option)} />
-        ))}
+/** What each view looks like, small: three rows, a timetable, four squares. */
+function ViewPicture({ view, color }: { view: TodayView; color: string }) {
+  const solid = { backgroundColor: color }, open = { borderColor: color, borderWidth: 1.5 };
+  if (view === 'list') return (
+    <View style={styles.picture}>
+      {[25, 18, 22].map(width => (
+        <View key={width} style={styles.pictureRow}>
+          <View style={[styles.pictureBox, open]} /><View style={[styles.pictureLine, solid, { width }]} />
+        </View>
+      ))}
+    </View>
+  );
+  if (view === 'timeline') return (
+    <View style={[styles.picture, styles.pictureDay]}>
+      <View style={[styles.pictureAxis, solid]} />
+      <View style={styles.pictureBlocks}>
+        <View style={[styles.pictureBlock, solid, { height: 8 }]} /><View style={[styles.pictureBlock, open, { height: 14 }]} />
       </View>
+    </View>
+  );
+  return (
+    <View style={[styles.picture, styles.pictureGrid]}>
+      {[0, 1, 2, 3].map(cell => <View key={cell} style={[styles.pictureCell, cell ? open : solid]} />)}
     </View>
   );
 }
 
+type Choice = 'slot' | 'sort' | 'group';
+
 /**
- * Everything of 할 일 that finishing one task does not need, by name (DESIGN.md → 할 일): 하루 한눈에, the other view, 시간대,
- * 검색, 루틴 시작, 오늘 정리, 피드백, 하루의 다짐 정하기 (today's list, while none is shown), 남은 일 내일로 (while open tasks remain on
- * today), 그룹·정렬 (folded), 여러 개 선택, 공유, 설정. Each action closes the sheet first.
+ * ⋯ of 할 일 answers one question: how does this list look (DESIGN.md → ⋯). The views, then 시간대 · 정렬 · 그룹 with
+ * what each is set to (one unfolds at a time), then 여러 개 선택 and 공유. What concerns the day itself is behind 하루 한눈에,
+ * 검색 and 설정 are in the drawer, and what is true only for a while is a line on the tab for that while.
  */
 export function TodayMenu({
-  visible, onClose, view, views, onView, onOverview, slot, slotCounts, onSlot, onRoutine, feedback, onFeedback, grouping, onGrouping, sort, onSort, onResetManualOrder, habitsPosition, onHabitsPosition, hasHabits,
-  onSearch, onPlan, deferChoices, onDefer, onSelect, selecting, onShare, dayLabel = '오늘', estimatedMinutes = 0,
-  pasteLabel, pasteDetail, onPaste, onSettings, showsResolution = false,
+  visible, onClose, view, views, onView, slot, slotCounts, onSlot, grouping, onGrouping, sort, onSort, onResetManualOrder,
+  onRoutine, onSelect, selecting, onShare, dayLabel = '오늘',
 }: {
-  /** The day 할 일 shows, as a word (오늘, 내일, 12월 5일), for 공유 and duration summary. */
+  /** The day 할 일 shows, as a word (오늘, 내일, 12월 5일), for 공유. */
   dayLabel?: string;
-  /** Sum of estimated `duration_minutes` on the shown day; shown quietly when > 0. */
-  estimatedMinutes?: number;
   visible: boolean;
   onClose: () => void;
   view: TodayView;
-  /** The views to offer: neither the one shown nor the one its own button already opens. */
+  /** Every view of this screen, the one shown included. */
   views: readonly TodayView[];
   onView: (view: TodayView) => void;
-  onOverview?: () => void;
   /** 시간대: which part of the day the list shows. Only the list view has it. */
   slot: TodayTimeSlot;
   slotCounts: Record<TodayTimeSlot, number>;
   onSlot: (slot: TodayTimeSlot) => void;
-  /** Opens the routine chooser, while there is a routine to start. */
-  onRoutine?: () => void;
-  /** The feedback field of the day shown, by the name its line uses. */
-  feedback: string;
-  onFeedback?: () => void;
   grouping: TodayGrouping;
   onGrouping: (grouping: TodayGrouping) => void;
   sort: TodaySort;
   onSort: (sort: TodaySort) => void;
   /** Resets a saved 직접 정렬 order back to automatic schedule sorting. */
   onResetManualOrder?: () => void;
-  habitsPosition: TodayHabitsPosition;
-  onHabitsPosition: (position: TodayHabitsPosition) => void;
-  hasHabits: boolean;
-  onSearch: () => void;
-  onPlan: () => void;
-  /** 남은 일 내일로: given on today whenever remaining open tasks exist. */
-  deferChoices: { label: string; tasks: readonly Task[] }[];
-  onDefer: (tasks: readonly Task[]) => void;
+  /** 루틴 시작, only where its own place on the tab (beside 차례로 시작) is not shown. */
+  onRoutine?: () => void;
   /** 여러 개 선택 / 선택 취소: given in list or matrix view when there is something to select (or while selecting). */
   onSelect?: () => void;
   selecting: boolean;
   onShare: () => void;
-  /** Context-aware paste row when items are on the in-app clipboard. */
-  pasteLabel?: string;
-  pasteDetail?: string;
-  onPaste?: () => void;
-  onSettings: () => void;
-  /** Today's list is in front, where the 하루의 다짐 card appears. */
-  showsResolution?: boolean;
 }) {
   const { colors } = useTheme();
-  const [arrangeOpen, setArrangeOpen] = useState(false);
-  const [slotsOpen, setSlotsOpen] = useState(false);
-  const [choosingScope, setChoosingScope] = useState(false);
-  const [pickingResolution, setPickingResolution] = useState(false);
+  const { width, fontScale } = useWindowDimensions();
+  const stack = width / fontScale < 300;
+  const [open, setOpen] = useState<Choice | null>(null);
   const [wasVisible, setWasVisible] = useState(visible);
   if (visible !== wasVisible) {
     setWasVisible(visible);
-    if (visible) {
-      setArrangeOpen(false);
-      setSlotsOpen(false);
-      setChoosingScope(false);
-    }
+    if (visible) setOpen(null);
   }
   const run = (action: () => void) => () => {
     onClose();
     action();
   };
-  const arrangeSummary = grouping === 'none'
-    ? sortLabels[sort]
-    : `${sortLabels[sort]} · ${groupLabels[grouping]}`;
+  const choices: { id: Choice; label: string; value: string; changed: boolean }[] = [
+    { id: 'slot', label: '시간대', value: SLOT_LABELS[slot], changed: slot !== 'all' },
+    { id: 'sort', label: '정렬', value: sortLabels[sort], changed: sort !== 'schedule' },
+    { id: 'group', label: '그룹', value: groupLabels[grouping], changed: grouping !== 'none' },
+  ];
+  const actions: { icon: IconName; label: string; onPress: () => void }[] = [
+    ...(onRoutine ? [{ icon: 'play' as const, label: '루틴 시작', onPress: onRoutine }] : []),
+    ...(onSelect ? [{ icon: 'check-square' as const, label: selecting ? '선택 취소' : '여러 개 선택', onPress: onSelect }] : []),
+    { icon: 'share-2', label: `${dayLabel} 공유`, onPress: onShare },
+  ];
 
   return (
-    <>
     <Sheet visible={visible} onClose={onClose}>
-      <ScrollView style={styles.scroll} keyboardShouldPersistTaps="handled">
-        {estimatedMinutes > 0 ? (
-          <View style={[styles.durationBar, { backgroundColor: colors.surfaceMuted }]}>
-            <Icon name="clock" size={13} color={colors.textFaint} />
-            <Txt variant="small" tone="muted" tabular>
-              {`${dayLabel} 예정 ${formatDurationMinutes(estimatedMinutes)}`}
-            </Txt>
-          </View>
-        ) : null}
-        {onOverview ? <Row icon="pie-chart" label="하루 한눈에" onPress={run(onOverview)} /> : null}
-        {views.map((next) => (
-          <Row key={next} icon={VIEW_LABELS[next].icon} label={VIEW_LABELS[next].label} onPress={run(() => onView(next))} />
-        ))}
+      <ScrollView style={styles.scroll} contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+        <View style={[styles.tiles, stack && styles.stack]} accessibilityRole="radiogroup" accessibilityLabel="보기">
+          {views.map((next) => {
+            const on = next === view;
+            return (
+              <Pressable key={next} accessibilityRole="radio" accessibilityLabel={VIEW_LABELS[next].label} aria-checked={on}
+                onPress={run(() => { if (!on) onView(next); })}
+                style={({ pressed }) => [styles.view, stack ? styles.viewRow : styles.tile, {
+                  backgroundColor: on ? colors.accentSoft : colors.surfaceMuted, borderColor: on ? colors.accent : 'transparent',
+                }, pressed && styles.pressed]}>
+                <ViewPicture view={next} color={on ? colors.accentText : colors.textMuted} />
+                <Txt variant="smallStrong" tone={on ? 'accent' : undefined}>{VIEW_LABELS[next].label}</Txt>
+              </Pressable>
+            );
+          })}
+        </View>
         {view === 'list' ? (
           <>
-            <Row icon="sun" label="시간대" detail={slotsOpen ? undefined : SLOT_LABELS[slot]}
-              trailing={<Icon name={slotsOpen ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textFaint} />}
-              onPress={() => {
-                haptic.tap();
-                setSlotsOpen((open) => !open);
-              }} />
-            {slotsOpen ? (
-              <View style={[styles.arrange, styles.chips]}>
-                {SLOTS.map((next) => (
-                  <Chip key={next} label={slotCounts[next] ? SLOT_LABELS[next] + ' ' + slotCounts[next] : SLOT_LABELS[next]}
-                    selected={slot === next} style={styles.slot} onPress={run(() => onSlot(next))} />
-                ))}
-              </View>
-            ) : null}
-          </>
-        ) : null}
-        <Row icon="search" label="검색" onPress={run(onSearch)} />
-        {onRoutine ? <Row icon="play" label="루틴 시작" onPress={run(onRoutine)} /> : null}
-        {onPaste && pasteLabel ? (
-          <Row icon="clipboard" label={pasteLabel} detail={pasteDetail} onPress={run(onPaste)} />
-        ) : null}
-        <Row icon="compass" label="오늘 정리" onPress={run(onPlan)} />
-        {onFeedback ? <Row icon="edit-3" label={feedback} onPress={run(onFeedback)} /> : null}
-        {showsResolution ? <ResolutionRow onPress={run(() => setPickingResolution(true))} /> : null}
-        {deferChoices.length > 1 && !choosingScope ? (
-          <Row icon="moon" label="남은 일 내일로" onPress={() => setChoosingScope(true)}
-            trailing={<Icon name="chevron-down" size={18} color={colors.textFaint} />} />
-        ) : deferChoices.map(choice => (
-          <Row key={choice.label} icon="moon" label={choice.label}
-            onPress={choice.tasks.length ? run(() => onDefer(choice.tasks)) : undefined} />
-        ))}
-        {view === 'list' ? (
-          <>
-            <Row
-              icon="sliders" label="그룹·정렬"
-              detail={arrangeOpen ? undefined : arrangeSummary}
-              trailing={<Icon name={arrangeOpen ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textFaint} />}
-              onPress={() => {
-                haptic.tap();
-                setArrangeOpen((open) => !open);
-              }} />
-            {arrangeOpen ? (
-              <View style={styles.arrange}>
-                <ChipGroup
-                  title="그룹" options={['none', 'project', 'time', 'priority'] as const} value={grouping}
-                  labels={groupLabels} icons={groupIcons} onChange={onGrouping} />
-                <ChipGroup
-                  title="정렬" options={['schedule', 'smart', 'priority', 'manual'] as const} value={sort}
-                  labels={sortLabels} icons={sortIcons} onChange={onSort} />
-                {sort === 'manual' && onResetManualOrder ? (
-                  <View style={styles.chips}>
-                    <Chip icon="rotate-ccw" label="기본 순서로 되돌리기" onPress={run(onResetManualOrder)} />
+            <View style={[styles.tiles, stack && styles.stack]}>
+              {choices.map(({ id, label, value, changed }) => (
+                <Pressable key={id} accessibilityRole="button" accessibilityLabel={`${label}, ${value}`} aria-expanded={open === id}
+                  onPress={() => {
+                    haptic.tap();
+                    setOpen(open === id ? null : id);
+                  }}
+                  style={({ pressed }) => [styles.value, !stack && styles.tile, {
+                    backgroundColor: colors.surfaceMuted, borderColor: open === id ? colors.accent : 'transparent',
+                  }, pressed && styles.pressed]}>
+                  <View style={styles.valueLabel}>
+                    <Txt variant="small" tone="muted">{label}</Txt>
+                    <Icon name={open === id ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textMuted} />
                   </View>
+                  <Txt variant="smallStrong" tone={changed ? 'accent' : undefined}>{value}</Txt>
+                </Pressable>
+              ))}
+            </View>
+            {open === 'slot' ? (
+              <Segmented wrap={stack} value={slot} onChange={(next) => run(() => onSlot(next))()}
+                options={SLOTS.map(value => ({ value, label: slotCounts[value] ? SLOT_LABELS[value] + ' ' + slotCounts[value] : SLOT_LABELS[value] }))} />
+            ) : open === 'sort' ? (
+              <>
+                <Segmented wrap={stack} value={sort} onChange={onSort} options={SORTS.map(value => ({ value, label: sortLabels[value] }))} />
+                {sort === 'manual' && onResetManualOrder ? (
+                  <Action icon="rotate-ccw" label="기본 순서로 되돌리기" onPress={run(onResetManualOrder)} />
                 ) : null}
-                {hasHabits ? (
-                  <ChipGroup
-                    title="습관" options={TODAY_HABITS_POSITIONS} value={habitsPosition}
-                    labels={habitPositionLabels} icons={habitIcons} onChange={onHabitsPosition} />
-                ) : null}
-              </View>
+              </>
+            ) : open === 'group' ? (
+              <Segmented wrap={stack} value={grouping} onChange={onGrouping} options={GROUPS.map(value => ({ value, label: groupLabels[value] }))} />
             ) : null}
           </>
         ) : null}
-        {onSelect ? <Row icon="check-square" label={selecting ? '선택 취소' : '여러 개 선택'} onPress={run(onSelect)} /> : null}
-        <Row icon="share-2" label={`${dayLabel} 공유`} onPress={run(onShare)} />
-        <Row icon="settings" label="설정" onPress={run(onSettings)} />
+        <View style={[styles.actions, stack && styles.stack]}>
+          {actions.map(action => <Action key={action.label} {...action} onPress={run(action.onPress)} grow={!stack} />)}
+        </View>
       </ScrollView>
     </Sheet>
-    {pickingResolution ? <ResolutionPicker onExited={() => setPickingResolution(false)} /> : null}
-    </>
+  );
+}
+
+function Action({ icon, label, onPress, grow }: { icon: IconName; label: string; onPress: () => void; grow?: boolean }) {
+  const { colors } = useTheme();
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
+      style={({ pressed }) => [styles.action, grow ? styles.actionGrow : styles.actionLine, pressed && { backgroundColor: colors.surfaceMuted }]}>
+      <Icon name={icon} size={18} color={colors.textMuted} />
+      <Txt variant="smallStrong">{label}</Txt>
+    </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  slot: { minHeight: 48, minWidth: 48 },
   scroll: { flexShrink: 1 },
-  durationBar: {
-    flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start',
-    paddingHorizontal: 10, paddingVertical: 5, borderRadius: radius.pill, marginBottom: space.xs,
-  },
-  arrange: { gap: space.md, paddingLeft: 32, paddingBottom: space.md },
-  chipGroup: { gap: 6 },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  body: { gap: space.sm },
+  tiles: { flexDirection: 'row', gap: space.sm },
+  stack: { flexDirection: 'column', flexWrap: 'nowrap', alignItems: 'stretch' },
+  tile: { flex: 1, minWidth: 0 },
+  pressed: { opacity: 0.65 },
+  view: { alignItems: 'center', justifyContent: 'center', gap: 10, minHeight: 88, borderRadius: radius.card, borderWidth: 1 },
+  viewRow: { flexDirection: 'row', justifyContent: 'flex-start', gap: space.lg, minHeight: 64, paddingHorizontal: space.lg },
+  value: { justifyContent: 'center', gap: 4, minHeight: 64, paddingHorizontal: space.md, paddingVertical: space.sm, borderRadius: radius.card, borderWidth: 1 },
+  valueLabel: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 4 },
+  actions: { flexDirection: 'row', flexWrap: 'wrap' },
+  action: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space.sm, minHeight: 48, paddingHorizontal: space.sm, borderRadius: radius.md },
+  actionGrow: { flexGrow: 1 },
+  actionLine: { justifyContent: 'flex-start', paddingHorizontal: space.lg },
+  picture: { width: 40, height: 28, justifyContent: 'space-between' },
+  pictureRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  pictureBox: { width: 7, height: 7, borderRadius: 2 },
+  pictureLine: { height: 3, borderRadius: 2 },
+  pictureDay: { flexDirection: 'row', justifyContent: 'center', gap: 6 },
+  pictureAxis: { width: 1.5, borderRadius: 1 },
+  pictureBlocks: { flex: 1, justifyContent: 'space-between' },
+  pictureBlock: { borderRadius: 3 },
+  pictureGrid: { flexDirection: 'row', flexWrap: 'wrap', width: 30, marginHorizontal: 5, gap: 3 },
+  pictureCell: { width: 13, height: 12, borderRadius: 3 },
 });
