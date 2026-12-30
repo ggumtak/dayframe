@@ -106,7 +106,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row', marginHorizontal: CARD_INSET, borderRadius: radius.card,
     borderWidth: StyleSheet.hairlineWidth, padding: space.xs,
   },
-  flatStrip: { borderWidth: 0, paddingVertical: 0 },
+  // Inside a card that already has its edge.
+  flatStrip: { marginHorizontal: 0, borderWidth: 0, padding: 0, paddingBottom: space.xs },
   compactStrip: { marginHorizontal: space.sm, padding: 2 },
   compactCell: { minHeight: 48, paddingVertical: 1, gap: 1 },
   compactDay: { width: 28, height: 28 },
