@@ -1104,7 +1104,7 @@ export function Timeline({
     <View style={{ flex: 1 }}>
       {overdueCount > 0 && onPlanOverdue && onMoveOverdueToday ? (
         <OverdueBar
-          count={overdueCount} separator
+          count={overdueCount} slim
           onSpread={onPlanOverdue} spreadLabel={`지난 할 일 ${overdueCount}개 여러 날로 나누기`}
           onMoveToday={onMoveOverdueToday} moveTodayLabel="지난 할 일 모두 오늘로 옮기기" />
       ) : null}

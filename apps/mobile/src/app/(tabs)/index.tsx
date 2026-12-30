@@ -848,7 +848,8 @@ export default function Today() {
   const top = mainView === 'list' && pastCount > 0 && !compactPast ? (
       <SectionCard style={taskSectionStyle}
         header={(
-          <OverdueBar plain count={pastCount} moveText={kindCopy.moveAll(moveCount.total, moveCount.appointments)}
+          <OverdueBar plain count={pastCount} moveCount={moveCount.total}
+            moveTodayLabel={kindCopy.moveAll(moveCount.total, moveCount.appointments)}
             open={overdueOpen}
             onToggle={selecting && overdueOpen ? undefined : togglePast}
             onSpread={() => openPlanning('overdue')} onMoveToday={moveOverdue}
