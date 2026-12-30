@@ -2744,6 +2744,20 @@ test('routine drafts on the phone', async t => {
     get('Bench, 1세트');
   });
 
+  await t.test('one press saves, however soon after the empty weight question is answered', async () => {
+    await start([[['Pushup', [['', '8', 90, false]]]]]);
+    await tap('Pushup 1세트 완료');
+    await tapFinish();
+    // Not a moment passes between the answer and the button.
+    const now = Date.now();
+    t.mock.method(Date, 'now', () => now);
+    await tap('다 맨몸 맞아요');
+    await tap('기록만 저장');
+    t.mock.restoreAll();
+    assert.equal(live(), null);
+    assert.equal(find('기록만 저장'), undefined);
+  });
+
   await t.test('five exercises go in one after another, and an empty or repeated press adds nothing', async () => {
     t.mock.method(Date, 'now', () => 5000);
     await tap('새 루틴');
