@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { Temporal } from '@js-temporal/polyfill';
 
 import { dayWord } from './todayList.ts';
-import { startOfWeekOf, weekDays, weekOffsetOf, weekRangeLabel } from './weekNav.ts';
+import { monthDayShown, selectedOutOfSight, startOfWeekOf, weekDays, weekOffsetOf, weekRangeLabel } from './weekNav.ts';
 
 const d = (value: string) => Temporal.PlainDate.from(value);
 const keys = (days: Temporal.PlainDate[]) => days.map((day) => day.toString());
@@ -84,4 +84,29 @@ test('할 일\'s date strip shows the week of the selected day and pages as the 
 test('the day word for 할 일: 오늘, 내일, 모레, 어제, else the date', () => {
   const day = Temporal.PlainDate.from('2026-12-05');
   assert.deepEqual([0, 1, 2, -1, 3, -2].map((offset) => dayWord(day, offset)), ['오늘', '내일', '모레', '어제', '12월 5일', '12월 5일']);
+});
+
+test('월 lists the chosen day, else today, else the day the month opened on', () => {
+  const at = { all: false, chosen: null, opened: null, month: '2026-12', today: '2026-12-30' };
+  assert.equal(monthDayShown(at), '2026-12-30');
+  assert.equal(monthDayShown({ ...at, chosen: '2026-12-04' }), '2026-12-04');
+  assert.equal(monthDayShown({ ...at, month: '2027-01', opened: '2027-01-12' }), '2027-01-12');
+  // Nothing on the month, or a day left over from another one: the month itself.
+  assert.equal(monthDayShown({ ...at, month: '2027-01' }), null);
+  assert.equal(monthDayShown({ ...at, month: '2027-02', opened: '2027-01-12' }), null);
+  assert.equal(monthDayShown({ ...at, all: true, chosen: '2026-12-04' }), null);
+});
+
+test('a selected task the list does not show is found, and a child under a shown parent is not one', () => {
+  const task = (id: string, parent_task_id: string | null = null) => ({ id, parent_task_id });
+  const rows = [task('a'), task('b'), task('child', 'a'), task('hidden', 'b')];
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const hides = (...ids: string[]) => selectedOutOfSight(new Set(ids), [rows[0]], byId);
+  assert.equal(selectedOutOfSight(null, [], byId), false);
+  assert.equal(hides(), false);
+  assert.equal(hides('a', 'child'), false);
+  assert.equal(hides('a', 'b'), true);
+  assert.equal(hides('hidden'), true);
+  // Done or deleted meanwhile: no action reaches it.
+  assert.equal(hides('gone'), false);
 });
