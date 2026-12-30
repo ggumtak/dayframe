@@ -166,7 +166,7 @@ export default [
     { measure: async page => assert.equal(await page.locator('[aria-label="실수 입력"]').inputValue(), '하나') }] },
   // A sheet in front, or the page scrolled away from the button.
   { ...base, path: '/diary?section=rewrite', name: 'voice-covered', steps: [start, say('ready'), say('final', '속상했다.'), { wait: 100 }, say('partial', '그런데'),
-    tap('우정잉 일기 검색'), { expectText: LEFT }, ...over, snap('sheet'), { press: 'Escape' }, { wait: 500 }, holds('솔직한 마음', '속상했다.')] },
+    tap('더 보기'), tap('우정잉 일기 검색'), { expectText: LEFT }, ...over, snap('sheet'), { press: 'Escape' }, { wait: 500 }, holds('솔직한 마음', '속상했다.')] },
   ...['rewrite', 'mistake'].map(section => ({ ...base, path: '/diary?section=' + section, name: 'voice-scrolled-' + section, viewport: { width: 360, height: 480 },
     steps: [start, say('ready'), say('partial', '말하는 중'), { wait: 200 }, { measure: page => page.evaluate(() => {
       for (const node of document.querySelectorAll('div')) if (node.scrollHeight > node.clientHeight + 20 && getComputedStyle(node).overflowY !== 'hidden') node.scrollTop = 9999;

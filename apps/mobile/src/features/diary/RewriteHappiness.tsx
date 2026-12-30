@@ -1,9 +1,9 @@
 import { type RefObject, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { StyleSheet, TextInput } from 'react-native';
+import { StyleSheet, TextInput, View } from 'react-native';
 
-import { Card, Txt } from '@/components/ui';
+import { Txt } from '@/components/ui';
 import { onRecordFlush, recordOwner } from '@/features/sync/storage';
-import { space, type, useTheme } from '@/theme';
+import { CARD_INSET, space, type, useTheme } from '@/theme';
 
 import { MAX_HAPPINESS_CHARS } from './rewrite';
 import { saveHappiness } from './rewriteStore';
@@ -47,18 +47,18 @@ export function RewriteHappiness({ date, stored, actions, endSweep }: {
   }
 
   return (
-    <Card style={styles.card}>
-      <Txt variant="smallStrong" tone="muted">{label}</Txt>
+    <View style={[styles.line, { borderBottomColor: colors.border }]}>
+      <Txt variant="small" tone="muted">{label}</Txt>
       <TextInput {...inputProps} accessibilityLabel={label} placeholder="이만하면 행복한 하루"
         placeholderTextColor={colors.textFaint} maxLength={MAX_HAPPINESS_CHARS}
         autoCorrect={false} spellCheck={false} autoComplete="off" importantForAutofill="no"
         onChangeText={change} onBlur={flush} returnKeyType="done"
         cursorColor={colors.accent} style={[styles.input, { color: colors.text }]} />
-    </Card>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  card: { paddingVertical: space.sm },
+  line: { marginHorizontal: space.lg - CARD_INSET, paddingTop: space.sm, borderBottomWidth: StyleSheet.hairlineWidth },
   input: { ...type.body, minHeight: 44, paddingVertical: space.sm, paddingHorizontal: 0 },
 });
