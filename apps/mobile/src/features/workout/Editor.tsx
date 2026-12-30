@@ -87,8 +87,13 @@ function exerciseNames(entries: Entry[]) {
   return names;
 }
 
+/** What is done with the whole of a saved routine or record. It closes the editor first. */
+export type Manage = { name: string; copy?: () => void; remove: () => void; resumed?: boolean };
+
 export function Editor({ initial, running, focused, logs, plans, tips, persistTip, journal, commit, close, retry, onRoutineEdit, links,
-  unfinished, onNewExercise, details, view, program, openWeeks, guide, today, condition, top }: {
+  unfinished, onNewExercise, details, view, program, openWeeks, guide, today, condition, top, manage }: {
+  /** At the end of the page. */
+  manage?: Manage;
   details?: ExerciseGroups[]; view: ProgramView; program?: boolean;
   /** Below the name in a routine. */
   top?: ReactElement;
@@ -140,6 +145,8 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
     const active = current(d, warmups);
     return new Set(active ? [active.exercise.id] : []);
   });
+  const [first] = useState(held);
+  const edited = !!manage?.resumed || d.name !== first.draft.name || d.blocks !== first.draft.blocks || meta !== first.meta;
   const [remove, ask] = useState<{ title: string; label?: string; run: () => void }>();
   const [confirmAll, askAll] = useState(false);
   const [bulk, setBulk, bulkNow] = useNewest<BulkUndo | undefined>(undefined);
@@ -513,8 +520,9 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
     if (router.canGoBack()) router.back();
     else router.navigate(tabBeforeWorkout());
   }
-  function cancel() {
-    if (fresh()) void own.end((_value, where) => close(where)).catch(() => { /* It says so. */ });
+  function cancel() { leaveFor(); }
+  function leaveFor(then?: () => void) {
+    if (fresh()) void own.end((_value, where) => close(where)).then(then, () => { /* It says so. */ });
   }
   useEffect(() => {
     if (!focused) return;
@@ -787,7 +795,11 @@ export function Editor({ initial, running, focused, logs, plans, tips, persistTi
             auto={!past && !d.name && !d.blocks.length} />
           {top}
         </>}
-        ListFooterComponent={live && d.blocks.length ? tools : undefined}
+        ListFooterComponent={live ? d.blocks.length ? tools : undefined : manage && <View style={[styles.row, { gap: space.sm }]}>
+          {manage.copy && <Button kind="secondary" label="루틴 복제" disabled={edited || busy} style={styles.fill} onPress={() => leaveFor(manage.copy)} />}
+          <Button kind="danger" label={past ? '기록 삭제' : '루틴 삭제'} disabled={busy} style={styles.fill}
+            onPress={() => ask({ title: manage.name + (past ? ' 기록을' : ' 루틴을') + ' 삭제할까요?', run: () => leaveFor(manage.remove) })} />
+        </View>}
         renderItem={({ item }) => <ExerciseCard group={item} source={live ? initial.source : null} meta={meta} max={view.max} program={program} guide={guide} layout={layout} warmups={warmups}
           rest={item.some(e => expanded.has(e.id)) ? d.rest?.from : undefined}
           activeExercise={live ? padExercise?.id : undefined} activeId={live ? followId : undefined} padExercise={pad && padExercise?.id}

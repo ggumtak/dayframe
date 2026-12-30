@@ -419,6 +419,21 @@ test('routine drafts on the phone', async t => {
     }
   });
 
+  await t.test('복제 waits for unsaved changes, and 삭제 asks first', async () => {
+    await tap('A 수정');
+    await type(name, 'changed');
+    assert.equal(get('루틴 복제').disabled, true);
+    await type(name, 'A');
+    await tap('루틴 복제');
+    assert.deepEqual(plans().map(plan => plan.name), ['A', 'B', 'A 복사본']);
+    assert.deepEqual(plans()[2].blocks, plans()[0].blocks);
+    await tap('A 수정');
+    await tap('루틴 삭제');
+    assert.equal(plans().length, 3);
+    await tap('삭제');
+    assert.deepEqual(plans().map(plan => plan.name), ['B', 'A 복사본']);
+  });
+
   for (const trigger of ['background', 'blur', 'reopen']) await t.test('a failed discard retries on ' + trigger, async () => {
     await tap('A 수정');
     await type(name, 'discard me');

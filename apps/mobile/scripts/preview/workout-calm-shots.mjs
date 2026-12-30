@@ -74,4 +74,41 @@ shot('card', [...start, check(async page => {
   assert.ok(Math.abs(add.width - recent.width) < 1 && add.height === recent.height && add.y === recent.y, JSON.stringify([add, recent]));
   assert.equal(await page.getByLabel(PAIR + ' 메뉴', { exact: true }).count(), 0);
 })], ['360', '320L', '412']);
+
+// The tab itself. Nothing on it is under a ⋯, and each named row says how it stands.
+const names = page => page.locator('[role="button"]:visible, [role="tab"]:visible, [role="radio"]:visible').evaluateAll(list => list.map(node => node.getAttribute('aria-label')));
+const offers = (...labels) => check(async page => {
+  const all = await names(page);
+  for (const label of labels) assert.equal(all.filter(name => name === label).length, 1, label + ' in ' + all.join(' | '));
+  assert.ok(!all.some(name => name?.endsWith(' 메뉴')), all.join(' | '));
+});
+const see = text => check(page => page.getByText(text, { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 3000 }));
+const bottom = { scroll: 3000, noSettle: true };
+const closeSheet = { press: 'Escape', noSettle: true };
+const last = label => check(page => page.getByLabel(label, { exact: true }).filter({ visible: true }).last().click({ timeout: 3000 }));
+const NAMED = ['자유 운동 시작', '새 루틴', '루틴 순서 바꾸기', '루틴 · 프로그램 바꾸기', '1회 최고 무게 기록'];
+shot('tab', [wait(), snap('top'), offers('상체 A 별빛 수정', '상체 A 별빛 시작', '하체 A 노을 수정', '하체 A 노을 시작', ...NAMED), bottom, wait()], all);
+shot('tab-ways', [wait(), tap('루틴 순서 바꾸기'), wait(), see('루틴 순서'), tap('순서 바꾸기 완료'), wait(),
+  tap('1회 최고 무게 기록'), wait(), see('1회 최고 무게 기록'), closeSheet, wait(), tap('루틴 · 프로그램 바꾸기'), wait(), see('루틴으로 운동하기')]);
+shot('tab-program', [wait(), snap('top'), offers('운동 시작', '전체 루틴', '자유 운동 시작', '루틴 · 프로그램 바꾸기', '1회 최고 무게 기록'), tap('전체 루틴'), wait(),
+  offers('전체 루틴', '새 루틴', '루틴 · 프로그램 바꾸기'), check(async page => assert.ok((await page.getByLabel('운동 시작', { exact: true }).boundingBox()).y > 0))], all, planned);
+shot('tab-empty', [wait(), offers('새 루틴', '자유 운동 시작', '루틴 · 프로그램 바꾸기', '1회 최고 무게 기록')], ['360', '320L'],
+  { ...base, storage: Object.fromEntries(Object.entries(base.storage).filter(([key]) => !key.startsWith('local/'))) });
+
+// 복제 and 삭제 stand at the end of the routine they are about. 삭제 asks, and can still be taken back.
+const text = async page => (await page.locator('body').innerText());
+shot('routine', [wait(), tap('하체 A 노을 수정'), wait(), bottom, wait(), snap('end'), check(async page => {
+  const [copy, remove] = await Promise.all(['루틴 복제', '루틴 삭제'].map(name => page.getByLabel(name, { exact: true }).boundingBox()));
+  assert.ok(Math.abs(copy.width - remove.width) < 1 && copy.height === remove.height && copy.y === remove.y, JSON.stringify([copy, remove]));
+}), tap('루틴 삭제'), wait(), see('하체 A 노을 루틴을 삭제할까요?')], ['360', '320L', '412']);
+shot('routine-delete', [wait(), tap('하체 A 노을 수정'), wait(), tap('루틴 삭제'), wait(), last('취소'), wait(), see('루틴'), tap('루틴 삭제'), wait(), last('삭제'), wait(700),
+  snap('gone'), check(async page => assert.equal(await page.getByLabel('하체 A 노을 수정', { exact: true }).count(), 0)), last('실행 취소'), wait(),
+  offers('하체 A 노을 수정')]);
+shot('routine-copy', [wait(), tap('하체 A 노을 수정'), wait(), { fill: { label: '루틴 이름', value: '하체 A 새벽' }, noSettle: true }, wait(),
+  check(async page => assert.equal(await page.getByLabel('루틴 복제', { exact: true }).getAttribute('aria-disabled'), 'true')),
+  { fill: { label: '루틴 이름', value: '하체 A 노을' }, noSettle: true }, wait(), tap('루틴 복제'), wait(700), snap('done'), offers('하체 A 노을 수정', '하체 A 노을 복사본 수정')]);
+shot('record', [wait(), tap('기록'), wait(), snap('list'), tap('상체 A 별빛 기록 열기'), wait(), bottom, wait(), snap('end'),
+  check(async page => assert.equal(await page.getByLabel('루틴 복제', { exact: true }).count(), 0)),
+  tap('기록 삭제'), wait(), snap('ask'), last('삭제'), wait(700), check(async page => assert.ok((await text(page)).includes('운동 기록을 삭제했어요.'))),
+  last('실행 취소'), wait(), offers('상체 A 별빛 기록 열기')], ['360', '320L']);
 export default shots;
