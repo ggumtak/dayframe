@@ -55,11 +55,21 @@ const pair = check(async (page) => {
   assert.ok(a.height >= 52);
 });
 
+/** The browser's app always hears a text size of 1; this tells it 2, as a phone at 200% does. */
+const doubled = check(async (page) => {
+  await page.route('**/*.js', async (route) => {
+    const answer = await route.fetch();
+    await route.fulfill({ response: answer, body: (await answer.text()).replaceAll('fontScale:1', 'fontScale:2') });
+  });
+  await page.reload();
+  await page.waitForTimeout(1500);
+});
+
 const all = [];
 for (const [suffix, viewport, extra] of [['', { width: 360, height: 780 }, ''], ['-320', { width: 320, height: 700 }, largeText]]) {
   const big = !!suffix;
   const shot = (name, path, steps) => all.push({
-    name: 'habits-page-' + name + suffix, path, viewport, storage, prepare, initScript: rpc + releases + extra, steps,
+    name: 'habits-page-' + name + suffix, path, viewport, storage, prepare, initScript: rpc + releases + extra, steps: big ? [doubled, ...steps] : steps,
   });
   const page = '/habit/' + water;
   shot('record', page, [
@@ -68,6 +78,7 @@ for (const [suffix, viewport, extra] of [['', { width: 360, height: 780 }, ''], 
   shot('settings', page, [
     open('습관 설정'), gone('집중 시작'), choices(12), fits, { snap: 'folded' },
     open('할 날과 요일'), open('시간대, 이어서 시작'), open('루틴 실행'), open('우선순위'), fits, { snap: 'open' },
+    check((p) => label(p, '우선순위 없음').scrollIntoViewIfNeeded()), { wait: 200 }, { snap: 'priority' },
     { press: 'Escape' }, { wait: 300 }, { expectText: '집중 시작' }]);
   shot('new', '/habit/new', [choices(9), fits, { snap: 'top' }, open('추가 설정'), fits, { snap: 'open' }]);
   shot('tab', '/habits', [fits, { snap: 'list' }, click('습관 메뉴'), { wait: 500 }, choices(big ? 7 : 6, '[role=dialog]'), { snap: 'menu' },
@@ -126,5 +137,47 @@ shot('routines', '/habits', [
 shot('routine', '/habits', [
   click('습관 메뉴'), { wait: 400 }, click('루틴 시작, 저녁'), { wait: 900 }, { expectText: '저녁 루틴' }, { rejectText: '어느 루틴부터 시작할까요?' }, { snap: 'run' }]);
 all.at(-1).prepare = (next) => { prepare(next); next.habits = next.habits.filter((habit) => habit.id === id(4)); };
+
+// While selecting, the copied habit is pasted from the menu, and the selection stays.
+shot('paste', '/habit/' + water, [
+  open('습관 설정'), text('습관 복사'), { wait: 400 }, click('뒤로'), { wait: 300 }, click('뒤로'), { wait: 700 }, click('습관'), at(/\/habits/), { wait: 500 },
+  click('습관 메뉴'), { wait: 400 }, check(async (page) => assert.equal(await page.locator('[role=dialog]').getByText('붙여넣기').filter({ visible: true }).count(), 0)),
+  text('여러 개 선택'), { wait: 400 }, check((page) => page.getByRole('checkbox', { name: '아침 스트레칭', exact: true }).click({ timeout: 5000 })), { wait: 300 },
+  click('습관 메뉴'), { wait: 400 }, { snap: 'menu' }, check(async (page) => {
+    const before = db.habits.length;
+    await page.locator('[role=dialog]').getByText('붙여넣기').filter({ visible: true }).first().click({ timeout: 5000 });
+    await page.waitForTimeout(900);
+    assert.equal(db.habits.length, before + 1);
+  }), click('습관 메뉴'), { wait: 400 }, { expectText: '선택 취소' }]);
+// A name idea fills in the name and touches nothing else that was chosen.
+shot('names', '/habit/new', [
+  click('매주'), click('목표 늘리기'), open('추가 설정'), open('우선순위'), click('우선순위 높음'), click('이름 예시'), { wait: 300 }, { snap: 'ideas' },
+  check(async (page) => {
+    for (const idea of ['물 2L 마시기', '30분 걷기', '독서 20쪽', '스트레칭', '일기 쓰기']) {
+      await label(page, idea).click({ timeout: 5000 });
+      assert.equal(await label(page, '습관 이름').inputValue(), idea);
+    }
+  }), text('습관 만들기'), { wait: 900 }, check(async (page) => {
+    const made = db.habits.find((habit) => habit.name === '일기 쓰기');
+    assert.ok(made, 'The habit was not made');
+    assert.deepEqual([made.cadence, made.target_count, (await stored(page))[made.id]], ['weekly', 2, { priority: 1 }]);
+  })]);
+// Something half typed may be in 추가 설정, so once opened the page stays under the gallery.
+shot('gallery-extras', '/habit/new', [
+  open('추가 설정'), open('추천 습관'), at(/\/routines/), check((page) => page.goBack()), at(/\/habit\/new/), { expectText: '할 날과 요일' }]);
+// Two presses before the next render are two steps, and at the lowest goal 줄이기 says that it is off.
+shot('steps', '/habit/new', [check(async (page) => {
+  assert.equal(await label(page, '목표 줄이기').getAttribute('aria-disabled'), 'true');
+  await label(page, '목표 늘리기').evaluate((el) => { el.click(); el.click(); });
+  await page.getByText('3회', { exact: true }).waitFor({ timeout: 3000 });
+})]);
+// Space records today from the record only.
+shot('space', '/habit/' + water, [
+  open('습관 설정'), { press: 'Space' }, { wait: 500 }, click('뒤로'), { wait: 300 }, { expectText: '오늘 5/8회' },
+  { press: 'x' }, { wait: 500 }, { expectText: '오늘 완료' }]);
+// A link to a part an archived habit does not have shows its record, with 보관 해제.
+shot('archived', '/habit/' + water + '?part=days', [check((page) => label(page, '보관 해제').waitFor({ timeout: 5000 })), { snap: 'record' },
+  open('습관 설정'), gone('할 날과 요일'), click('뒤로'), { wait: 300 }, check((page) => label(page, '보관 해제').waitFor({ timeout: 3000 }))]);
+all.at(-1).prepare = (next) => { prepare(next); next.habits.find((habit) => habit.id === water).archived_at = new Date().toISOString(); };
 
 export default all;
