@@ -1,26 +1,24 @@
-import { useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { type ComponentRef, useRef, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
-import { Button, Card, Chip, Divider, Header, Icon, IconButton, safeBack, Screen, Segmented, Sheet, Txt } from '@/components/ui';
+import { Button, Card, Header, Icon, IconButton, safeBack, Screen, SectionCard, Sheet } from '@/components/ui';
 import { useHabitActions, useHabits } from '@/data/habits';
 import { HabitAvatar } from '@/features/habits/HabitAvatar';
+import { GoalFields, HabitSettingFolds, SettingFold, SettingLine, useHabitSettingWords } from '@/features/habits/HabitForm';
 import { type HabitLook, HabitLookPicker, QuoteField } from '@/features/habits/HabitLookPicker';
 import { type HabitMeta, type HabitTimeOfDay, setHabitMeta } from '@/features/habits/habitMeta';
 import { isHabitColor } from '@/features/habits/palette';
-import { PriorityPicker } from '@/features/tasks/PriorityPicker';
-import { HabitDaysPicker, HabitWeekdaysPicker, StartCondition } from '@/features/habits/StartCondition';
 import { KEY_PRIORITY, matchesCombo, useKeyboard, useKeyHandler, useScreenContext, useScreenFocused } from '@/features/keyboard';
-import { HabitReminderTimeChips, saveHabitReminder } from '@/features/reminders/ReminderChips';
-import { RoutineRunSetup } from '@/features/routineRun/RoutineRunSetup';
+import { saveHabitReminder, timeLabel } from '@/features/reminders/ReminderChips';
+import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { priorityLabel } from '@/features/tasks/priority';
 import { deviceTimeZone } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
-import type { HabitCadence, Priority } from '@/lib/shared';
+import type { HabitCadence } from '@/lib/shared';
 import { CARD_INSET, radius, space, type, useTheme } from '@/theme';
-
-const ideas = ['물 2L 마시기', '30분 걷기', '독서 20쪽', '스트레칭', '일기 쓰기'];
 
 /** What the gallery passes in when a preset is tapped; every field is optional and checked before use. */
 type Prefill = { name?: string; emoji?: string; color?: string; quote?: string; cadence?: string; target?: string; timeOfDay?: string };
@@ -35,6 +33,7 @@ export default function NewHabit() {
   const isFocused = useScreenFocused();
   useScreenContext('habit-new', isFocused);
   const { blurActiveInput } = useKeyboard();
+  const { timeFormat } = usePersonalPrefs();
   const actions = useHabitActions();
   const params = useLocalSearchParams<Prefill>();
   const initialCadence: HabitCadence = one(params.cadence) === 'weekly' ? 'weekly' : 'daily';
@@ -42,15 +41,11 @@ export default function NewHabit() {
   const [name, setName] = useState(() => one(params.name)?.slice(0, 120) ?? '');
   const [cadence, setCadence] = useState<HabitCadence>(initialCadence);
   const [target, setTarget] = useState(initialTarget);
-  const [timeOfDay, setTimeOfDay] = useState<HabitTimeOfDay>(() => {
+  const [meta, setMeta] = useState<HabitMeta>(() => {
     const paramTime = one(params.timeOfDay);
-    return isTimeOfDay(paramTime) ? paramTime : 'anytime';
+    return { timeOfDay: isTimeOfDay(paramTime) ? paramTime : undefined };
   });
-  const [after, setAfter] = useState<string>();
-  const [days, setDays] = useState<HabitMeta['days']>();
-  const [priority, setPriority] = useState<Priority>(4);
-  const [weekdays, setWeekdays] = useState<number[]>();
-  const [run, setRun] = useState<Pick<HabitMeta, 'app' | 'appLabel' | 'minutes' | 'pomodoro'>>({});
+  const change = (patch: Partial<HabitMeta>) => setMeta((current) => ({ ...current, ...patch }));
   const [look, setLook] = useState<HabitLook>(() => {
     const color = one(params.color);
     return { emoji: one(params.emoji) || undefined, color: isHabitColor(color) ? color : undefined };
@@ -66,6 +61,18 @@ export default function NewHabit() {
   const fromGallery = !!one(params.name);
   const max = cadence === 'weekly' ? 7 : 20;
   const ready = name.trim().length > 0;
+  const words = useHabitSettingWords(meta);
+  const extras = [
+    words.days, words.time, reminder ? timeLabel(reminder, timeFormat) : '', words.runs, meta.priority && meta.priority !== 4 ? `우선순위 ${priorityLabel(meta.priority)}` : '',
+  ].filter(Boolean).join(' · ');
+
+  const openGallery = () => {
+    // Nothing chosen yet: the gallery takes this page's place. Otherwise what was typed waits under it.
+    const touched = !!(name.trim() || quote.trim() || reminder || look.emoji || look.color || Object.values(meta).some(Boolean))
+      || cadence !== initialCadence || target !== initialTarget;
+    if (touched) router.push('/routines');
+    else router.replace('/routines');
+  };
 
   const save = (sameNameOk = false) => {
     // One habit per save: a second tap (or Enter) while the screen closes must not make a second habit.
@@ -77,11 +84,11 @@ export default function NewHabit() {
     }
     saved.current = true;
     const id = actions.create({ name: name.trim(), cadence, target_count: Math.min(target, max), timezone: deviceTimeZone() });
-    const meta = {
-      priority: priority === 4 ? undefined : priority,
-      after, days, weekdays, app: run.app, appLabel: run.appLabel, minutes: run.minutes, pomodoro: run.pomodoro, timeOfDay: timeOfDay !== 'anytime' ? timeOfDay : undefined, emoji: look.emoji, color: look.color, quote: quote.trim() || undefined,
+    const chosen: HabitMeta = {
+      ...meta, priority: meta.priority === 4 ? undefined : meta.priority, timeOfDay: meta.timeOfDay === 'anytime' ? undefined : meta.timeOfDay,
+      emoji: look.emoji, color: look.color, quote: quote.trim() || undefined,
     };
-    if (Object.values(meta).some(Boolean)) setHabitMeta(id, meta);
+    if (Object.values(chosen).some(Boolean)) setHabitMeta(id, chosen);
     if (reminder) saveHabitReminder(id, reminder);
     haptic.success();
     safeBack();
@@ -156,70 +163,25 @@ export default function NewHabit() {
                 returnKeyType="done" blurOnSubmit onSubmitEditing={() => nameInputRef.current?.blur()} accessibilityLabel="습관 이름"
                 style={[type.body, styles.nameInput, { borderColor: colors.border, backgroundColor: colors.background, color: colors.text }]} />
             </View>
-            {fromGallery ? null : (
-              <View style={styles.chipRow}>
-                {ideas.map((idea) => (
-                  <Chip key={idea} label={idea} onPress={() => setName(idea)} />
-                ))}
-              </View>
-            )}
-            <Divider />
-            <PriorityPicker value={priority} onChange={setPriority} />
-            <View style={{ gap: space.sm }}>
-              <Txt variant="eyebrow" tone="muted" accessibilityRole="header">주기</Txt>
-              <Segmented
-                value={cadence} onChange={(value) => {
-                  setCadence(value);
-                  setTarget((current) => Math.min(current, value === 'weekly' ? 7 : 20));
-                }}
-                options={[{ value: 'daily', label: '매일' }, { value: 'weekly', label: '매주' }]} />
-            </View>
-            <View style={styles.targetRow}>
-              <Txt variant="eyebrow" tone="muted" accessibilityRole="header" style={{ flex: 1 }}>목표</Txt>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
-                <IconButton name="minus" label="목표 줄이기" onPress={() => setTarget(Math.max(1, target - 1))} style={{ backgroundColor: colors.surfaceMuted }} />
-                <Txt variant="heading" tabular style={{ minWidth: 52, textAlign: 'center' }} accessibilityLiveRegion="polite">
-                  {target}회
-                </Txt>
-                <IconButton name="plus" label="목표 늘리기" onPress={() => setTarget(Math.min(max, target + 1))} style={{ backgroundColor: colors.surfaceMuted }} />
-              </View>
-            </View>
+            <GoalFields
+              cadence={cadence} target={target} max={max} onTarget={setTarget}
+              onCadence={(value) => {
+                setCadence(value);
+                setTarget((current) => Math.min(current, value === 'weekly' ? 7 : 20));
+              }} />
           </Card>
 
-          <Card style={{ gap: space.md }}>
-            <HabitDaysPicker value={days} onChange={setDays} />
-            <Divider />
-            <HabitWeekdaysPicker
-              value={weekdays}
-              days={days}
-              cadence={cadence}
-              target={target}
-              onChange={setWeekdays}
-            />
-            <Divider />
-            <StartCondition time={timeOfDay} after={after} days={days} onChange={(time, parent) => {
-              setTimeOfDay(time);
-              setAfter(parent);
-            }} />
-            {Platform.OS === 'android' ? (
-              <>
-                <Divider />
-                <View style={{ gap: space.sm }}>
-                  <Txt variant="eyebrow" tone="muted" accessibilityRole="header">알림</Txt>
-                  <HabitReminderTimeChips value={reminder} onChange={setReminder} />
-                </View>
-              </>
-            ) : null}
-          </Card>
-
-          <Card style={{ gap: space.md }}>
-            <RoutineRunSetup value={run} onChange={setRun} habitName={name} />
-            <Divider />
-            <View style={{ gap: space.sm }}>
-              <Txt variant="eyebrow" tone="muted" accessibilityRole="header">응원 문구</Txt>
-              <QuoteField value={quote} onChange={setQuote} />
-            </View>
-          </Card>
+          <SectionCard flush>
+            {fromGallery ? null : <SettingLine title="추천 습관" value="골라서 시작하기" onPress={openGallery} />}
+            <SettingFold title="추가 설정" value={extras} first={fromGallery} flush>
+              <HabitSettingFolds
+                name={name} meta={meta} cadence={cadence} target={target} reminder={reminder}
+                onChange={change} onReminder={setReminder} />
+              <SettingFold title="응원 문구" value={quote.trim() || '없음'}>
+                <QuoteField value={quote} onChange={setQuote} />
+              </SettingFold>
+            </SettingFold>
+          </SectionCard>
         </ScrollView>
 
         <View
@@ -261,10 +223,8 @@ const styles = StyleSheet.create({
     borderWidth: 1, alignItems: 'center', justifyContent: 'center',
   },
   nameInput: {
-    flex: 1, minHeight: 52, borderRadius: radius.md, borderWidth: 1, paddingHorizontal: space.lg,
+    flex: 1, minWidth: 0, minHeight: 52, borderRadius: radius.md, borderWidth: 1, paddingHorizontal: space.lg,
   },
-  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
-  targetRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   footer: {
     paddingHorizontal: space.lg, paddingTop: space.md, borderTopWidth: StyleSheet.hairlineWidth,
   },

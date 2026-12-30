@@ -191,7 +191,7 @@ function DayKindManageSheetInner({
               view={view}
               onOpenHabit={(id) => {
                 onClose();
-                router.push({ pathname: '/habit/[id]', params: { id } });
+                router.push({ pathname: '/habit/[id]', params: { id, part: 'days' } });
               }} />
             {view.types.length === 0 ? (
               <View style={styles.emptyManage}>

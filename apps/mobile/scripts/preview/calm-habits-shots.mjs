@@ -122,10 +122,10 @@ export default [
     click('숨 고르기 · 명상 10분 (' + day + ')'), saved(id(4), 1), check(async (page) => assert.equal(await label(page, '명상 10분 하위 목록 펼치기').count(), 0))]),
   shot('resting', [text('오늘 쉬는 습관 1개'), { expectText: '이불 빨래' }, { scroll: 600 }, { snap: 'open' }, text('이불 빨래'),
     check((page) => page.waitForURL(/\/habit\//, { timeout: 5000 }))]),
-  shot('view', [click('습관 메뉴'), { snap: 'menu' }, click('출근하는 날 습관 보기'), { wait: 500 }, { snap: 'work' },
+  shot('view', [click('습관 메뉴'), { snap: 'menu' }, click('할 날 보기, 전체'), click('출근하는 날 습관 보기'), { wait: 500 }, { snap: 'work' },
     check((page) => label(page, '이불 빨래 기록').waitFor({ timeout: 3000 })),
     text('전체 보기'), { expectText: '오늘 쉬는 습관 1개' }]),
-  shot('remaining', [click('습관 메뉴'), check(async (page) => { await page.getByText(/^오늘 남은 습관 \d+개$/).first().click(); }),
+  shot('remaining', [click('습관 메뉴'), check(async (page) => { await page.getByLabel(/^오늘 남은 습관, \d+개$/).first().click(); }),
     { expectText: '차례로 시작' }, { rejectText: '독서 20분' }, { snap: 'list' }, text('전체 보기'), { expectText: '독서 20분' }]),
   // Held by its name, a row moves; the two morning habits trade places and no record changes.
   shot('reorder', [check(async (page) => {
@@ -141,7 +141,7 @@ export default [
     { expectText: '집중 시작' }, { expectText: '오늘 기록 바꾸기' }, { expectText: '+ 항목 추가' },
     click('독서 20분 ' + today.subtract({ days: 1 }).month + '월 ' + today.subtract({ days: 1 }).day + '일 기록 없음'),
     saved(reading, 1, yesterday), saved(reading, 1), text('실행 취소'), saved(reading, 0, yesterday),
-    text('기록'), { snap: 'records' }]),
+    check(async (page) => { await page.getByLabel(/^지난 기록 바꾸기, /).click(); }), { snap: 'records' }]),
   shot('detail-count', [check((page) => page.waitForTimeout(100)), click('물 8잔 마시기 ' + today.month + '월 ' + today.day + '일 일부 달성'),
     { expectText: '목표 채우기' }], { path: '/habit/' + ids.detailHabit }),
   shot('overview', [check(async (page) => { await page.getByLabel(/^한눈에 보기, 이번 주 달성률 \d+%$/).first().click(); }),
@@ -176,7 +176,7 @@ export default [
     })], { storage: twoSteps }),
   // 오늘 남은 습관 lets a finished habit go, but not while its steps are open with something typed.
   shot('drafts-remaining', [click('습관 메뉴'), { wait: 400 }, check(async (page) => {
-    await page.getByText(/^오늘 남은 습관 \d+개$/).click();
+    await page.getByLabel(/^오늘 남은 습관, \d+개$/).click();
     await label(page, '아침 스트레칭 하위 목록 펼치기').click();
     await page.getByText('+ 항목 추가', { exact: true }).first().click();
     await label(page, '항목 이름').fill('컵 씻기');
@@ -189,10 +189,10 @@ export default [
   })], { storage: twoSteps }),
   // On a low screen the menu scrolls to its last row.
   shot('menu-low', [click('습관 메뉴'), { wait: 400 }, check(async (page) => {
-    const last = page.getByText('저녁 루틴', { exact: true }).or(page.getByText('오후 루틴', { exact: true })).last();
+    const last = page.getByRole('dialog').getByText('설정', { exact: true }).last();
     await last.scrollIntoViewIfNeeded();
     const box = await last.boundingBox();
-    assert.ok(box && box.y > 0 && box.y + box.height <= 560, 'The last routine is out of reach');
+    assert.ok(box && box.y > 0 && box.y + box.height <= 560, 'The last row is out of reach');
   }), { snap: 'end' }], { viewport: { width: 320, height: 560 } }),
   shot('detail-320', [fits, check(async (page) => {
     const boxes = await page.getByLabel(/^물 8잔 마시기 \d+월 \d+일 /).evaluateAll((all) => all.map((el) => el.getBoundingClientRect()).map((r) => [r.width, r.height]));

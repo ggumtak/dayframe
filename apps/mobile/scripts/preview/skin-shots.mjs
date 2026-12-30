@@ -55,7 +55,7 @@ const verifyReturn = { measure: async page => {
   }
 } };
 const roundTrip = [
-  tap('습관 메뉴'), { wait: 450 }, tap('출근하는 날 습관 보기'), { wait: 450 }, { scroll: 160 }, { measure: async page => {
+  tap('습관 메뉴'), { wait: 450 }, tap('할 날 보기, 전체'), tap('출근하는 날 습관 보기'), { wait: 450 }, { scroll: 160 }, { measure: async page => {
     await page.evaluate(() => {
       window.habitList = [...document.querySelectorAll('*')].find(el => el.scrollTop > 0);
       if (!window.habitList) throw Error('Expected a scrolled list');

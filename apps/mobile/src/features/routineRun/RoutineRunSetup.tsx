@@ -26,6 +26,8 @@ export interface RoutineRunSetupProps {
   onChange: (patch: RunSetup) => void;
   habitName?: string;
   excludeHabitId?: string;
+  /** False where the line that opens it already says 루틴 실행. */
+  heading?: boolean;
 }
 
 type RunMode = 'manual' | 'timer' | 'pomodoro';
@@ -118,7 +120,7 @@ export function draftToSubject(draft: SubjectDraft): { subject: PomodoroSubject 
  * How a habit behaves in a routine run: optional Android launch app, clear 3-way run mode
  * (직접 완료 · 타이머 · 뽀모도로), custom focus/rest durations, and interleaved multi-subject rotation.
  */
-export function RoutineRunSetup({ value, onChange, habitName, excludeHabitId }: RoutineRunSetupProps) {
+export function RoutineRunSetup({ value, onChange, habitName, excludeHabitId, heading = true }: RoutineRunSetupProps) {
   const { colors } = useTheme();
   const saved = routineDurations.useValue();
   const [activeSheet, setActiveSheet] = useState<ActiveSheet>(null);
@@ -299,7 +301,7 @@ export function RoutineRunSetup({ value, onChange, habitName, excludeHabitId }: 
 
   return (
     <View style={{ gap: space.md }}>
-      <Txt variant="eyebrow" tone="muted" accessibilityRole="header">루틴 실행</Txt>
+      {heading ? <Txt variant="eyebrow" tone="muted" accessibilityRole="header">루틴 실행</Txt> : null}
 
       {showTopAppRow ? (
         <>
