@@ -96,6 +96,13 @@ const count = page => page.locator('[aria-label^="글자 수 "]').filter({ visib
 const counts = async (page, text) => same(await count(page).getAttribute('aria-label'), `글자 수 ${text.length}자`);
 /** The day that the top of the page names. */
 const named = page => page.locator('[aria-label$=" 날짜 선택"]').filter({ visible: true }).getAttribute('aria-label');
+/** How high the feed of days is; with `line`, after bringing that element to its top. */
+const feed = (page, line = null) => page.evaluate(el => {
+  let box = el ?? document.querySelector('[id^="thought-diary-body-"]');
+  while (!/auto|scroll/.test(getComputedStyle(box).overflowY)) box = box.parentElement;
+  if (el) box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top + 4;
+  return box.clientHeight;
+}, line);
 const LONG = Array.from({ length: 200 }, (_, i) => `${i + 1}번째 줄`).join('\n');
 const menu = name => [tap('더 보기'), tap(name)];
 
@@ -224,6 +231,36 @@ export default [
     assert.deepEqual(await page.evaluate(k => Object.fromEntries(Object.values(JSON.parse(localStorage.getItem(k))).map(e => [e.date, e.content])), entries),
       { [back(6)]: LONG + '\n\n10:00\n', [back(1)]: YESTERDAY, [back(0)]: WRITTEN });
   })] },
+  // A low window with nothing but a folded line of another month: the page is at its newest day, and writes there.
+  { ...base, name: 'diary-only-folded', path: `/diary?section=thought&date=${back(90)}&at=1`, storage: storage([[90, OLD], [0, WRITTEN]]), steps: [{ wait: 800 }, check(async page => {
+    const line = page.getByLabel(/일 펼치기$/).filter({ visible: true }).last();
+    await page.setViewportSize({ width: 360, height: 780 - await feed(page) + 40 });
+    await rest(400);
+    await feed(page, await line.elementHandle());
+    await rest(600);
+    assert.ok((await named(page)).startsWith(short(91)), 'the page says ' + await named(page));
+  }), snap('line'), check(async page => {
+    await start(page).click();
+    await rest(1000);
+    assert.ok((await named(page)).startsWith(short(91)), 'the page says ' + await named(page));
+    await page.setViewportSize({ width: 360, height: 780 });
+    await rest(400);
+    await press(page, '키보드 내리기');
+    assert.deepEqual(await page.evaluate(k => Object.fromEntries(Object.values(JSON.parse(localStorage.getItem(k))).map(e => [e.date, e.content])), entries),
+      { [back(90)]: OLD, [back(91)]: '10:00\n', [back(0)]: WRITTEN });
+  })] },
+  // The top line is as high for the longest date with 오늘 beside it as for today alone, or the days would jump under it.
+  ...[['', {}], ['-320', size(320, 700)], ['-320-large', { ...size(320, 700), initScript: base.initScript + largeText }]].map(([name, more]) => (
+    { ...base, ...more, name: 'diary-top-line' + name, path: `/diary?section=thought&date=${back(400)}&at=1`, storage: storage([[400, OLD], [0, WRITTEN]]), steps: [{ wait: 800 }, check(async page => {
+      assert.match(await named(page), /^\d{4}년 /);
+      assert.equal((await look(page)).cut.join(' | '), '', 'cut');
+      const then = await feed(page);
+      await press(page, '오늘 일기로 돌아가기');
+      await rest(900);
+      assert.ok((await named(page)).startsWith(short(0)));
+      same(await feed(page), then);
+      await gone(page, '오늘 일기로 돌아가기');
+    })] })),
   // A day inside a folded line, from the calendar and from a link.
   { ...base, name: 'diary-jump', steps: [check(async page => {
     await page.locator('[aria-label$=" 날짜 선택"]').filter({ visible: true }).click();
