@@ -72,7 +72,7 @@ const cases = [
   { name: 'start-plain', steps: [tap('발표 준비 집중 시작'), { wait: 600 }, calls(log => assert.ok(!log.some(line => line.startsWith('open'))))] },
   { name: 'detail', path: '/task/' + focus.id, steps: [{ expectText: copy.link }] },
   { name: 'detail-check', path: '/task/' + check.id, steps: [{ expectText: copy.link }, { rejectText: copy.onStart }] },
-  { name: 'detail-none', path: '/task/' + plain.id, steps: [tap(`${copy.link}, ${copy.none}`), { wait: 400 }, { snap: 'picker' },
+  { name: 'detail-none', path: '/task/' + plain.id, steps: [tap('추가 설정'), { wait: 300 }, tap(`${copy.link}, ${copy.none}`), { wait: 400 }, { snap: 'picker' },
     { click: { text: '듀오링고' } }, { wait: 400 }, { expectText: copy.open('듀오링고') }] },
   // A long press on Today selects the row; the task menu opens from the keyboard (m) or on screens without selection.
   { name: 'menu', steps: [{ press: 'j' }, { press: 'j' }, { press: 'm' }, { wait: 500 }, { expectText: copy.open('유튜브') }, { snap: 'menu' }] },

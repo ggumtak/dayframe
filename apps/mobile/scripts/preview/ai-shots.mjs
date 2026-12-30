@@ -287,9 +287,10 @@ export default [
   { name: 'entry-plan-day-sheet', path: '/', steps: [{ click: { text: '하루 한눈에' } }, { wait: 400 }, { click: { label: '오늘 정리' } }, { wait: 500 }] },
   { name: 'entry-task-menu', path: '/', steps: [{ hold: { text: '메일함 정리하고 답장하기' } }, { wait: 500 }, { scroll: 300 }] },
   { name: 'entry-task-menu-breakdown', path: '/assistant', steps: [
-    // A long press on 오늘 selects the row (DESIGN.md law 2); AI로 쪼개기 is under the BatchBar's 더 보기.
+    // A long press on 오늘 selects the row (DESIGN.md law 2); the BatchBar's 자세히 보기 leads to the task, whose ⋯ holds AI로 쪼개기.
     ...saveKey(), { click: { label: '뒤로' } }, { hold: { text: '메일함 정리하고 답장하기' } }, { wait: 500 },
-    { click: { label: '더 많은 기능' } }, { wait: 400 }, { click: { text: 'AI로 쪼개기' } }, { wait: 800 },
+    { click: { label: '더 많은 기능' } }, { wait: 400 }, { click: { label: '자세히 보기' } }, { wait: 800 },
+    { click: { label: '더 보기' } }, { wait: 400 }, { click: { label: 'AI로 쪼개기' } }, { wait: 800 },
   ] },
   { name: 'entry-task-detail-more', path: '/task/' + ids.detailTask, steps: [{ click: { label: '더 보기' } }, { wait: 500 }] },
   { name: 'entry-task-detail-breakdown', path: '/task/' + ids.detailTask, steps: [

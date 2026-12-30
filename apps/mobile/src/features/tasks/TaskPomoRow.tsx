@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
-import { Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { StyleSheet, TextInput, View } from 'react-native';
 
-import { Button, Chip, Icon, Sheet, Txt } from '@/components/ui';
+import { Button, Chip, Icon, Row, Sheet, Txt } from '@/components/ui';
 import { useFocusSessions } from '@/data/focus';
 import { useLogicalTodayKey } from '@/lib/clock';
 import { metaStore } from '@/features/focus/meta';
@@ -17,8 +17,8 @@ import { pomoCopy as copy } from './taskPomoCopy';
 const patterns = [{ focus: 25, rest: 5 }, { focus: 50, rest: 10 }];
 const fields = ['focus', 'rest', 'rounds'] as const;
 
-/** A task's own 뽀모도로 on its screen. Not mounted for a 체크만 task, which has no timer. */
-export function TaskPomoRow({ taskId }: { taskId: string }) {
+/** A task's own 뽀모도로 on its screen, as a row of 추가 설정 or as a chip. Not mounted for a 체크만 task, which has no timer. */
+export function TaskPomoRow({ taskId, chip }: { taskId: string; chip?: boolean }) {
   const { colors } = useTheme();
   const plan = useTaskPomo(taskId);
   const { data: sessions } = useFocusSessions();
@@ -28,25 +28,22 @@ export function TaskPomoRow({ taskId }: { taskId: string }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps -- a new day starts the plan over, and a cut set is not done
   const done = useMemo(() => (plan && sessions ? roundsToday(plan, taskId, sessions) : 0), [plan, sessions, taskId, today, cut]);
   const value = plan ? copy.plan(plan) : copy.none;
+  const edit = () => setEditing(true);
   return (
     <View>
-      <Pressable
-        accessibilityRole="button" accessibilityLabel={`${copy.row}, ${value}`}
-        onPress={() => {
-          haptic.tap();
-          setEditing(true);
-        }}
-        style={({ pressed }) => [styles.row, pressed && { backgroundColor: colors.surfaceMuted }]}>
-        <Icon name="repeat" size={20} color={plan ? colors.accentText : colors.textMuted} />
-        <View style={styles.text}>
-          <View style={styles.names}>
-            <Txt>{copy.row}</Txt>
-            <Txt variant="small" tone={plan ? 'accent' : 'muted'} tabular style={styles.value}>{value}</Txt>
-          </View>
-          {plan ? <Txt variant="caption" tone="muted">{done ? copy.today(done, plan.rounds) : copy.hint}</Txt> : null}
-        </View>
-        <Icon name="chevron-right" size={16} color={colors.textFaint} />
-      </Pressable>
+      {chip ? (
+        <Chip
+          icon="repeat" tone="set" label={plan ? copy.short(plan) + (done ? ' · ' + copy.today(done, plan.rounds) : '') : value}
+          accessibilityLabel={`${copy.row}, ${value}`} onPress={edit} />
+      ) : (
+        <Row
+          icon="repeat" label={copy.row} detail={plan ? copy.short(plan) : value}
+          trailing={<Icon name="chevron-right" size={18} color={colors.textFaint} />}
+          onPress={() => {
+            haptic.tap();
+            edit();
+          }} />
+      )}
       <Sheet visible={editing} onClose={() => setEditing(false)} title={copy.sheet}>
         {editing ? <Editor plan={plan} save={(next) => {
           haptic.success();
@@ -68,6 +65,7 @@ function Editor({ plan, save }: { plan: TaskPomo | undefined; save: (plan: TaskP
   const parsed = parseTaskPomo({ focus: number(text.focus), rest: number(text.rest), rounds: number(text.rounds) });
   return (
     <View style={{ gap: space.md }}>
+      {plan ? <Txt variant="small" tone="muted">{copy.hint}</Txt> : null}
       <View style={styles.chips}>
         {patterns.map(p => (
           <Chip key={p.focus} label={copy.lengths(p)} selected={parsed?.focus === p.focus && parsed.rest === p.rest}
@@ -93,10 +91,6 @@ function Editor({ plan, save }: { plan: TaskPomo | undefined; save: (plan: TaskP
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 48, borderRadius: radius.sm },
-  text: { flex: 1, minWidth: 0, paddingVertical: space.xs },
-  names: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: space.sm },
-  value: { flexShrink: 1 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs },
   fields: { flexDirection: 'row', gap: space.sm },
   field: { flex: 1, minWidth: 0, gap: space.xs },
