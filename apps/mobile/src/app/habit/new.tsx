@@ -4,7 +4,7 @@ import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
-import { Button, Card, Header, Icon, IconButton, safeBack, Screen, SectionCard, Sheet } from '@/components/ui';
+import { Button, Card, Chip, Divider, Header, Icon, IconButton, safeBack, Screen, SectionCard, Sheet } from '@/components/ui';
 import { useHabitActions, useHabits } from '@/data/habits';
 import { HabitAvatar } from '@/features/habits/HabitAvatar';
 import { GoalFields, HabitSettingFolds, SettingFold, SettingLine, useHabitSettingWords } from '@/features/habits/HabitForm';
@@ -19,6 +19,8 @@ import { deviceTimeZone } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import type { HabitCadence } from '@/lib/shared';
 import { CARD_INSET, radius, space, type, useTheme } from '@/theme';
+
+const ideas = ['물 2L 마시기', '30분 걷기', '독서 20쪽', '스트레칭', '일기 쓰기'];
 
 /** What the gallery passes in when a preset is tapped; every field is optional and checked before use. */
 type Prefill = { name?: string; emoji?: string; color?: string; quote?: string; cadence?: string; target?: string; timeOfDay?: string };
@@ -57,6 +59,7 @@ export default function NewHabit() {
   const [sameName, setSameName] = useState(false);
   const nameInputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const saved = useRef(false);
+  const extrasOpened = useRef(false);
   const { data: habits } = useHabits();
   const fromGallery = !!one(params.name);
   const max = cadence === 'weekly' ? 7 : 20;
@@ -68,7 +71,8 @@ export default function NewHabit() {
 
   const openGallery = () => {
     // Nothing chosen yet: the gallery takes this page's place. Otherwise what was typed waits under it.
-    const touched = !!(name.trim() || quote.trim() || reminder || look.emoji || look.color || Object.values(meta).some(Boolean))
+    // 추가 설정 can hold something half typed that this page does not see, such as a reminder's time.
+    const touched = extrasOpened.current || !!(name.trim() || quote.trim() || reminder || look.emoji || look.color || Object.values(meta).some(Boolean))
       || cadence !== initialCadence || target !== initialTarget;
     if (touched) router.push('/routines');
     else router.replace('/routines');
@@ -172,8 +176,18 @@ export default function NewHabit() {
           </Card>
 
           <SectionCard flush>
-            {fromGallery ? null : <SettingLine title="추천 습관" value="골라서 시작하기" onPress={openGallery} />}
-            <SettingFold title="추가 설정" value={extras} first={fromGallery} flush>
+            {fromGallery ? null : (
+              <>
+                <SettingFold title="이름 예시" first>
+                  <View style={styles.chipRow}>
+                    {ideas.map((idea) => <Chip key={idea} label={idea} onPress={() => setName(idea)} />)}
+                  </View>
+                </SettingFold>
+                <Divider inset={space.lg} />
+                <SettingLine title="추천 습관" value="목표 · 시간 포함" onPress={openGallery} />
+              </>
+            )}
+            <SettingFold title="추가 설정" value={extras} first={fromGallery} flush onOpen={() => { extrasOpened.current = true; }}>
               <HabitSettingFolds
                 name={name} meta={meta} cadence={cadence} target={target} reminder={reminder}
                 onChange={change} onReminder={setReminder} />
@@ -225,6 +239,7 @@ const styles = StyleSheet.create({
   nameInput: {
     flex: 1, minWidth: 0, minHeight: 52, borderRadius: radius.md, borderWidth: 1, paddingHorizontal: space.lg,
   },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   footer: {
     paddingHorizontal: space.lg, paddingTop: space.md, borderTopWidth: StyleSheet.hairlineWidth,
   },

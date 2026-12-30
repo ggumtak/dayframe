@@ -1,5 +1,5 @@
 import { type ReactNode, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { Divider, Icon, IconButton, Segmented, Txt } from '@/components/ui';
 import { useHabits } from '@/data/habits';
@@ -27,12 +27,12 @@ export type HabitSettingPart = 'days' | 'run';
 
 /** A setting's name and what it is set to. It opens what is behind it: a page, or with `expanded` its own controls. */
 export function SettingLine({ title, value, tone = 'muted', expanded, onPress }: {
-  title: string; value: string; tone?: 'muted' | 'danger'; expanded?: boolean; onPress: () => void;
+  title: string; value?: string; tone?: 'muted' | 'danger'; expanded?: boolean; onPress: () => void;
 }) {
   const { colors } = useTheme();
   return (
     <Pressable
-      accessibilityRole="button" accessibilityLabel={`${title}, ${value}`} aria-expanded={expanded}
+      accessibilityRole="button" accessibilityLabel={value ? `${title}, ${value}` : title} aria-expanded={expanded}
       onPress={() => {
         haptic.tap();
         onPress();
@@ -40,7 +40,7 @@ export function SettingLine({ title, value, tone = 'muted', expanded, onPress }:
       style={({ pressed }) => [styles.line, pressed && { backgroundColor: colors.surfaceMuted }]}>
       <View style={styles.words}>
         <Txt style={styles.word}>{title}</Txt>
-        <Txt variant="small" tone={tone} tabular numberOfLines={2} style={styles.word}>{value}</Txt>
+        {value ? <Txt variant="small" tone={tone} tabular numberOfLines={2} style={styles.word}>{value}</Txt> : null}
       </View>
       <Icon name={expanded === undefined ? 'chevron-right' : expanded ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textMuted} />
     </Pressable>
@@ -51,12 +51,13 @@ export function SettingLine({ title, value, tone = 'muted', expanded, onPress }:
  * A setting that unfolds in place. Folding only hides its controls: a time, an app or a subject half chosen inside is
  * still there when it is opened again.
  */
-export function SettingFold({ title, value, tone, first, startOpen = false, held = false, flush = false, children }: {
-  title: string; value: string; tone?: 'muted' | 'danger'; first?: boolean; startOpen?: boolean;
+export function SettingFold({ title, value, tone, first, startOpen = false, held = false, flush = false, onOpen, children }: {
+  title: string; value?: string; tone?: 'muted' | 'danger'; first?: boolean; startOpen?: boolean;
   /** Stays open, for a choice that still waits for its button. */
   held?: boolean;
   /** What is inside is more lines, a step further in. */
   flush?: boolean;
+  onOpen?: () => void;
   children: ReactNode;
 }) {
   const [unfolded, setUnfolded] = useState(startOpen);
@@ -68,6 +69,7 @@ export function SettingFold({ title, value, tone, first, startOpen = false, held
       <SettingLine title={title} value={value} tone={tone} expanded={open} onPress={() => {
         setSeen(true);
         setUnfolded(!open);
+        if (!open) onOpen?.();
       }} />
       {seen ? <View style={!open ? styles.hidden : flush ? styles.lines : styles.body}>{children}</View> : null}
     </View>
@@ -79,33 +81,30 @@ export const goalLabel = (cadence: HabitCadence, target: number) => `${cadence =
 /** 매일 or 매주, and how many times. The owner of the values decides what saves them and when. */
 export function GoalFields({ cadence, target, max, disabled = false, onCadence, onTarget }: {
   cadence: HabitCadence; target: number; max: number; disabled?: boolean;
-  onCadence: (cadence: HabitCadence) => void; onTarget: (target: number) => void;
+  onCadence: (cadence: HabitCadence) => void;
+  /** Given a step from the latest value, so that two quick presses are two steps. */
+  onTarget: (step: (current: number) => number) => void;
 }) {
   const { colors } = useTheme();
-  const step = (name: 'minus' | 'plus', label: string, next: number) => {
-    const off = disabled || next === target;
-    return (
-      <View style={off && styles.off}>
-        <IconButton
-          name={name} label={label} color={colors.text} style={[styles.step, { backgroundColor: colors.surfaceMuted }]}
-          onPress={() => {
-            if (off) return;
-            haptic.tap();
-            onTarget(next);
-          }} />
-      </View>
-    );
-  };
+  const step = (name: 'minus' | 'plus', label: string, next: (current: number) => number) => (
+    <IconButton
+      name={name} label={label} disabled={disabled || next(target) === target} color={colors.text}
+      style={[styles.step, { backgroundColor: colors.surfaceMuted }]}
+      onPress={() => {
+        haptic.tap();
+        onTarget(next);
+      }} />
+  );
   return (
     <View style={styles.goal}>
-      <Segmented<HabitCadence>
+      <Segmented<HabitCadence> tall
         value={cadence} onChange={onCadence}
         options={[{ value: 'daily', label: '매일' }, { value: 'weekly', label: '매주' }]} />
       <View style={styles.target}>
         <Txt style={styles.grow}>목표</Txt>
-        {step('minus', '목표 줄이기', Math.max(1, target - 1))}
+        {step('minus', '목표 줄이기', (current) => Math.max(1, current - 1))}
         <Txt variant="heading" tabular style={styles.count} accessibilityLiveRegion="polite">{target}회</Txt>
-        {step('plus', '목표 늘리기', Math.min(max, target + 1))}
+        {step('plus', '목표 늘리기', (current) => Math.min(max, current + 1))}
       </View>
     </View>
   );
@@ -161,6 +160,7 @@ export function HabitSettingFolds({ id, name, meta, cadence, target, reminder, o
   const { timeFormat } = usePersonalPrefs();
   const words = useHabitSettingWords(meta, id);
   const priority = meta.priority ?? 4;
+  const { width, fontScale } = useWindowDimensions();
   return (
     <>
       <SettingFold title="할 날과 요일" value={words.days} first={first} startOpen={startOpen === 'days'}>
@@ -185,7 +185,7 @@ export function HabitSettingFolds({ id, name, meta, cadence, target, reminder, o
           onChange={({ app, appLabel, minutes, pomodoro }) => onChange({ app, appLabel, minutes, pomodoro })} />
       </SettingFold>
       <SettingFold title="우선순위" value={priorityLabel(priority)}>
-        <PriorityPicker value={priority} onChange={(next) => onChange({ priority: next })} />
+        <PriorityPicker value={priority} layout={width / fontScale < 300 ? 'list' : 'row'} onChange={(next) => onChange({ priority: next })} />
       </SettingFold>
     </>
   );
@@ -203,5 +203,4 @@ const styles = StyleSheet.create({
   grow: { flex: 1 },
   count: { minWidth: 52, textAlign: 'center' },
   step: { width: 48, height: 48, borderRadius: 24 },
-  off: { opacity: 0.35 },
 });

@@ -66,6 +66,7 @@ export function PriorityPicker({ value, onChange, layout = 'row' }: {
           <Pressable
             key={priority} accessibilityRole="radio" accessibilityLabel={priorityA11y(priority)}
             accessibilityState={{ selected: active, checked: active }}
+            hitSlop={{ top: 3, bottom: 3 }}
             onPress={() => onChange(priority)}
             style={({ pressed }) => [
               styles.option,
