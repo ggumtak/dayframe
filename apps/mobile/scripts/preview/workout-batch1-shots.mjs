@@ -117,7 +117,7 @@ shots.push({ ...shots[3], name: 'batch1-long', viewport: { width: 320, height: 5
 
 shots.push({ ...shots[0], name: 'batch1-resume', steps: [
   tap(plan.name + ' 시작'), tap(first + ' 한 줄 메모'), fill(first + ' 한 줄 메모', '이슬 한 방울'),
-  tap('메모 입력 완료'), record, tap(first + ' 메뉴'), tap('운동 바꾸기'), tap(choice),
+  tap('메모 입력 완료'), record, tap(first + ' 펼치기'), tap(first + ' 메뉴'), tap('운동 바꾸기'), tap(choice),
   tap('기본으로 저장'), wait(), { expectText: '이슬 한 방울', noSettle: true }, tap('실행 취소'), wait(),
   { measure: async page => {
     const saved = await active(page);
@@ -153,7 +153,7 @@ shots.push({ ...shots[3], name: 'batch1-unfinished', steps: [
 
 shots.push({ ...shots[0], name: 'batch1-complete', steps: [
   tap(plan.name + ' 시작'), ...Array.from({ length: 7 }, () => record),
-  tap(first + ' 메뉴'), tap('운동 바꾸기'), tap(choice), { rejectText: '이번 운동만', noSettle: true },
+  tap(first + ' 펼치기'), tap(first + ' 메뉴'), tap('운동 바꾸기'), tap(choice), { rejectText: '이번 운동만', noSettle: true },
   tap('기본으로 저장'), wait(550), { measure: async page => {
     const draft = await active(page);
     assert.equal(draft.blocks[0].length, 2);
