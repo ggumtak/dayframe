@@ -419,9 +419,9 @@ export default function Search() {
     [doneSelectedEntries],
   );
   // Whatever changed the results, a task out of sight is never one the bar changes or deletes.
-  const keepSelected = rawSelection.keep;
+  const keepSelected = rawSelection.keepOnly;
   useLayoutEffect(() => {
-    keepSelected(results);
+    keepSelected(results, true);
     // eslint-disable-next-line react-hooks/set-state-in-effect -- a no-op unless something selected left the results
     setDoneSelectedKeys((prev) => keepShown(prev, completedEntries.map((entry) => entry.key)));
   }, [keepSelected, results, completedEntries]);

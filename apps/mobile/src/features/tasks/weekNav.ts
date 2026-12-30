@@ -43,18 +43,3 @@ export function monthDayShown({ all, chosen, opened, month, today }: {
   if (all) return null;
   return chosen ?? (today.startsWith(month) ? today : opened?.startsWith(month) ? opened : null);
 }
-
-/** Whether an open task is selected that the list does not show, itself or under its parent. */
-export function selectedOutOfSight<T extends { id: string; parent_task_id: string | null }>(
-  selected: ReadonlySet<string> | null, visible: readonly T[], byId: ReadonlyMap<string, T>,
-): boolean {
-  if (!selected?.size) return false;
-  const shown = new Set(visible.map((task) => task.id));
-  for (const id of selected) {
-    let task = byId.get(id);
-    if (!task) continue;
-    while (task && !shown.has(task.id)) task = task.parent_task_id ? byId.get(task.parent_task_id) : undefined;
-    if (!task) return true;
-  }
-  return false;
-}

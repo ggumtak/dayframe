@@ -5,7 +5,7 @@ import { onBack } from '@/lib/back';
 import { haptic } from '@/lib/haptics';
 import type { Task } from '@/lib/shared';
 
-import { isStartRelease, keepShown, toggleSelectAll, toggleSelected } from './batchUndo';
+import { isStartRelease, keepSelected, keepShown, toggleSelectAll, toggleSelected } from './batchUndo';
 
 /** A screen's multi-select state. `selectedIds` is null outside selection mode (an empty set is "selecting nothing yet"). */
 export interface TaskSelection {
@@ -20,8 +20,8 @@ export interface TaskSelection {
   clear: () => void;
   /** "모두 선택" / "모두 해제" over the tasks in view. */
   toggleAll: (inView: readonly Task[]) => void;
-  /** The list shows other tasks now: what is no longer among them is not selected either. */
-  keep: (inView: readonly Task[]) => void;
+  /** Drops what is not itself one of these rows. Selection mode goes on, or with `end` ends when nothing is left. */
+  keepOnly: (rows: readonly Task[], end?: boolean) => void;
 }
 
 /**
@@ -69,12 +69,12 @@ export function useTaskSelection(): TaskSelection {
     haptic.tap();
     setSelectedIds((prev) => toggleSelectAll(prev, inView.map((task) => task.id)));
   }, []);
-  const keep = useCallback((inView: readonly Task[]) => {
-    setSelectedIds((prev) => keepShown(prev, inView.map((task) => task.id)));
+  const keepOnly = useCallback((rows: readonly Task[], end = false) => {
+    setSelectedIds((prev) => (end ? keepShown : keepSelected)(prev, rows.map((task) => task.id)));
   }, []);
 
   return useMemo(
-    () => ({ selectedIds, selecting, toggle, start, enter, clear, toggleAll, keep }),
-    [selectedIds, selecting, toggle, start, enter, clear, toggleAll, keep],
+    () => ({ selectedIds, selecting, toggle, start, enter, clear, toggleAll, keepOnly }),
+    [selectedIds, selecting, toggle, start, enter, clear, toggleAll, keepOnly],
   );
 }

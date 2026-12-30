@@ -71,9 +71,11 @@ function PlanDaySheetInner({
   const { colors } = useTheme();
   const flow = useTaskFlow();
   const { dayStartHour, timeFormat } = usePersonalPrefs();
-  const { width, fontScale } = useWindowDimensions();
+  const { width, height, fontScale } = useWindowDimensions();
   // Large text on a small screen: the day goes under the title.
   const narrow = width / Math.max(1, fontScale) < 260;
+  // Half of a split screen: only the two that delete stay below the list, or no task would be left in view.
+  const short = height < 480 || height / fontScale < 330;
   const scrollRef = useRef<ScrollViewInstance>(null);
   const [choosing, setChoosing] = useState<string | null>(null);
   const nowMs = useMinute() * 60_000;
@@ -327,22 +329,36 @@ function PlanDaySheetInner({
     { priority: KEY_PRIORITY.sheet, enabled: visible },
   );
 
+  const tabs = overdue.length > 0 ? (
+    <View style={{ marginBottom: space.md }}>
+      <Segmented<'overdue' | 'suggest'>
+        value={activeTab} onChange={setTab}
+        options={[
+          { value: 'overdue', label: `지난 일 ${overdue.length}` },
+          { value: 'suggest', label: `추천 ${suggestions.length}` },
+        ]} />
+    </View>
+  ) : null;
+  const moves = (
+    <View style={styles.move}>
+      <Half beside="모두 오늘로">
+        <Button label={moveLabel} disabled={!balanced.size} onPress={applyBalanced} style={styles.action} />
+      </Half>
+      <Half beside={moveLabel}>
+        <Button label="모두 오늘로" kind="secondary" onPress={applyAllToday} style={styles.action} />
+      </Half>
+    </View>
+  );
+
   return (
     <>
-      {overdue.length > 0 ? (
-        <View style={{ marginBottom: space.md }}>
-          <Segmented<'overdue' | 'suggest'>
-            value={activeTab} onChange={setTab}
-            options={[
-              { value: 'overdue', label: `지난 일 ${overdue.length}` },
-              { value: 'suggest', label: `추천 ${suggestions.length}` },
-            ]} />
-        </View>
-      ) : null}
+      {short ? null : tabs}
 
       <ScrollView ref={scrollRef} style={styles.scroll} contentContainerStyle={activeTab === 'suggest' && styles.suggestList}>
+        {short ? tabs : null}
         {activeTab === 'overdue' ? (
           <>
+            {short ? moves : null}
             {proposals.map(({ task }, index) => {
               const targetDate = balanced.get(task.id);
               const targetLabel = targetDate ? formatDate(targetDate, now) : '직접 선택';
@@ -496,14 +512,7 @@ function PlanDaySheetInner({
       </ScrollView>
       {activeTab === 'overdue' ? (
         <>
-          <View style={styles.move}>
-            <Half beside="모두 오늘로">
-              <Button label={moveLabel} disabled={!balanced.size} onPress={applyBalanced} style={styles.action} />
-            </Half>
-            <Half beside={moveLabel}>
-              <Button label="모두 오늘로" kind="secondary" onPress={applyAllToday} style={styles.action} />
-            </Half>
-          </View>
+          {short ? null : moves}
           {deletes}
         </>
       ) : (
