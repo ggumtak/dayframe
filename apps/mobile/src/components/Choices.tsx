@@ -27,6 +27,8 @@ export function ValueTile({ label, value, names, quiet, muted, open, line, onPre
 }) {
   const { colors } = useTheme();
   const ink = open ? 'accent' : muted ? 'muted' : 'default';
+  // A list of names is too long to stand beside its label in large text.
+  const beside = line && !names;
   return (
     <View style={[styles.tile, quiet ? styles.quiet : { backgroundColor: open ? colors.accentSoft : colors.surfaceMuted, borderColor: open ? colors.accent : 'transparent' }]}>
       <Pressable
@@ -34,9 +36,9 @@ export function ValueTile({ label, value, names, quiet, muted, open, line, onPre
         accessibilityState={{ expanded: open }} aria-expanded={open}
         onPress={onPress}
         style={({ pressed }) => [styles.tileMain, quiet && styles.quietMain, onClear && styles.beforeClear, pressed && { opacity: 0.6 }]}>
-        <View style={[styles.words, (line || quiet) && styles.wordsLine]}>
+        <View style={[styles.words, (beside || quiet) && styles.wordsLine]}>
           {value ? <Txt variant="small" tone="muted">{label}</Txt> : null}
-          <Txt variant={value && (quiet || names) ? 'smallStrong' : 'bodyStrong'} tone={ink} numberOfLines={line || !value ? 2 : 1} style={line ? styles.valueEnd : quiet && styles.valueNext}>{value ?? label}</Txt>
+          <Txt variant={value && (quiet || names) ? 'smallStrong' : 'bodyStrong'} tone={ink} numberOfLines={line || !value ? 2 : 1} style={beside ? styles.valueEnd : quiet && styles.valueNext}>{value ?? label}</Txt>
         </View>
         {onClear ? null : <Icon name={open ? 'chevron-up' : 'chevron-down'} size={16} color={open ? colors.accentText : colors.textMuted} />}
       </Pressable>
