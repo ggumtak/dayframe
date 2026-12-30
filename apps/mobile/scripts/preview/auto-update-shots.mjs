@@ -109,7 +109,7 @@ export default [
   at('wish-draft', '/diary?section=bucket', [{ fill: { label: '버킷리스트 입력', value: '별똥별 세기' } }, click('겨울 바다에서 해돋이 보기 제목 수정'), wait(300),
     click('수정 취소'), blur, away(31), { snap: 'back' }, expect(0, 'somethingOpen')], { storage: wishes }),
   held('focus', '/focus', [{ measure: (page) => page.getByRole('button', { name: /시작/ }).filter({ visible: true }).last().click() }, wait(500)], 'focusRunning'),
-  at('workout', '/', [tab('운동'), click('새벽별 A 시작'), wait(500), tab('습관'), away(31), expect(0, 'workout')],
+  at('workout', '/', [tab('운동'), click('새벽별 A 시작'), wait(500), away(31), expect(0, 'workout')],
     { storage: { ['local/workout-v1/' + USER_ID + '/dayframe-workout-v1']: JSON.stringify({ version: 1, revision: 1, base: { version: 1, rows: [plan] } }) } }),
   held('routine-editor', '/', [tab('운동'), click('새 루틴'), wait(500), tab('습관')], 'somethingOpen'),
 ];
