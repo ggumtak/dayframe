@@ -9,7 +9,8 @@ export function menuPlacement(frame: Box, anchor: Box, rows: number, scale: numb
   const y = anchor.y - frame.y;
   const above = y - gap - inset;
   const below = frame.height - y - anchor.height - gap - inset;
-  const needed = 14 + rows * Math.max(48, Math.ceil(22 * scale) + 12);
+  // The padding and two dividers, then the rows.
+  const needed = 32 + rows * Math.max(48, Math.ceil(22 * scale) + 12);
   if (below < needed && above > below) {
     return { left, width, bottom: frame.height - y + gap, maxHeight: above };
   }

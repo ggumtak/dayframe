@@ -74,10 +74,12 @@ function SessionEditor({ draft, live, owner, focused, logs, plans, tips, record,
   };
   const written = !!reading, offered = !!running;
   const openRating = useCallback(() => rate(true), []);
-  const today = useCallback((rest?: string) => !guidance && (rest || !offered) ? undefined : <View>
+  // Once written it stands in 운동 마치기 alone.
+  const asked = offered && !written;
+  const today = useCallback((rest?: string) => !guidance && (rest || !asked) ? undefined : <View>
     {guidance ? <Guidance text={guidance} rest={rest} /> : null}
-    {offered && !rest && <Condition written={written} inset={12} run={openRating} />}
-  </View>, [guidance, offered, written, openRating]);
+    {asked && !rest && <Condition written={false} inset={12} run={openRating} />}
+  </View>, [guidance, asked, openRating]);
   const condition = useMemo(() => offered ? <Condition written={written} run={openRating} /> : undefined, [offered, written, openRating]);
   const journal = useMemo(() => workoutJournal(owner, !!origin), [owner, origin]);
   const history = useMemo(() => origin ?
