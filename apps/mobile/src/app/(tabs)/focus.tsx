@@ -10,8 +10,9 @@ import Svg, { Circle } from 'react-native-svg';
 
 import { Checkbox } from '@/components/Checkbox';
 import { ConfirmSheet } from '@/components/ConfirmSheet';
+import { MenuLink, MenuTiles, useMenuStack, ValueBox } from '@/components/MenuParts';
 import {
-  Button, Chip, Divider, Header, Icon, IconButton, type IconName, Row, Screen, Sheet, Txt,
+  Button, Chip, Divider, Header, Icon, IconButton, type IconName, Row, Screen, Segmented, Sheet, Txt,
 } from '@/components/ui';
 import { useFocusSessions } from '@/data/focus';
 import { periodProgress, requireHabitDay, useHabitActions, useHabitLogs, useHabits } from '@/data/habits';
@@ -79,7 +80,8 @@ type PickerItem =
 
 const pickerItemKey = (item: PickerItem) => item.key;
 
-const timerPresets = [5, 10, 15, 25, 30, 45, 60, 90, 120] as const;
+/** As many as fit on one line. Any other length is set right above them. */
+const timerPresets = [5, 10, 30, 60] as const;
 const roundChoices = [2, 3, 4, 6] as const;
 
 /** Leaf 1-second dial so the surrounding 1,600-line Focus screen does not re-render every second. */
@@ -162,8 +164,8 @@ function AdjustRows({ paused, onShorten, onExtend }: { paused: boolean; onShorte
   const canShorten = remaining > 300 && plannedSeconds - 300 >= MIN_RECORD_SECONDS;
   return (
     <>
-      {paused ? <Row icon="plus" label="집중 시간 5분 늘리기" onPress={onExtend} /> : null}
-      {canShorten ? <Row icon="minus" label="집중 시간 5분 줄이기" onPress={onShorten} /> : null}
+      {paused ? <Row icon="plus" label="5분 늘리기" labelA11y="집중 시간 5분 늘리기" onPress={onExtend} /> : null}
+      {canShorten ? <Row icon="minus" label="5분 줄이기" labelA11y="집중 시간 5분 줄이기" onPress={onShorten} /> : null}
     </>
   );
 }
@@ -402,6 +404,8 @@ export default function Focus() {
   const [picking, setPicking] = useState(false);
   const [pickerQuery, setPickerQuery] = useState('');
   const [configuring, setConfiguring] = useState(false);
+  const [configBox, setConfigBox] = useState<'sets' | 'rest' | null>(null);
+  const stackConfig = useMenuStack();
   const [choosingGoal, setChoosingGoal] = useState(false);
   const [editingBreakIdeas, setEditingBreakIdeas] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -520,6 +524,7 @@ export default function Focus() {
   };
 
   const closeConfiguring = () => {
+    setConfigBox(null);
     Keyboard.dismiss();
     setConfiguring(false);
   };
@@ -1052,28 +1057,39 @@ export default function Focus() {
               <Row icon="check-circle" label="습관 완료" detail="집중도 함께 완료" onPress={fromMenu(() => completeFromPill())} />
             ) : null}
             {running && !isRunningStopwatch ? (
-              <Row icon="square" label="기록하고 끝내기" detail="휴식 없이" onPress={fromMenu(() => stop('completed', { skipRest: true }))} />
+              <Row icon="square" label="기록하고 끝내기" detail="휴식 없이" detailBelow={stackConfig} onPress={fromMenu(() => stop('completed', { skipRest: true }))} />
             ) : null}
-            <Row icon="bar-chart-2" label="집중 기록 보기" onPress={fromMenu(openRecords)} />
-            {canConfigure ? (
-              <Row
-                icon="clock" label="타이머 시간"
-                detail={prefs.mode === 'pomodoro' ? `${prefs.focusMinutes}분 · 휴식 ${prefs.shortBreakMinutes}분` : `${prefs.timerMinutes}분`}
-                onPress={fromMenu(() => setConfiguring(true))} />
-            ) : null}
-            {Platform.OS === 'android' ? (
-              <Row icon="shield" label="집중 중 앱 차단" onPress={fromMenu(() => router.push('/focus-block'))} />
-            ) : null}
-            <Row icon="target" label="하루 집중 목표" detail={goalMinutes ? formatDurationMinutes(goalMinutes) : '꺼짐'}
-              onPress={fromMenu(() => setChoosingGoal(true))} />
-            <Row icon="coffee" label="쉬는 시간에 할 것" onPress={fromMenu(() => setEditingBreakIdeas(true))} />
-            <Row icon="sliders" label="집중 설정" onPress={fromMenu(() => router.push('/settings/focus'))} />
             {running ? (
               <>
-                <Row icon="message-circle" label="에일리" onPress={fromMenu(() => router.push(AI_ROUTES.hub))} />
-                <Row icon="settings" label="설정" onPress={fromMenu(() => router.push('/settings'))} />
+                {isRunningStopwatch && !linkedHabit ? null : <Divider />}
+                {/* 앱 차단, 하루 집중 목표 and 쉬는 시간에 할 것 are in 집중 설정: nothing to look through during a session. */}
+                <MenuTiles>
+                  <MenuLink icon="bar-chart-2" label="집중 기록 보기" onPress={fromMenu(openRecords)} />
+                  <MenuLink icon="sliders" label="집중 설정" onPress={fromMenu(() => router.push('/settings/focus'))} />
+                </MenuTiles>
+                <MenuTiles>
+                  <MenuLink icon="message-circle" label="에일리" onPress={fromMenu(() => router.push(AI_ROUTES.hub))} />
+                  <MenuLink icon="settings" label="설정" onPress={fromMenu(() => router.push('/settings'))} />
+                </MenuTiles>
               </>
-            ) : null}
+            ) : (
+              <>
+                <Row icon="bar-chart-2" label="집중 기록 보기" onPress={fromMenu(openRecords)} />
+                {canConfigure ? (
+                  <Row
+                    icon="clock" label="타이머 시간"
+                    detail={prefs.mode === 'pomodoro' ? `${prefs.focusMinutes}분 · 휴식 ${prefs.shortBreakMinutes}분` : `${prefs.timerMinutes}분`}
+                    onPress={fromMenu(() => setConfiguring(true))} />
+                ) : null}
+                {Platform.OS === 'android' ? (
+                  <Row icon="shield" label="집중 중 앱 차단" onPress={fromMenu(() => router.push('/focus-block'))} />
+                ) : null}
+                <Row icon="target" label="하루 집중 목표" detail={goalMinutes ? formatDurationMinutes(goalMinutes) : '꺼짐'}
+                  onPress={fromMenu(() => setChoosingGoal(true))} />
+                <Row icon="coffee" label="쉬는 시간에 할 것" onPress={fromMenu(() => setEditingBreakIdeas(true))} />
+                <Row icon="sliders" label="집중 설정" onPress={fromMenu(() => router.push('/settings/focus'))} />
+              </>
+            )}
           </ScrollView>
         ) : null}
       </Sheet>
@@ -1109,43 +1125,45 @@ export default function Focus() {
                     }} />
                   <View style={styles.sheetChips}>
                     {POMO_PRESETS.map(({ focus }) => (
-                      <Chip key={focus} label={`${focus}분`} selected={effectiveMinutes === focus} style={styles.length}
+                      <Chip key={focus} label={`${focus}분`} selected={effectiveMinutes === focus} style={[styles.sheetLength, stackConfig && styles.sheetLengthLarge]}
                         onPress={() => pickLength(focus)} />
                     ))}
                   </View>
-                  <View style={{ gap: space.sm }}>
-                    <Txt variant="bodyStrong">집중 세트 수</Txt>
-                    <View style={styles.sheetChips} accessibilityRole="radiogroup" accessibilityLabel="집중 세트 수">
-                      {[null, ...SET_COUNTS].map((count) => (
-                        <Chip
-                          key={count ?? 0} radio label={count ? `${count}세트` : '계속 반복'} selected={setCount === count} style={styles.length}
-                          onPress={() => focusSetCount.set(count)} />
-                      ))}
-                    </View>
-                  </View>
-                  <MinuteControl
-                    label="짧은 휴식" value={prefs.shortBreakMinutes} min={FOCUS_LIMITS.shortBreak.min} max={FOCUS_LIMITS.shortBreak.max} step={1}
-                    onChange={(shortBreakMinutes) => setFocusPrefs({ shortBreakMinutes })} />
-                  <MinuteControl
-                    label="긴 휴식" value={prefs.longBreakMinutes} min={FOCUS_LIMITS.longBreak.min} max={FOCUS_LIMITS.longBreak.max} step={5}
-                    onChange={(longBreakMinutes) => setFocusPrefs({ longBreakMinutes })} />
-                  <View style={{ gap: space.sm }}>
-                    <Txt variant="bodyStrong">긴 휴식 주기</Txt>
-                    {toLongBreak ? <Txt variant="small" tone="muted" tabular>{toLongBreak}</Txt> : null}
-                    <View style={styles.sheetChips}>
-                      {roundChoices.map((count) => (
-                        <Chip
-                          key={count} label={`${count}세트`} accessibilityLabel={`긴 휴식 주기 ${count}세트`} selected={prefs.roundsBeforeLongBreak === count} style={styles.length}
-                          onPress={() => setFocusPrefs({ roundsBeforeLongBreak: count })} />
-                      ))}
-                    </View>
-                  </View>
-                  <Divider />
-                  <ToggleRow
-                    label="휴식 후 자동 시작"
-                    description="휴식이 끝나면 다음 집중을 바로 시작해요."
-                    value={prefs.autoNextFocus}
-                    onValueChange={(autoNextFocus) => setFocusPrefs({ autoNextFocus })} />
+                  <MenuTiles>
+                    <ValueBox label="반복 횟수" value={setCount ? `${setCount}세트` : '계속 반복'} open={configBox === 'sets'}
+                      onPress={() => setConfigBox(configBox === 'sets' ? null : 'sets')} />
+                    <ValueBox label="휴식" value={`${prefs.shortBreakMinutes}분 · 긴 ${prefs.longBreakMinutes}분`} open={configBox === 'rest'}
+                      onPress={() => setConfigBox(configBox === 'rest' ? null : 'rest')} />
+                  </MenuTiles>
+                  {configBox === 'sets' ? (
+                    <Segmented wrap={stackConfig} value={String(setCount ?? 0)} onChange={(count) => focusSetCount.set(Number(count) || null)}
+                      options={[{ value: '0', label: '계속 반복' }, ...SET_COUNTS.map((count) => ({ value: String(count), label: `${count}세트` }))]} />
+                  ) : configBox === 'rest' ? (
+                    <>
+                      <MinuteControl
+                        label="짧은 휴식" value={prefs.shortBreakMinutes} min={FOCUS_LIMITS.shortBreak.min} max={FOCUS_LIMITS.shortBreak.max} step={1}
+                        onChange={(shortBreakMinutes) => setFocusPrefs({ shortBreakMinutes })} />
+                      <MinuteControl
+                        label="긴 휴식" value={prefs.longBreakMinutes} min={FOCUS_LIMITS.longBreak.min} max={FOCUS_LIMITS.longBreak.max} step={5}
+                        onChange={(longBreakMinutes) => setFocusPrefs({ longBreakMinutes })} />
+                      <View style={{ gap: space.sm }}>
+                        <Txt variant="bodyStrong">긴 휴식 주기</Txt>
+                        {toLongBreak ? <Txt variant="small" tone="muted" tabular>{toLongBreak}</Txt> : null}
+                        <View style={styles.sheetChips}>
+                          {roundChoices.map((count) => (
+                            <Chip
+                              key={count} label={`${count}세트`} accessibilityLabel={`긴 휴식 주기 ${count}세트`} selected={prefs.roundsBeforeLongBreak === count} style={[styles.sheetLength, stackConfig && styles.sheetLengthLarge]}
+                              onPress={() => setFocusPrefs({ roundsBeforeLongBreak: count })} />
+                          ))}
+                        </View>
+                      </View>
+                      <ToggleRow
+                        label="휴식 후 자동 시작"
+                        description="휴식이 끝나면 다음 집중을 바로 시작해요."
+                        value={prefs.autoNextFocus}
+                        onValueChange={(autoNextFocus) => setFocusPrefs({ autoNextFocus })} />
+                    </>
+                  ) : null}
                 </>
               ) : (
                 <>
@@ -1159,7 +1177,7 @@ export default function Focus() {
                     {timerPresets.map((preset) => (
                       <Chip
                         key={preset} label={preset >= 60 && preset % 60 === 0 ? `${preset / 60}시간` : `${preset}분`}
-                        selected={effectiveMinutes === preset} style={styles.length}
+                        selected={effectiveMinutes === preset} style={[styles.sheetLength, stackConfig && styles.sheetLengthLarge]}
                         onPress={() => pickLength(preset)} />
                     ))}
                   </View>
@@ -1296,6 +1314,9 @@ const styles = StyleSheet.create({
   lengths: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: space.sm },
   length: { minHeight: 48, minWidth: 64, justifyContent: 'center' },
   sheetChips: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
+  // Four on one line, equally wide; as wide as their words where large text needs two lines.
+  sheetLength: { minHeight: 48, minWidth: 64, paddingHorizontal: space.sm, flexGrow: 1, flexBasis: 64, justifyContent: 'center' },
+  sheetLengthLarge: { flexBasis: 'auto' },
   targetRow: { alignSelf: 'stretch', borderTopWidth: StyleSheet.hairlineWidth, borderBottomWidth: StyleSheet.hairlineWidth },
   targetLine: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   targetName: { flex: 1, minWidth: 0, minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingVertical: space.sm },
