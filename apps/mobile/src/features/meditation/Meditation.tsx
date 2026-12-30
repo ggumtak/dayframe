@@ -175,11 +175,11 @@ function Line({ title, value, open, last, live }: { title: string; value: string
   </Pressable>;
 }
 
-/** Everything beside the one filled button: an outline, all of them equally wide. */
+/** Everything beside the one filled button: an outline, equally wide while the words are short enough. */
 function Side({ label, disabled, onPress }: { label: string; disabled?: boolean; onPress(): void }) {
   const { colors } = useTheme();
   return <Button kind="secondary" label={label} disabled={disabled} onPress={onPress}
-    style={{ flexGrow: 1, flexBasis: 96, paddingHorizontal: space.xs, backgroundColor: 'transparent', borderWidth: 1, borderColor: colors.control }} />;
+    style={{ flexGrow: 1, minWidth: 96, maxWidth: '100%', paddingHorizontal: space.xs, backgroundColor: 'transparent', borderWidth: 1, borderColor: colors.control }} />;
 }
 
 /** The day it is for, only when that is not today; or why it will not be completed. */
@@ -353,7 +353,7 @@ export function MeditationPanel({ tasks, habits, date }: { tasks: Task[]; habits
       {native && !native.notifications && <Txt>{c.notice}</Txt>}
       <Button label={c.start} icon="play" disabled={!native || !book || busy || !s.soundVolume || !!(local && !tracks[local])} onPress={() => report(start())} />
     </>}
-    <Sheet visible={focused && !!sheet} title={sheet === c.cancel ? c.cancelTitle : sheet === c.track ? tracks[track] : sheet} onClose={close}
+    <Sheet visible={focused && !!sheet} title={sheet === c.cancel ? c.cancelTitle : sheet} onClose={close}
       onBack={() => leave()}>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12, paddingBottom: 24 }}>
         {sheet === c.sounds && (live ? <>
@@ -416,6 +416,7 @@ export function MeditationPanel({ tasks, habits, date }: { tasks: Task[]; habits
           </Txt>)}
         </>}
         {sheet === c.track && <View>
+          <Txt tone="muted">{tracks[track]}</Txt>
           <Row icon="edit-2" label={c.rename} onPress={() => { input(tracks[track] ?? ''); open(c.rename); }} />
           <Row icon="trash-2" tone="danger" label={c.remove} onPress={() => open(c.remove)} />
         </View>}
