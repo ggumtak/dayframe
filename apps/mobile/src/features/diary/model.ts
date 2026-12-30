@@ -188,31 +188,57 @@ export function foldEmptyDays(dates: readonly string[], keep: (iso: string) => b
 }
 
 /**
- * The one day that the page is at: what its date says and what the keys, 본문 복사 and 삭제 act on. The day somebody is in
- * (`active`) while it is in view, else the first day in view that has an editor, and today when there is none: never a
- * day that is out of sight.
+ * The one day that the page is at: the day of the top line, of 기록 남기기, 본문 복사, 삭제, the voice and 에일리. The day with
+ * the `cursor`; else the day somebody went to (`chosen`) while all of it is in view; else the one that fills most of the
+ * view; else the newest of a folded range in view. Null while nothing in view has been laid out.
  */
-export function diaryDayInView(
-  inView: readonly string[], active: string, folded: { has: (iso: string) => boolean }, today: string,
-): string {
-  const days = inView.filter((iso) => !folded.has(iso));
-  return days.includes(active) ? active : days[0] ?? today;
+export function diaryDayInView({ boxes, top, height, cursor, chosen, folded }: {
+  boxes: readonly { iso: string; y: number; height: number }[];
+  top: number; height: number; cursor: string | null; chosen: string;
+  folded: { has: (iso: string) => boolean };
+}): string | null {
+  if (cursor) return cursor;
+  let most = 0, day: string | null = null, fold: string | null = null;
+  for (const box of boxes) {
+    const part = Math.min(box.y + box.height, top + height) - Math.max(box.y, top);
+    if (part <= 0) continue;
+    if (folded.has(box.iso)) {
+      if (!fold || box.iso > fold) fold = box.iso;
+    } else if (box.iso === chosen && part > box.height - 1) {
+      return chosen;
+    } else if (part > most) {
+      most = part;
+      day = box.iso;
+    }
+  }
+  return day ?? fold;
 }
+
+type Range = { start: number; end: number };
 
 /**
  * 기록 남기기. A cursor whose keyboard was put away needs a fresh focus to bring that back, and the blur before it makes
- * the page forget which day was written in: the day is decided first, and that one gets the words.
+ * the page forget where it was: the day and what is selected in it are taken together first.
  */
-export function startDiaryWriting({ day, input, keyboardAway, write }: {
+export function startDiaryWriting({ day, box, keyboardAway, write }: {
   day: () => string;
-  input: (iso: string) => { isFocused: () => boolean; blur: () => void } | null | undefined;
+  box: (iso: string) => { isFocused: () => boolean; selection: () => Range | null; blur: () => void } | null | undefined;
   keyboardAway: boolean;
-  write: (iso: string) => void;
+  write: (iso: string, held: Range | null) => void;
 }): void {
   const iso = day();
-  const box = input(iso);
-  if (keyboardAway && box?.isFocused()) box.blur();
-  write(iso);
+  const at = box(iso);
+  const focused = !!at?.isFocused();
+  const held = focused ? at!.selection() : null;
+  if (keyboardAway && focused) at!.blur();
+  write(iso, held);
+}
+
+/** Where a quick key writes: over what is selected at the cursor (`held`), and without one behind the last place, replacing nothing. */
+export function quickInsertRange(length: number, held: Range | null, last: Range | null): Range {
+  if (held) return held;
+  const end = last?.end ?? length;
+  return { start: end, end };
 }
 
 /** The days of a folded run in words: "12월 24일~28일", "11월 28일~12월 3일". */
