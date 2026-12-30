@@ -190,7 +190,7 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   shows the source and a one-request writing attachment. Edits have selectable previews and deletes have a separate confirmation.
 - **기록** uses a fixed `관찰일기 · 실수노트 · 우정잉 일기` strip. 모아보기 opens 깨달음 or 버킷리스트.
   관찰일기 at rest has one filled button, `10:00 기록 남기기`. The writing keys (time, `->`, `줄바꿈 ->`, `목록`, `내리기`) come with the cursor, in a bar that
-  keeps its height. Search, topics and AI랑 읽기 are in ⋯. Two empty days or more are one line that opens. Every date on the records screens is written `12월 18일 (금)`, with the year only from another year and the weekday left out where it is tight. `AI랑 읽기` sits beside 하루 돌아보기 as the same outline pill, text only. An empty page offers `AI 주제 받기` under its grey words until the first letter. 깨달음 can show one 다짐 at the start of the scrollable 할 일 list across time filters.
+  keeps its height. Search, topics and AI랑 읽기 are in ⋯. Two empty days or more are one line that opens. Every date on the records screens is written `12월 18일 (금)`, with the year only from another year and the weekday left out where it is tight. An empty page offers `AI 주제 받기` under its grey words until the first letter. 깨달음 can show one 다짐 at the start of the scrollable 할 일 list across time filters.
   버킷리스트 uses the 기록 app bar and keeps wishes in the chosen order. 우정잉 일기 replaces the original editor with a black
   cover (`redaction`) and light writing (`onRedaction`). Only saved rewrites appear in search and count in the last
   seven days. 우정잉 일기는 하루에 여러 편을 쓴 순서대로 보여 주며, 원문은 글마다 그 자리에서 열고 날짜나 화면을 벗어나면 다시 가린다.
