@@ -5,11 +5,11 @@ import { copySources, kindReader, useTaskKinds } from '@/features/tasks/useTaskK
 import * as Clipboard from 'expo-clipboard';
 import { router, useSegments } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
+import { Platform, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { MonthCalendar } from '@/components/MonthCalendar';
-import { Button, Chip, Divider, Icon, type IconName, Row, Segmented, Sheet, Txt } from '@/components/ui';
+import { Button, Chip, Divider, Icon, IconButton, type IconName, Row, Segmented, Sheet, Txt } from '@/components/ui';
 import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
 import {
@@ -17,7 +17,6 @@ import {
   useCompletedTasks, useSubtaskProgress, useTagActions, useTagNames, useTags, useTaskActions, useTaskIndex, useTaskTags,
 } from '@/data/tasks';
 import { withDescendants, withOpenDescendants } from '@/data/taskTree';
-import { AiBreakdownSheet } from '@/features/ai';
 import { copyTasksToClipboard } from '@/features/clipboard/itemClipboard';
 import { orderProjects } from '@/features/drawer/model';
 import { useStartTaskFocus } from '@/features/focus/runtime';
@@ -28,7 +27,7 @@ import { usePersonalPrefs } from '@/features/settings/prefsStore';
 import { showCopied } from '@/lib/copiedToast';
 import {
   describeRecurrence, deviceTimeZone, dueBucket, dueDate, dueMinutes, formatDurationMinutes, formatTime, instantFor,
-  logicalToday, type PlainDate, sameInstant, weekdayName,
+  logicalToday, type PlainDate, sameInstant,
 } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { josa, withJosa } from '@/lib/josa';
@@ -51,16 +50,19 @@ import { priorityLabel } from './priority';
 import { PriorityPicker } from './PriorityPicker';
 import { useProjectMetaMap } from './projectMeta';
 import { RepeatPicker, repeatPatch } from './RepeatSheet';
-import { ScheduleSheet } from './ScheduleSheet';
+import { QuickDays, ScheduleSheet } from './ScheduleSheet';
 import { promotedSubtaskInput, rootSiblingsIn } from './subtaskPromotion';
 import type { TaskLink } from './taskChain';
 import { taskLinks } from './taskLinks';
-import { type TaskMoreAction, useTaskMoreActions } from './useTaskMoreActions';
+import { PageHead, Tile, Tiles } from './Tiles';
+import { type TaskMoreKey, useTaskMoreActions } from './useTaskMoreActions';
 import { restoredSchedule, seriesPatches } from './scheduleUndo';
 import { schedulePatch, useTaskFlow } from './useTaskFlow';
 import type { TaskSelection } from './useTaskSelection';
 
 type SheetKind = null | 'schedule' | 'duration' | 'priority' | 'move' | 'more' | 'group' | 'tags' | 'repeat';
+/** 더 보기 opens on `main`; the others are one step in, on the same sheet. */
+type MorePage = 'main' | 'copy' | 'fields';
 type GroupTab = 'parent' | 'list' | 'section';
 type BatchTimeChoice = 'keep' | 'all_day' | number;
 
@@ -86,8 +88,8 @@ function BatchButton({ icon, label, accessibilityLabel, color, disabled, onPress
       accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? label} accessibilityState={{ disabled: !!disabled }}
       disabled={disabled} onPress={onPress}
       style={({ pressed }) => [styles.btn, { opacity: disabled ? 0.4 : pressed ? 0.6 : 1 }]}>
-      <Icon name={icon} size={18} color={color ?? colors.textMuted} />
-      <Txt variant="caption" numberOfLines={1} style={{ color: color ?? colors.text }}>{label}</Txt>
+      <Icon name={icon} size={20} color={color ?? colors.textMuted} />
+      <Txt variant="smallStrong" numberOfLines={1} style={{ color: color ?? colors.text }}>{label}</Txt>
     </Pressable>
   );
 }
@@ -98,11 +100,9 @@ function restore(update: (id: string, patch: TaskPatch) => void, snapshot: reado
 }
 
 /**
- * The bottom bar of multi-select. Stable 6-slot layout:
- * - one task: 집중 · 일정 (full date sheet) · 우선순위 · 이동 · 더보기 · 삭제
- * - none or several: 완료 · 일정 · 우선순위 · 이동 · 더보기 · 삭제
+ * The bottom bar of multi-select, the same for one task and for several: 완료 · 일정 · 우선순위 · 옮기기 · 더 보기 · 삭제.
  * Every change has a 1-tap 실행 취소 undo in its toast; delete hides at once and deletes when the toast goes.
- * Above the buttons: "N개 선택됨" · 모두 선택/모두 해제 · 닫기.
+ * Above the buttons: ✕ · "N개 선택됨" · 모두 선택/모두 해제.
  */
 export function BatchBar({
   selected, totalCount, allSelected, onSelectAll, onCancel, insideTabs,
@@ -143,8 +143,10 @@ export function BatchBar({
   const { data: taskTags } = useTaskTags();
   const [sheet, setSheet] = useState<SheetKind>(null);
   const [scheduling, setScheduling] = useState<Task | null>(null);
-  const [breakdown, setBreakdown] = useState<Task | null>(null);
+  const [morePage, setMorePage] = useState<MorePage>('main');
   const [batchTime, setBatchTime] = useState<BatchTimeChoice>('keep');
+  const [timeOpen, setTimeOpen] = useState(false);
+  const scheduleScroll = useRef<ScrollViewInstance>(null);
   const [groupTab, setGroupTab] = useState<GroupTab>('parent');
   const [groupParentTitle, setGroupParentTitle] = useState('');
   const [newListName, setNewListName] = useState('');
@@ -198,9 +200,7 @@ export function BatchBar({
   const now = logicalToday(deviceTimeZone(), dayStartHour);
   const dailyFocus = useDailyFocus(now.toString());
   const tomorrow = now.add({ days: 1 });
-  const isWeekendToday = now.dayOfWeek >= 6;
   const weekend = now.add({ days: (6 - now.dayOfWeek + 7) % 7 || 7 });
-  const weekendLabel = `${isWeekendToday ? '다음 주말' : '이번 주말'} · ${weekdayName(weekend)}`;
   const monday = now.add({ days: 8 - now.dayOfWeek });
   /** "할 일 3개" or, for one task, its quoted title. */
   const subject = single ? `‘${single.title}’` : `할 일 ${count}개`;
@@ -246,13 +246,6 @@ export function BatchBar({
     const same = selected.every((task) => task.recurrence_rule === firstRule && (task.recurrence_mode ?? 'schedule') === firstMode);
     return same ? { rule: firstRule, mode: firstMode } : { rule: null, mode: 'schedule' };
   }, [count, selected]);
-  const singleTagSummary = useMemo(() => {
-    if (!single) return undefined;
-    const list = tagNames.get(single.id) ?? [];
-    if (!list.length) return '없음';
-    return list.length === 1 ? `@${list[0]}` : `@${list[0]} 외 ${list.length - 1}`;
-  }, [single, tagNames]);
-
   const groupTabs = useMemo<{ value: GroupTab; label: string; icon: IconName }[]>(() => {
     const list: { value: GroupTab; label: string; icon: IconName }[] = [
       { value: 'parent', label: '상위 할 일', icon: 'layers' },
@@ -272,7 +265,13 @@ export function BatchBar({
 
   const openScheduleSheet = useCallback(() => {
     setBatchTime('keep');
+    setTimeOpen(false);
     setSheet('schedule');
+  }, []);
+
+  const openMore = useCallback(() => {
+    setMorePage('main');
+    setSheet('more');
   }, []);
 
   const openGroupSheet = useCallback((initialTab: GroupTab = 'parent', fromSheet = false) => {
@@ -302,10 +301,7 @@ export function BatchBar({
   }, [switchSheet]);
 
   const closeSheet = useCallback(() => setSheet(null), []);
-  const openBreakdownDeferred = useCallback((task: Task) => {
-    deferFromSheet(() => setBreakdown(task));
-  }, [deferFromSheet]);
-  const more = useTaskMoreActions(single, { close: closeSheet, onBreakdown: openBreakdownDeferred });
+  const more = useTaskMoreActions(single, { close: closeSheet });
 
   const batchComplete = () => {
     if (!count) return;
@@ -1236,10 +1232,8 @@ export function BatchBar({
     router.push({ pathname: '/task/[id]', params: { id: single.id } });
   };
 
-  const runMore = (item: TaskMoreAction) => {
-    item.run();
-    // AI로 쪼개기 opens its sheet here, so the selection (and this bar) stays until that sheet closes.
-    if (item.key === 'breakdown') return;
+  const runMore = (key: TaskMoreKey) => {
+    more.find((item) => item.key === key)?.run();
     setSheet(null);
     onCancel();
   };
@@ -1282,7 +1276,7 @@ export function BatchBar({
           return true;
         }
         if (matchesCombo(event, '.')) {
-          setSheet('more');
+          openMore();
           return true;
         }
         if (matchesCombo(event, 'g')) {
@@ -1304,13 +1298,14 @@ export function BatchBar({
       }
       return false;
     },
-    { priority: KEY_PRIORITY.screen + 10, enabled: sheet === null && !scheduling && !breakdown },
+    { priority: KEY_PRIORITY.screen + 10, enabled: sheet === null && !scheduling },
   );
 
   useKeyHandler(
     (event) => {
       if (matchesCombo(event, 'escape')) {
-        setSheet(null);
+        if (sheet === 'more' && morePage !== 'main') setMorePage('main');
+        else setSheet(null);
         return true;
       }
       if (event.editing) return false;
@@ -1382,6 +1377,10 @@ export function BatchBar({
     { priority: KEY_PRIORITY.sheet, enabled: sheet !== null },
   );
 
+  const batchTimeLabel = (choice: BatchTimeChoice) => (
+    choice === 'keep' ? '시간 유지' : choice === 'all_day' ? '종일' : formatTime(choice, timeFormat));
+  const chevron = <Icon name="chevron-right" size={18} color={colors.textFaint} />;
+  const toMain = () => setMorePage('main');
   const listMaxHeight = Math.min(440, Math.max(220, windowHeight * 0.54));
   const inputPlatformStyle = Platform.select({ web: { outlineStyle: 'none' } as object, default: {} });
 
@@ -1399,66 +1398,60 @@ export function BatchBar({
           elevation(colors, 2),
         ]}>
         <View style={styles.topRow}>
-          <Txt variant="smallStrong" tabular>{count}개 선택됨</Txt>
-          <View style={{ flex: 1 }} />
-          <Pressable accessibilityRole="button" hitSlop={8} onPress={onSelectAll}>
+          <IconButton name="x" label="닫기" color={colors.textMuted} onPress={onCancel} style={styles.close} />
+          <Txt variant="bodyStrong" tabular>{count}개 선택됨</Txt>
+          <Pressable
+            accessibilityRole="button" onPress={onSelectAll}
+            style={({ pressed }) => [styles.selectAll, pressed && { backgroundColor: colors.surfaceMuted }]}>
             <Txt variant="smallStrong" tone="muted">{everything ? '모두 해제' : '모두 선택'}</Txt>
           </Pressable>
-          <Pressable accessibilityRole="button" hitSlop={8} onPress={onCancel} style={{ marginLeft: space.md }}>
-            <Txt variant="smallStrong">닫기</Txt>
-          </Pressable>
         </View>
-        <View style={[styles.actions, { borderTopColor: colors.border, opacity: count ? 1 : 0.45 }]} pointerEvents={count ? 'auto' : 'none'}>
-          {single ? (
-            <>
-              {focusable.has(single.id) && <BatchButton icon="play" label="집중" accessibilityLabel="집중 시작" onPress={focus} />}
-              <BatchButton icon="calendar" label="일정" accessibilityLabel="날짜·시간" onPress={() => setScheduling(single)} />
-              <BatchButton icon="flag" label="우선순위" onPress={() => setSheet('priority')} />
-              <BatchButton icon="folder" label="옮기기" disabled={!movable.length} onPress={() => setSheet('move')} />
-              <BatchButton icon="more-horizontal" label="더 보기" accessibilityLabel="더 많은 기능" onPress={() => setSheet('more')} />
-              <BatchButton icon="trash-2" label="삭제" color={colors.danger} onPress={batchDelete} />
-            </>
-          ) : (
-            <>
-              <BatchButton icon="check-circle" label="완료" onPress={batchComplete} />
-              <BatchButton icon="calendar" label="일정" onPress={openScheduleSheet} />
-              <BatchButton icon="flag" label="우선순위" onPress={() => setSheet('priority')} />
-              <BatchButton icon="folder" label="옮기기" disabled={count > 0 && !movable.length} onPress={() => setSheet('move')} />
-              <BatchButton icon="more-horizontal" label="더 보기" accessibilityLabel="더 많은 기능" onPress={() => setSheet('more')} />
-              <BatchButton icon="trash-2" label="삭제" color={colors.danger} onPress={batchDelete} />
-            </>
-          )}
+        <View style={{ opacity: count ? 1 : 0.45 }} pointerEvents={count ? 'auto' : 'none'}>
+          <Tiles ruler="우선순위" columns={[6, 3, 2]} gap={0} pad={1}>
+            <BatchButton icon="check-circle" label="완료" onPress={batchComplete} />
+            <BatchButton
+              icon="calendar" label="일정" accessibilityLabel={single ? '날짜·시간' : undefined}
+              onPress={() => (single ? setScheduling(single) : openScheduleSheet())} />
+            <BatchButton icon="flag" label="우선순위" onPress={() => setSheet('priority')} />
+            <BatchButton icon="folder" label="옮기기" disabled={count > 0 && !movable.length} onPress={() => setSheet('move')} />
+            <BatchButton icon="more-horizontal" label="더 보기" accessibilityLabel="더 많은 기능" onPress={openMore} />
+            <BatchButton icon="trash-2" label="삭제" color={colors.danger} onPress={batchDelete} />
+          </Tiles>
         </View>
       </View>
 
       <Sheet visible={sheet === 'schedule'} onClose={() => setSheet(null)} title={`할 일 ${count}개 일정 바꾸기`}>
-        <ScrollView style={{ maxHeight: Math.min(540, Math.max(300, windowHeight * 0.72)) }} showsVerticalScrollIndicator={false}>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingBottom: space.sm }}>
-            {batchTimeChoices.map((choice) => (
-              <Chip
-                key={String(choice)}
-                icon={choice === 'keep' ? undefined : 'clock'}
-                label={choice === 'keep' ? '시간 유지' : choice === 'all_day' ? '종일' : formatTime(choice, timeFormat)}
-                selected={batchTime === choice}
-                onPress={() => setBatchTime(choice)} />
-            ))}
+        <ScrollView
+          ref={scheduleScroll} style={{ maxHeight: Math.min(600, Math.max(300, windowHeight * 0.75)) }} showsVerticalScrollIndicator={false}
+          onContentSizeChange={() => { if (timeOpen) scheduleScroll.current?.scrollToEnd(); }}>
+          <View style={{ gap: space.md }}>
+            <QuickDays
+              now={now} onPick={batchReschedule}
+              extra={[
+                <Tile key="postpone" icon="chevrons-right" label="+1일 미루기" onPress={batchPostponeOneDay} />,
+                <Tile key="none" icon="slash" label="날짜 없음" onPress={() => batchReschedule(null)} />,
+              ]} />
+            <MonthCalendar initial={now} today={now} onSelect={batchReschedule} />
+            <View>
+              <Row
+                icon="clock" label="시간" detail={batchTimeLabel(batchTime)}
+                trailing={<Icon name={timeOpen ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textFaint} />}
+                onPress={() => setTimeOpen((open) => !open)} />
+              {timeOpen ? (
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, paddingVertical: space.sm }}>
+                  {batchTimeChoices.map((choice) => (
+                    <Chip key={String(choice)} label={batchTimeLabel(choice)} selected={batchTime === choice} onPress={() => setBatchTime(choice)} />
+                  ))}
+                </View>
+              ) : null}
+              {batchTime !== 'keep' ? (
+                <Button
+                  kind="secondary"
+                  label={batchTime === 'all_day' ? '시간만 종일로 바꾸기' : `시간만 ${withJosa(formatTime(batchTime, timeFormat), '으로/로')} 바꾸기`}
+                  onPress={batchApplyTimeOnly} />
+              ) : null}
+            </View>
           </View>
-          {batchTime !== 'keep' ? (
-            <Button
-              kind="secondary"
-              label={batchTime === 'all_day' ? '시간만 종일로 바꾸기' : `시간만 ${withJosa(formatTime(batchTime, timeFormat), '으로/로')} 바꾸기`}
-              onPress={batchApplyTimeOnly}
-              style={{ minHeight: 40, marginBottom: space.sm }} />
-          ) : null}
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, marginBottom: space.md }}>
-            <Chip icon="sun" label={`오늘 · ${weekdayName(now)}`} onPress={() => batchReschedule(now)} />
-            <Chip icon="sunrise" label={`내일 · ${weekdayName(tomorrow)}`} onPress={() => batchReschedule(tomorrow)} />
-            <Chip icon="chevrons-right" label="+1일 미루기" onPress={batchPostponeOneDay} />
-            <Chip icon="coffee" label={weekendLabel} onPress={() => batchReschedule(weekend)} />
-            <Chip icon="arrow-right" label={`다음 주 · ${weekdayName(monday)}`} onPress={() => batchReschedule(monday)} />
-            <Chip icon="slash" label="날짜 없음" onPress={() => batchReschedule(null)} />
-          </View>
-          <MonthCalendar initial={now} today={now} onSelect={batchReschedule} />
         </ScrollView>
       </Sheet>
 
@@ -1709,92 +1702,70 @@ export function BatchBar({
           onSelect={batchRepeat} />
       </Sheet>
 
-      <Sheet visible={sheet === 'more' && count > 0} onClose={() => setSheet(null)}>
-        {single ? (
-          <>
-            <Txt variant="heading" numberOfLines={2} style={{ marginBottom: space.sm }}>{single.title}</Txt>
-            <ScrollView style={{ maxHeight: Math.min(480, Math.max(240, windowHeight * 0.6)) }} showsVerticalScrollIndicator={false}>
-              <Row icon="check" label="완료" onPress={batchComplete} />
-              <Row icon="maximize-2" label="자세히 보기" onPress={openDetail} />
-              <Row
-                icon="tag" label="태그 수정" detail={singleTagSummary}
-                onPress={() => openTagsSheet(true)} />
-              <Row
-                icon="clock" label="소요 시간"
-                detail={single.duration_minutes ? formatDurationMinutes(single.duration_minutes) : '없음'}
-                onPress={() => openDurationSheet(true)} />
-              <Row
-                icon="repeat" label="반복 설정"
-                detail={describeRecurrence(single.recurrence_rule, single.recurrence_mode) ?? '없음'}
-                onPress={() => openRepeatSheet(true)} />
-              <Row
-                icon="layers" label="그룹으로 묶기"
-                onPress={() => openGroupSheet('parent', true)} />
-              {single.parent_task_id ? (
-                <Row icon="corner-up-left" label="일반 할 일로 빼기" onPress={batchPromoteSubtasks} />
-              ) : null}
-              <Divider style={{ marginVertical: space.xs }} />
-              <Row
-                icon="copy"
-                label={selected.length === 1 ? '할 일 복사' : `할 일 ${selected.length}개 복사`}
-                detail="다른 날짜·목록에 붙여넣기"
-                onPress={batchCopyToClipboard} />
-              {more.map((item) => (
-                <Row
-                  key={item.key} icon={item.icon} label={item.label} onPress={() => runMore(item)}
-                  trailing={item.active ? <Icon name="check" size={18} color={colors.accentText} /> : undefined} />
-              ))}
-            </ScrollView>
-          </>
-        ) : (
-          <>
-            <Txt variant="heading" style={{ marginBottom: space.sm }}>할 일 {count}개</Txt>
-            <ScrollView style={{ maxHeight: Math.min(480, Math.max(240, windowHeight * 0.6)) }} showsVerticalScrollIndicator={false}>
-              <Row
-                icon="layers" label="그룹으로 묶기"
-                onPress={() => openGroupSheet('parent', true)} />
-              <Row
-                icon="tag" label="태그 수정"
-                onPress={() => openTagsSheet(true)} />
-              <Row
-                icon="clock" label="소요 시간"
-                detail={sharedDuration ? formatDurationMinutes(sharedDuration) : undefined}
-                onPress={() => openDurationSheet(true)} />
-              <Row
-                icon="repeat" label="반복 설정"
-                detail={describeRecurrence(sharedRepeat.rule, sharedRepeat.mode) ?? undefined}
-                onPress={() => openRepeatSheet(true)} />
-              <Divider style={{ marginVertical: space.xs }} />
+      <Sheet visible={sheet === 'more' && count > 0} onClose={() => setSheet(null)} onBack={morePage === 'main' ? undefined : toMain}>
+        <ScrollView style={{ maxHeight: Math.min(560, Math.max(240, windowHeight * 0.72)) }} showsVerticalScrollIndicator={false}>
+          {morePage === 'main' ? (
+            <>
+              <Txt variant="heading" accessibilityRole="header" numberOfLines={2} style={{ marginBottom: space.md }}>
+                {single ? single.title : `할 일 ${count}개`}
+              </Txt>
               {eligibleDailyRoots.length > 0 ? (
+                <View style={{ marginBottom: space.sm }}>
+                  <Tiles ruler="오늘의 핵심" columns={[2]}>
+                    <Tile
+                      icon="star" label="오늘의 핵심" accessibilityLabel={allEligibleMit ? '오늘의 핵심 해제' : undefined}
+                      selected={allEligibleMit} onPress={() => (single ? runMore('mit') : batchToggleMit())} />
+                    <Tile
+                      icon="moon" label="오늘 저녁" accessibilityLabel={allEligibleEvening ? '오늘 저녁 해제' : undefined}
+                      selected={allEligibleEvening} onPress={() => (single ? runMore('evening') : batchToggleEvening())} />
+                  </Tiles>
+                </View>
+              ) : null}
+              {single ? (
                 <>
-                  <Row
-                    icon="star"
-                    label={allEligibleMit ? '오늘의 핵심 해제' : '오늘의 핵심'}
-                    trailing={allEligibleMit ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
-                    onPress={batchToggleMit} />
-                  <Row
-                    icon="moon"
-                    label={allEligibleEvening ? '오늘 저녁 해제' : '오늘 저녁'}
-                    trailing={allEligibleEvening ? <Icon name="check" size={18} color={colors.accentText} /> : undefined}
-                    onPress={batchToggleEvening} />
+                  <Row icon="maximize-2" label="자세히 보기" trailing={chevron} onPress={openDetail} />
+                  {focusable.has(single.id) ? <Row icon="play" label="집중 시작" onPress={focus} /> : null}
                 </>
-              ) : null}
+              ) : (
+                <Row
+                  icon="sliders" label={`할 일 ${count}개 수정`} detail="태그 · 소요 시간 · 반복" detailBelow trailing={chevron}
+                  onPress={() => setMorePage('fields')} />
+              )}
               {recurringSelected.length > 0 ? (
-                <Row icon="skip-forward" label="이번만 건너뛰기" onPress={batchSkipRecurrence} />
+                <Row
+                  icon="skip-forward" label="이번만 건너뛰기"
+                  onPress={() => (single ? runMore('skip') : batchSkipRecurrence())} />
               ) : null}
+              <Row icon="layers" label="그룹으로 묶기" trailing={chevron} onPress={() => openGroupSheet('parent', true)} />
               {selectedSubtasks.length > 0 ? (
                 <Row icon="corner-up-left" label="일반 할 일로 빼기" onPress={batchPromoteSubtasks} />
               ) : null}
+              <Row icon="copy" label="복사 · 복제" trailing={chevron} onPress={() => setMorePage('copy')} />
+            </>
+          ) : morePage === 'copy' ? (
+            <>
+              <PageHead title="복사 · 복제" onBack={toMain} />
               <Row
-                icon="copy"
-                label={selected.length === 1 ? '할 일 복사' : `할 일 ${selected.length}개 복사`}
-                detail="다른 날짜·목록에 붙여넣기"
+                icon="copy" label={single ? '할 일 복사' : `할 일 ${count}개 복사`} detail="다른 날짜·목록에 붙여넣기" detailBelow
                 onPress={batchCopyToClipboard} />
-              <Row icon="copy" label="복제" onPress={batchDuplicate} />
-              <Row icon="clipboard" label="체크리스트로 복사" onPress={batchCopyChecklist} />
-            </ScrollView>
-          </>
-        )}
+              <Row icon="plus-square" label={single ? '할 일 복제' : '복제'} onPress={() => (single ? runMore('duplicate') : batchDuplicate())} />
+              <Row
+                icon="clipboard" label={single ? more.find((item) => item.key === 'copy')?.label ?? '제목 복사' : '체크리스트로 복사'}
+                onPress={() => (single ? runMore('copy') : batchCopyChecklist())} />
+            </>
+          ) : (
+            <>
+              <PageHead title={`할 일 ${count}개 수정`} onBack={toMain} />
+              <Row icon="tag" label="태그 수정" trailing={chevron} onPress={() => openTagsSheet(true)} />
+              <Row
+                icon="clock" label="소요 시간" detail={sharedDuration ? formatDurationMinutes(sharedDuration) : undefined} trailing={chevron}
+                onPress={() => openDurationSheet(true)} />
+              <Row
+                icon="repeat" label="반복 설정" detail={describeRecurrence(sharedRepeat.rule, sharedRepeat.mode) ?? undefined} trailing={chevron}
+                onPress={() => openRepeatSheet(true)} />
+            </>
+          )}
+        </ScrollView>
       </Sheet>
 
       <ScheduleSheet
@@ -1805,14 +1776,6 @@ export function BatchBar({
           onCancel();
         }} />
 
-      {breakdown ? (
-        <AiBreakdownSheet
-          task={breakdown} visible
-          onClose={() => {
-            setBreakdown(null);
-            onCancel();
-          }} />
-      ) : null}
     </>
   );
 }
@@ -1843,13 +1806,10 @@ const styles = StyleSheet.create({
     position: 'absolute', left: space.md, right: space.md, bottom: space.md,
     borderRadius: radius.lg, borderWidth: 1, overflow: 'hidden',
   },
-  topRow: {
-    flexDirection: 'row', alignItems: 'center', paddingHorizontal: space.lg, paddingVertical: 10,
-  },
-  actions: {
-    flexDirection: 'row', borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 8,
-  },
-  btn: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 3, paddingVertical: 4 },
+  topRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', paddingHorizontal: space.xs },
+  close: { width: 44, height: 44 },
+  selectAll: { minHeight: 44, justifyContent: 'center', paddingHorizontal: space.md, marginLeft: 'auto', borderRadius: radius.sm },
+  btn: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: 4, minHeight: 52, paddingVertical: 4 },
   inlineFormRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   input: {
     fontFamily,
