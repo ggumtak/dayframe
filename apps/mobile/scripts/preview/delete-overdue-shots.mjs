@@ -74,19 +74,18 @@ const touch = (moveLabel, spreadLabel, large) => async page => {
   console.log('\n  touch', page.viewportSize().width + (large ? ' large' : ''), names.map(n => n + ' ' + size(areas[n]).join('x')).join(', '),
     '| gap to 모두 삭제:', names.slice(0, -1).map(n => n + ' ' + gap(areas[n], all)).join(', '));
   assert.ok(size(all)[1] >= 52, 'height');
-  const move = areas['모두 오늘로'], twin = areas[moveLabel ? '모두 완료' : '선택 삭제'];
-  assert.ok(Math.abs(size(twin)[0] - size(all)[0]) <= 1 && size(twin)[1] === size(all)[1], 'the halves differ');
+  const move = areas['모두 오늘로'], twin = areas[moveLabel ? '모두 완료' : '선택 삭제'], oneLine = Math.abs(twin.t - all.t) < 1;
+  assert.ok((move && !oneLine) || (Math.abs(size(twin)[0] - size(all)[0]) <= 1 && size(twin)[1] === size(all)[1]), 'the halves differ');
   if (move) {
-    const oneLine = Math.abs(move.t - all.t) < 1;
     console.log('  ' + (oneLine ? 'one line' : 'two lines'));
-    // Thirds of one line, but for a number in the first; or the first over both of the others.
+    // Thirds of one line, but for a number in the first; or 모두 삭제 under the others, as wide as both.
     if (oneLine) assert.ok(size(move)[1] === size(all)[1] && (/^\d+개 모두 오늘로$/.test(moveText) || Math.abs(size(move)[0] - size(all)[0]) <= 1), 'the thirds differ');
-    else assert.ok(Math.abs(move.r - all.r) <= 1 && move.b <= twin.t, 'the first line is not whole');
+    else assert.ok(Math.abs(move.l - all.l) <= 1 && Math.abs(twin.r - all.r) <= 1 && twin.b <= all.t, 'the last line is not whole');
     if (!large && page.viewportSize().width >= 360) assert.ok(oneLine, 'two lines');
   }
   for (const name of names.slice(0, -1)) {
     assert.ok(size(areas[name])[1] >= 44, name + ' is low');
-    if (areas[name] !== move) assert.ok(size(all)[0] * size(all)[1] >= size(areas[name])[0] * size(areas[name])[1] * 0.96, name + ' is larger');
+    assert.ok(size(all)[0] * size(all)[1] >= size(areas[name])[0] * size(areas[name])[1] * (name === '모두 오늘로' ? 0.6 : 0.96), name + ' is larger');
     assert.ok(gap(areas[name], all) >= (areas[name] === twin || areas[name] === move ? 12 : 8), name + ' is too close: ' + gap(areas[name], all));
     for (const other of names) if (other !== name) assert.ok(gap(areas[name], areas[other]) >= 0, name + ' overlaps ' + other);
   }

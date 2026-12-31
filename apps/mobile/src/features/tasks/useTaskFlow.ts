@@ -239,7 +239,8 @@ export function useTaskFlow() {
       void completedTasksOnce().then((list) => {
         if (undone || !list) return;
         for (const child of completionPlan(done, [], list).reopen) {
-          if (Date.parse(child.completed_at ?? '') > at) continue;
+          // Nor one that was completed here a moment ago, with a parent above the repeat.
+          if (Date.parse(child.completed_at ?? '') > at || nextById.has(child.id)) continue;
           plan.reopen.push(child);
           actions.reopen(child);
         }

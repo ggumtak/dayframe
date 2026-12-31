@@ -86,11 +86,11 @@ export function OverdueBar({
         <Halves style={styles.halves}>
           <Half label={moveText} beside={deletes ? overdueDeleteCopy.all : '여러 날로'} accessibilityLabel={moveTodayLabel} onPress={onMoveToday} />
           {deletes ? (
-            // Together, so that where three do not fit 모두 오늘로 has the first line and these two are halves of the next.
-            <Halves style={styles.two}>
+            // All three in the one wrapping row: a wrapping row inside another is drawn too tall on a phone, not in a browser.
+            <>
               <All kind="complete" beside={third} count={count} onPress={onCompleteAll} />
               <All kind="delete" beside={third} count={count} onPress={onDeleteAll} />
-            </Halves>
+            </>
           ) : <Half label="여러 날로" beside={moveText} accessibilityLabel={spreadLabel} onPress={spread} />}
         </Halves>
       )}
@@ -117,7 +117,7 @@ export function OverdueDeleteActions({ count, onDeleteAll, onPick, style }: {
   );
 }
 
-/** Two equal halves of a line, or one under the other where large text leaves a label no room. */
+/** Equal parts of a line. Where large text leaves a label no room, the last goes on a line of its own, as wide as it all. */
 function Halves({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
   return <View style={[styles.pair, style]}>{children}</View>;
 }
@@ -178,8 +178,6 @@ const styles = StyleSheet.create({
   // Above 모두 삭제 a gap that answers nothing, for the finger that slips off a word.
   halves: { marginTop: space.sm, marginBottom: space.md },
   pair: { flexDirection: 'row', flexWrap: 'wrap', gap: space.md },
-  // Twice the room to spare that 모두 오늘로 gets, for two.
-  two: { flexGrow: 2, flexShrink: 1 },
   beside: { height: 0, overflow: 'hidden', opacity: 0 },
   half: {
     flexGrow: 1, minHeight: 52, paddingHorizontal: space.xs, paddingVertical: space.sm, borderRadius: radius.md,

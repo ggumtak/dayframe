@@ -96,8 +96,7 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   52 dp, `surfaceMuted`, no outline, 12 dp apart. The first names its number only where it takes more than the title counts.
   Completing and deleting act at one tap with a 10 s undo. `모두 완료` counts as done yesterday, so today's 완료한 일 stays what was
   done today, and a repeating task goes on to today's own occurrence; deleting only passes over the missed one. Where three do
-  not fit (320 dp, large text) `모두 오늘로` takes the first line and the other two are halves of the next; nothing is cut or
-  shrunk. Nothing here runs by itself when the day changes. Multi-select has `모두 오늘로` and `여러 날로` as the halves. The
+  not fit (large text) `모두 삭제` takes a whole line under the other two; nothing is cut or shrunk. Nothing here runs by itself when the day changes. Multi-select has `모두 오늘로` and `여러 날로` as the halves. The
   timetable keeps the title's line alone, `모두 오늘로` and `여러 날로` as its words.
 - **할 일** (route `index`, one day at a time, today on every start and after the day rolls over): one job, finishing the
   next thing. Under the summary line: `차례로 시작` (a run through the whole list) · 지난 일 when unfolded · one sortable

@@ -186,7 +186,9 @@ beforeEach(async t => {
     calls.push(init?.method + ' ' + pathname);
     if (id === 'tasks_with_kind') {
       const parents = searchParams.get('parent_task_id')?.slice(4, -1).split(',');
-      return Response.json([...server.values()].filter(t => parents ? parents.includes(t.parent_task_id!) : !t.completed_at));
+      // In the app a write to a task stops this read, so it only ends after them.
+      if (searchParams.get('completed_at') === 'not.is.null') for (let i = 0; i < 20; i++) await tick();
+      return Response.json([...server.values()].filter(t => parents ? parents.includes(t.parent_task_id!) : !!t.completed_at === (searchParams.get('completed_at') === 'not.is.null')));
     }
     if (id === 'reschedule-overdue') {
       for (const task of server.values()) if (task.due_at && task.due_at < day(0, 0)) task.due_at = day(0, 0);
@@ -1286,6 +1288,19 @@ test('모두 완료 offline, with its undo pressed before anything was sent, lea
   online = true;
   for (let i = 0; i < 20; i++) { t.mock.timers.tick(10); await tick(); }
   assert.deepEqual([server.get('a')!.completed_at, server.get('r')!.due_at, server.get('box')!.completed_at], [null, day(-1, 0), day(-1)]);
+});
+
+test('right after a start, a subtask completed with a parent above the repeat is not taken for one to reset', async () => {
+  load(row('p'), row('x', { parent_task_id: 'p', due_at: null }), daily('r', { parent_task_id: 'x' }), row('c', { parent_task_id: 'r', due_at: null }),
+    row('ticked', { parent_task_id: 'r', completed_at: day(-1) }));
+  client.removeQueries({ queryKey: keys.completedTasks });
+  completeAll(['p', 'r'])();
+  for (let i = 0; i < 40; i++) await tick();
+  const state = () => ['p', 'x', 'c', 'ticked'].map(id => !!server.get(id)!.completed_at);
+  assert.deepEqual(state(), [true, true, true, false]);
+  toast.triggerActiveToastAction();
+  for (let i = 0; i < 40; i++) await tick();
+  assert.deepEqual(state(), [false, false, false, true]);
 });
 
 test('모두 완료 takes the rows under the finger: not one that arrived, moved or was finished since', async () => {
