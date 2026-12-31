@@ -1,6 +1,10 @@
 export const overdueDeleteCopy = {
   all: '모두 삭제',
   allLabel: (count: number) => `지난 할 일 ${count}개 모두 삭제`,
+  complete: '모두 완료',
+  completeLabel: (count: number) => `지난 할 일 ${count}개 모두 완료`,
+  completed: (count: number, repeats: boolean) => (repeats ? `어제 날짜로 ${count}개 완료했어요. 다음 반복은 남아요.`
+    : `지난 할 일 ${count}개를 어제 날짜로 완료했어요.`),
   pick: '선택 삭제',
   pickLabel: '지난 할 일 골라서 삭제하기',
   title: '지난 할 일 삭제',

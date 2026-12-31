@@ -652,6 +652,7 @@ export function UpcomingScreen({ view, setStoredView }: {
                         showToast(`지난 할 일 ${overdue.length}개를 오늘로 옮겼어요.`, { actionLabel: '실행 취소', onAction: undo });
                       }}
                       moveTodayLabel="지난 할 일 모두 오늘로 옮기기"
+                      onCompleteAll={selecting ? undefined : overdueDelete.completeAll}
                       onDeleteAll={selecting ? undefined : overdueDelete.deleteAll} onPickDelete={overdueDelete.pick} />
                   )}>
                     {selecting || overdueOpen ? <TaskRows staticLayout model={model} tasks={overdue} focusedTaskId={weekCursor.focusedId} /> : null}

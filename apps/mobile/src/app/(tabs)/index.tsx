@@ -864,6 +864,7 @@ export default function Today() {
             open={overdueOpen}
             onToggle={selecting && overdueOpen ? undefined : togglePast}
             onSpread={() => openPlanning('overdue')} onMoveToday={moveOverdue}
+            onCompleteAll={selecting ? undefined : overdueDelete.completeAll}
             onDeleteAll={selecting ? undefined : overdueDelete.deleteAll} onPickDelete={overdueDelete.pick} />
         )}>
         {slotOverdue.length && overdueOpen ? <TaskRows model={dayModel} onOrderChange={reorderToday} tasks={slotOverdue} variant="today" badge={workId ? preferred : null}

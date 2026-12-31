@@ -31,7 +31,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   };
   export const onRecordChange = () => () => {}, writePreference = async () => {}, getPreference = () => null;
   export const getPersonalPrefs = () => ({ dayStartHour: state.dayStartHour }), usePersonalPrefs = getPersonalPrefs;
-  export const haptic = { warning: () => state.haptics.push('warning'), tap: () => state.haptics.push('tap') };
+  export const haptic = { warning: () => state.haptics.push('warning'), success: () => state.haptics.push('success'), tap: () => state.haptics.push('tap') };
   export const claimedAccountId = () => 'A', accessToken = async () => 'h.' + btoa(JSON.stringify({ sub: 'A' })) + '.s', refreshedToken = accessToken;
   export const checkpointWrites = async () => {}, flushPersistedClient = async () => true, hold = async () => {}, settle = () => {};
   export const apiBase = 'https://example.invalid', env = { supabaseKey: 'anon', supabaseUrl: 'https://example.invalid' };
@@ -143,7 +143,7 @@ test('overdue deletion is excluded from both command surfaces and documented as 
   assert.match(doc, /^\|T\d+ overdue delete\|.*\|none\|none\|.*\|excluded: .*screen.*\|\r?$/m);
 });
 
-let patches: unknown[], calls: string[], online: boolean, unhost: () => void;
+let patches: unknown[], done: string[][], calls: string[], online: boolean, unhost: () => void;
 let server: Map<string, Task>;
 const originalFetch = globalThis.fetch;
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -170,6 +170,7 @@ beforeEach(async t => {
   online = true;
   calls = [];
   patches = [];
+  done = [];
   state.saved = [];
   state.haptics = [];
   links.set({});
@@ -185,7 +186,9 @@ beforeEach(async t => {
     calls.push(init?.method + ' ' + pathname);
     if (id === 'tasks_with_kind') {
       const parents = searchParams.get('parent_task_id')?.slice(4, -1).split(',');
-      return Response.json([...server.values()].filter(t => parents ? parents.includes(t.parent_task_id!) : !t.completed_at));
+      // In the app a write to a task stops this read, so it only ends after them.
+      if (searchParams.get('completed_at') === 'not.is.null') for (let i = 0; i < 20; i++) await tick();
+      return Response.json([...server.values()].filter(t => parents ? parents.includes(t.parent_task_id!) : !!t.completed_at === (searchParams.get('completed_at') === 'not.is.null')));
     }
     if (id === 'reschedule-overdue') {
       for (const task of server.values()) if (task.due_at && task.due_at < day(0, 0)) task.due_at = day(0, 0);
@@ -193,8 +196,16 @@ beforeEach(async t => {
     }
     if (id === 'complete') {
       const task = server.get(pathname.split('/').at(-2)!)!;
-      task.completed_at = now.toString();
-      return Response.json({ task, completed_at: task.completed_at, occurrence_due_at: task.due_at });
+      const { completed_at = now.toString() } = JSON.parse(String(init!.body)), due = task.due_at;
+      done.push([task.id, completed_at]);
+      if (task.recurrence_rule) task.due_at = data.nextDueAfterComplete(task, completed_at);
+      else task.completed_at = completed_at;
+      return Response.json({ task, completed_at, occurrence_due_at: due });
+    }
+    if (id === 'reopen') {
+      const task = server.get(pathname.split('/').at(-2)!)!;
+      task.completed_at = null;
+      return Response.json(task);
     }
     // The DELETE route returns 204 even if the first request already removed the row.
     if (init?.method === 'DELETE') {
@@ -577,7 +588,7 @@ type Control = {
   onPointerCancel: () => void; onPointerLeave: (event: object) => void;
   label?: string; accessibilityLabel?: string; disabled?: boolean; accessibilityState?: { checked: boolean };
 };
-const VIEWS = ['PlanDaySheetInner', 'OverdueDeleteActions', 'DeleteAll', 'Halves', 'DeleteOverdueList'];
+const VIEWS = ['PlanDaySheetInner', 'OverdueDeleteActions', 'All', 'Halves', 'DeleteOverdueList'];
 function controls(liveToast = false) {
   const buttons = new Map<string, Control>();
   let handler: KeyHandler;
@@ -658,8 +669,8 @@ function controls(liveToast = false) {
       seen.clear();
       buttons.clear();
       if (name === 'OverdueBar') {
-        const hook = (views.useOverdueDelete as (...given: unknown[]) => unknown)(tasks, !selecting) as { deleteAll: () => void; pick: () => void };
-        if (!selecting) views.OverdueBar({ count: tasks.length, onDeleteAll: hook.deleteAll, onPickDelete: hook.pick });
+        const hook = (views.useOverdueDelete as (...given: unknown[]) => unknown)(tasks, !selecting) as { completeAll: () => void; deleteAll: () => void; pick: () => void };
+        if (!selecting) views.OverdueBar({ count: tasks.length, onCompleteAll: hook.completeAll, onDeleteAll: hook.deleteAll, onPickDelete: hook.pick });
       } else if (name === 'BatchBar') views.BatchBar({ selected: tasks, totalCount: tasks.length, onCancel: noop });
       else if (name === 'TaskRow') views.TaskRow({ task: tasks[0], onComplete: flow.complete });
       else views[name]({ visible, overdue: tasks, allOpen: data.useTasks().data!, openRoots: [], onClose: noop });
@@ -1033,7 +1044,7 @@ function screen(file: string, component: string, props: object, zone: string, at
     useWindowDimensions: () => ({ width: 412, height: 900, fontScale: 1 }), useTodayFoldedGroups: () => new Set(),
     useTaskKinds: () => ({ checks: new Set() }), useDailyFocus: () => ({ mitIds: [], eveningIds: [], isMit: () => false }),
     usePersistentState: () => ['list', () => {}], useTaskSelection: () => ({ selectedIds: selecting ? new Set() : null, selecting, clear: () => {}, toggle: () => {}, start: () => {} }),
-    useOverdueDelete: (rows: Task[]) => { drawn.push({ name: 'useOverdueDelete', props: { rows } }); return { deleteAll: () => {}, pick: () => {} }; },
+    useOverdueDelete: (rows: Task[]) => { drawn.push({ name: 'useOverdueDelete', props: { rows } }); return { completeAll: () => {}, deleteAll: () => {}, pick: () => {} }; },
     useHabits: () => ({ data: [] }), useDoneOn: () => [], useHabitMetaMap: () => new Map(),
   };
   const source = ts.transpileModule(readFileSync(new URL('../../app/' + file, import.meta.url), 'utf8'), {
@@ -1087,12 +1098,12 @@ test('할 일 shows an overdue child only under its parent of today (review31, 8
   assert.deepEqual((drawn.find(d => d.name === 'useOverdueDelete')!.props.rows as Task[]).map(t => t.id), ['other']);
 });
 
-test('multi-select hides both buttons of the bar on 할 일 and 예정, and keeps the ones of before', () => {
+test('multi-select hides the three buttons of the bar on 할 일 and 예정, and keeps the ones of before', () => {
   load(row('a'), daily('r'));
   for (const [file, component, props] of [['(tabs)/index.tsx', 'Today', {}], ['(tabs)/upcoming.tsx', 'UpcomingScreen', { view: 'week' }]] as const) {
     for (const selecting of [false, true]) {
       const bar = screen(file, component, props, 'UTC', now, selecting).find(d => d.name === 'OverdueBar')!.props;
-      assert.deepEqual([!!(bar.onDeleteAll && bar.onPickDelete), !!bar.onMoveToday, !!bar.onSpread], [!selecting, true, true], file);
+      assert.deepEqual([!!(bar.onCompleteAll && bar.onDeleteAll && bar.onPickDelete), !!bar.onMoveToday, !!bar.onSpread], [!selecting, true, true], file);
     }
   }
 });
@@ -1194,6 +1205,7 @@ test('random selections match the batch bar’s own delete and skip handlers, in
       client.clear();
       calls = [];
       patches = [];
+  done = [];
       elapsed += 1000;
       load(...structuredClone(trees.flatMap(tree => [tree.parent, ...tree.family])));
       for (const { event, target } of trees) if (event === 'saving') saving(writes.updateTask, { id: target.id }, { isPaused: true });
@@ -1224,4 +1236,88 @@ test('random selections match the batch bar’s own delete and skip handlers, in
     assert.deepEqual(await run(false), expected, 'round ' + round);
     data.unhideTasks(hidden);
   }
+});
+
+const YESTERDAY = midnight.subtract({ milliseconds: 1 }).toString();
+const completeAll = (ids: string[]) => {
+  const tasks = data.useTasks().data!.filter(task => ids.includes(task.id));
+  return () => removal.completeOverdue(flow, tasks);
+};
+
+test('모두 완료 is one tap: done as of yesterday with the subtasks, and one undo reopens exactly those', async () => {
+  load(row('a'), row('a1', { parent_task_id: 'a', due_at: null }), row('b', { due_at: day(-5) }), row('other', { due_at: day(0) }),
+    row('before', { completed_at: day(-1) }));
+  completeAll(['a', 'b'])();
+  await tick();
+  assert.deepEqual([said(), toast.getToastSnapshot().toast?.duration, state.haptics], [copy.completed(2, false), 10_000, ['success']]);
+  assert.deepEqual([shown(), done], [['other'], [['a', YESTERDAY], ['a1', YESTERDAY], ['b', YESTERDAY]]]);
+  toast.triggerActiveToastAction();
+  await tick();
+  assert.deepEqual([...server.values()].map(task => [task.id, task.completed_at, task.due_at]), [
+    ['a', null, day(-2)], ['a1', null, null], ['b', null, day(-5)], ['other', null, day(0)], ['before', day(-1), day(-2)]]);
+  assert.deepEqual(shown().sort(), ['a', 'a1', 'b', 'other']);
+});
+
+test('모두 완료 keeps today’s own occurrence of every repeat, where one check goes past it', async () => {
+  const today = day(0, 0);
+  const repeats = () => [daily('allday', { due_at: day(-1, 0), recurrence_anchor_at: day(-9, 0) }), daily('old', { due_at: day(-6, 0), recurrence_anchor_at: day(-9, 0) }),
+    daily('nine', { due_at: day(-1), all_day: false, recurrence_anchor_at: day(-9) }), daily('after', { due_at: day(-1, 0), recurrence_mode: 'completion' }),
+    // Every Monday; the 10th of March 2026 is a Tuesday.
+    daily('weekly', { due_at: day(-1, 0), recurrence_rule: 'FREQ=WEEKLY;BYDAY=MO', recurrence_anchor_at: day(-8, 0) })];
+  const before = load(...repeats()).map(id => [id, server.get(id)!.due_at]);
+  assert.equal(data.nextDueAfterComplete(cached('allday')!), TOMORROW);
+  completeAll(['allday', 'old', 'nine', 'after', 'weekly'])();
+  await tick();
+  const next = [['allday', today], ['old', today], ['nine', day(0)], ['after', today], ['weekly', day(6, 0)]];
+  assert.deepEqual([...server.values()].map(task => [task.id, task.due_at]), next);
+  assert.deepEqual(data.useTasks().data!.map(task => [task.id, task.due_at]), next);
+  assert.deepEqual([said(), data.useTasks().data!.filter(late)], [copy.completed(5, true), []]);
+  toast.triggerActiveToastAction();
+  await tick();
+  assert.deepEqual([...server.values()].map(task => [task.id, task.due_at]), before);
+});
+
+test('모두 완료 offline, with its undo pressed before anything was sent, leaves everything as it was', async t => {
+  load(row('a'), daily('r', { due_at: day(-1, 0) }), row('box', { parent_task_id: 'r', completed_at: day(-1) }));
+  online = false;
+  completeAll(['a', 'r'])();
+  await tick();
+  assert.deepEqual([cached('r')!.due_at, shown().sort()], [day(0, 0), ['box', 'r']]);
+  toast.triggerActiveToastAction();
+  await tick();
+  online = true;
+  for (let i = 0; i < 20; i++) { t.mock.timers.tick(10); await tick(); }
+  assert.deepEqual([server.get('a')!.completed_at, server.get('r')!.due_at, server.get('box')!.completed_at], [null, day(-1, 0), day(-1)]);
+});
+
+test('right after a start, a subtask completed with a parent above the repeat is not taken for one to reset', async () => {
+  load(row('p'), row('x', { parent_task_id: 'p', due_at: null }), daily('r', { parent_task_id: 'x' }), row('c', { parent_task_id: 'r', due_at: null }),
+    row('ticked', { parent_task_id: 'r', completed_at: day(-1) }));
+  client.removeQueries({ queryKey: keys.completedTasks });
+  completeAll(['p', 'r'])();
+  for (let i = 0; i < 40; i++) await tick();
+  const state = () => ['p', 'x', 'c', 'ticked'].map(id => !!server.get(id)!.completed_at);
+  assert.deepEqual(state(), [true, true, true, false]);
+  toast.triggerActiveToastAction();
+  for (let i = 0; i < 40; i++) await tick();
+  assert.deepEqual(state(), [false, false, false, true]);
+});
+
+test('모두 완료 takes the rows under the finger: not one that arrived, moved or was finished since', async () => {
+  const ui = controls();
+  load(row('safe'), row('moved'), row('finished'));
+  const press = () => ui.render('OverdueBar', data.useTasks().data!).get(copy.completeLabel(shown().length))!;
+  press().onTouchStart();
+  load(row('safe'), row('moved', { due_at: day(3) }), row('finished', { completed_at: day(0) }), row('new'), row('x'));
+  press().onPress({ nativeEvent: { touches: [] } });
+  await tick();
+  assert.deepEqual([done, said()], [[['safe', YESTERDAY]], copy.completed(1, false) + ' ' + copy.kept(2)]);
+});
+
+test('a repeating subtask of a later day is done early and never goes back in time', async () => {
+  load(row('a'), daily('sub', { parent_task_id: 'a', due_at: day(2, 0), recurrence_mode: 'completion' }));
+  completeAll(['a'])();
+  await tick();
+  assert.deepEqual([done.map(([id]) => id), server.get('sub')!.due_at], [['a', 'sub'], TOMORROW]);
+  assert.notEqual(done[1][1], YESTERDAY);
 });

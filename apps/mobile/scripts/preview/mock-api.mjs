@@ -32,7 +32,8 @@ let ahead = 0; // how far the shot's own clock is from the machine's
 const nowIso = () => new Date(Date.now() + ahead).toISOString();
 
 /** Rough next occurrence for a repeating task: enough for a tap to look right, not a reimplementation of schedule.ts. */
-function advance(task) {
+/** The next occurrence after the one it has and, as on the server, after `done`. */
+function advance(task, done) {
   if (!task.due_at) return null;
   const due = Temporal.Instant.from(task.due_at).toZonedDateTimeISO(task.timezone || TIME_ZONE);
   const rule = task.recurrence_rule ?? '';
@@ -49,7 +50,8 @@ function advance(task) {
     if (days.length) while (!days.includes(names[next.dayOfWeek - 1])) next = next.add({ days: 1 });
     else next = due.add({ weeks: interval });
   }
-  return next.toInstant().toString();
+  const due_at = next.toInstant().toString();
+  return Date.parse(due_at) <= Date.parse(done) ? advance({ ...task, due_at }, done) : due_at;
 }
 
 function habitStats(habit, logs, today) {
@@ -393,17 +395,17 @@ export function createMockApi() {
       }
     }
     if (suffix === 'complete' && method === 'POST') {
-      const completedAt = nowIso();
+      const completedAt = body?.completed_at ?? nowIso();
       const occurrence = task.due_at;
       const snapshot = { ...task };
       if (task.recurrence_rule) {
-        task.due_at = advance(task);
+        task.due_at = advance(task, completedAt);
         task.recurrence_anchor_at = task.due_at;
         task.occurrence_at = null;
       } else {
         task.completed_at = completedAt;
       }
-      task.updated_at = completedAt;
+      task.updated_at = nowIso();
       const completion = { task: task.recurrence_rule ? { ...task } : { ...snapshot, completed_at: completedAt }, completed_at: completedAt,
         occurrence_due_at: occurrence };
       db.completions.push(completion);

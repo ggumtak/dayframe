@@ -13,18 +13,20 @@ import { radius, space, useTheme } from '@/theme';
 
 import { type OverdueRow, overdueRows, rowCheck, tickAll, type Ticks, toggleRow, visibleRows } from './overdueDelete';
 import { overdueDeleteCopy as copy } from './overdueDeleteCopy';
-import { deleteOverdue } from './taskRemoval';
+import { completeOverdue, deleteOverdue } from './taskRemoval';
+import { useTaskFlow } from './useTaskFlow';
 
 const rowId = (row: OverdueRow) => row.task.id;
 /** Long enough for the second tap of a double tap. */
 const SETTLE_MS = 600;
 
 /**
- * 모두 삭제 and 선택 삭제 for the overdue rows a screen shows. `visible` is false while the two are not shown: in a closed
+ * 모두 완료, 모두 삭제 and 선택 삭제 for the overdue rows a screen shows. `visible` is false while they are not shown: in a closed
  * sheet and during multi-select, whose own selection they would not know of. An open picker closes with them.
  */
 export function useOverdueDelete(shown: readonly Task[], visible = true) {
   const actions = useTaskActions();
+  const flow = useTaskFlow();
   const { dayStartHour } = usePersonalPrefs();
   const { data: open } = useTasks();
   const { data: completed } = useCompletedTasks();
@@ -49,6 +51,11 @@ export function useOverdueDelete(shown: readonly Task[], visible = true) {
       if (gone.current) return;
       closing.current = false;
       setPicked(overdueRows(shown, { open, completed }, task => dueBucket(task, dayStartHour) === 'overdue'));
+    },
+    completeAll: () => {
+      if (gone.current) return;
+      setSettling(true);
+      completeOverdue(flow, shown);
     },
     deleteAll: () => {
       if (gone.current) return;
