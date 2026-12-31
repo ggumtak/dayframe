@@ -183,10 +183,9 @@ export default function DiaryTab() {
   const bucketScrollRef = useRef<ScrollViewInstance>(null);
   const noteListRef = useRef<FlatList>(null);
   const boxScrollRef = useRef<ScrollViewInstance>(null);
-  const activeScrollRef = activeSection === 'bucket' ? bucketScrollRef : activeSection === 'note' ? noteListRef : activeSection === 'box' ? boxScrollRef
-    : activeSection === 'thought' ? thoughtTabScrollRef
-    : activeSection === 'rewrite' ? rewriteActionsRef : activeSection === 'insight' ? insightScrollRef : mistakeScrollRef;
-  useTabScrollTop('diary', activeScrollRef);
+  // 기록 again in the tab bar: from any other notebook back to 관찰일기, as its own part of the strip would; there, on to today.
+  const backToThought = useCallback(() => handleChangeSection('thought'), [handleChangeSection]);
+  useTabScrollTop('diary', thoughtTabScrollRef, activeSection === 'thought' ? undefined : backToThought);
 
   const activeDateIso = pinnedDateIso ?? todayIso;
   const isViewingToday = activeDateIso === todayIso;
