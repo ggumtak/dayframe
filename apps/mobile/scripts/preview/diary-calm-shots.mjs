@@ -106,6 +106,14 @@ const feed = (page, line = null) => page.evaluate(el => {
 const LONG = Array.from({ length: 200 }, (_, i) => `${i + 1}번째 줄`).join('\n');
 const menu = name => [tap('더 보기'), tap(name)];
 
+const tab = async (page, name) => { await page.getByRole('tab', { name, exact: true }).filter({ visible: true }).last().click({ timeout: 4000 }); await rest(700); };
+/** 관찰일기 is the page, and is the one that opens next time. */
+const home = async page => {
+  await body(page).waitFor({ timeout: 4000 });
+  same(await page.locator('[role=tab][aria-selected=true]', { hasText: '관찰일기' }).filter({ visible: true }).count(), 1);
+  same((await page.evaluate(() => localStorage.getItem('dayframe-diary-section'))).replaceAll('"', ''), 'thought');
+};
+
 const rests = [
   ['', {}, 9], ['-blank', { storage: storage(sample.slice(0, 3)) }, 10], ['-new', { storage: storage([]) }, 10],
   ['-320-large', { ...size(320, 700), initScript: base.initScript + largeText }, 9], ['-tablet', size(1280, 800), 9],
@@ -362,5 +370,33 @@ export default [
     check(async page => { same(await visible(page, '솔직한 마음').last().inputValue(), '말이 꼬여서 속상하다.'); }), tap('전날'), snap('yesterday'), tap('오늘'),
     check(async page => { same(await visible(page, '솔직한 마음').last().inputValue(), '말이 꼬여서 속상하다.'); })] },
   { ...rewrite, name: 'rewrite-to-search', steps: [...menu('우정잉 일기 검색'), { wait: 400 }] },
+  // 기록 once more in the tab bar: from any other notebook to 관찰일기, opened by a link or not. From another tab it stays where it was.
+  ...['rewrite', 'mistake', 'box', 'insight', 'bucket', 'note'].flatMap(section => [['', { path: '/diary' }], ['-link', { path: '/diary?section=' + section + '&at=1' }]]
+    .map(([name, more]) => ({ ...base, ...more, storage: { ...storage(), 'dayframe-diary-section': name ? 'thought' : section }, name: 'diary-again-' + section + name, steps: [{ wait: 500 }, check(async page => {
+      same(await body(page).count(), 0);
+      await tab(page, '할 일');
+      await tab(page, '기록');
+      same(await body(page).count(), 0);
+      await tab(page, '기록');
+      await home(page);
+    })] }))),
+  // Words that were being written are there when the notebook is opened again.
+  ...[['rewrite', '우정잉 일기', '솔직한 마음'], ['mistake', '실수노트', '실수 입력']].map(([section, name, label]) => ({ ...base, path: '/diary', name: 'diary-again-typed-' + section,
+    storage: { ...storage(), 'dayframe-diary-section': section }, steps: [{ wait: 500 }, check(async page => {
+      await visible(page, label).last().click();
+      await page.keyboard.type('쓰다 만 글');
+      await tab(page, '기록');
+      await home(page);
+      await tab(page, name);
+      same(await visible(page, label).last().inputValue(), '쓰다 만 글');
+    })] })),
+  // On 관찰일기 itself it still goes to today.
+  { ...base, name: 'diary-again-today', path: `/diary?section=thought&date=${back(400)}&at=1`, storage: storage([[400, OLD], [0, WRITTEN]]), steps: [{ wait: 800 }, check(async page => {
+    assert.match(await named(page), /^\d{4}년 /);
+    await tab(page, '기록');
+    await rest(900);
+    assert.ok((await named(page)).startsWith(short(0)), 'the page says ' + await named(page));
+    await home(page);
+  })] },
   { ...base, name: 'diary-to-delete', steps: [...menu(`이 날짜 일기 삭제, ${short(0)}`), see('삭제한 일기는 되돌릴 수 없어요.')] },
 ];
