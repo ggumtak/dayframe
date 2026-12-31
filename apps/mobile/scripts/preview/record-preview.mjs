@@ -25,7 +25,7 @@ export const releases = `(() => {
   window.fetch = (url, options) => String(url).startsWith('https://api.github.com/')
     ? Promise.resolve(Response.json({ tag_name: 'v1.0.0', assets: [] })) : original(url, options);
 })();`;
-export const largeText = `document.addEventListener('DOMContentLoaded', () => {
+export const scaleText = factor => `document.addEventListener('DOMContentLoaded', () => {
   const scale = () => document.querySelectorAll('[dir], input, textarea').forEach(el => {
     if (el.dataset.scaled || (!el.matches('input, textarea') && (!el.childNodes.length || el.childElementCount))) return;
     const s = getComputedStyle(el);
@@ -38,18 +38,19 @@ export const largeText = `document.addEventListener('DOMContentLoaded', () => {
         if (el.style.fontSize === el.dataset.scaled) return;
         const style = getComputedStyle(el);
         const size = parseFloat(style.fontSize), height = parseFloat(style.lineHeight);
-        el.dataset.scaled = el.style.fontSize = 2 * size + 'px';
-        if (height) el.style.lineHeight = 2 * height + 'px';
+        el.dataset.scaled = el.style.fontSize = ${factor} * size + 'px';
+        if (height) el.style.lineHeight = ${factor} * height + 'px';
       });
       observer.observe(el, { attributes: true, attributeFilter: ['style'] });
     }
-    el.dataset.scaled = 2 * px + 'px';
-    el.style.fontSize = 2 * px + 'px';
-    if (h) el.style.lineHeight = 2 * h + 'px';
+    el.dataset.scaled = ${factor} * px + 'px';
+    el.style.fontSize = ${factor} * px + 'px';
+    if (h) el.style.lineHeight = ${factor} * h + 'px';
   });
   new MutationObserver(scale).observe(document.body, { childList:true, subtree:true });
   scale();
 });`;
+export const largeText = scaleText(2);
 
 /** The big key. It names the set it finishes, and ignores a second press this soon after the last. */
 export const record = { measure: async page => {

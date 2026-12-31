@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { Temporal } from '@js-temporal/polyfill';
 
 import { TIME_ZONE, USER_ID } from './fixtures.mjs';
-import { largeText, releases, rpc } from './record-preview.mjs';
+import { checkPair, tab } from './notebooks.mjs';
+import { largeText, releases, rpc, scaleText } from './record-preview.mjs';
 
 const own = 'account-sync/local/' + USER_ID + '/';
 const insights = 'dayframe-insights-v1', drafts = 'dayframe-writing-drafts-v1';
@@ -501,14 +502,23 @@ const scenes = [
   ['box', '/diary?section=insight', TUESDAY, async (page) => {
     assert.equal(await page.getByText('그때의 나도 적기').count(), 0);
     await box(page, '깨달음 입력').fill('비 오는 날은 천천히');
+    await checkPair(page, '그때의 나도 적기', '남기기');
     await button(page, '그때의 나도 적기').click();
     await box(page, MOMENT).fill('창가에서');
+    await box(page, MEANING).fill('먼저 숨을 고르자.');
+    await tab(page, 'bucket').click();
+    await tab(page, 'insight').click();
+    await value(page, '깨달음 입력', '비 오는 날은 천천히');
+    await value(page, MOMENT, '창가에서');
+    await value(page, MEANING, '먼저 숨을 고르자.');
     await page.waitForTimeout(1200);
     await restart(page);
     await value(page, MOMENT, '창가에서');
+    await value(page, MEANING, '먼저 숨을 고르자.');
     await button(page, '남기기').click();
     await page.waitForTimeout(400);
     assert.equal((await read(page, insights)).at(-1).moment, '창가에서');
+    assert.equal((await read(page, insights)).at(-1).meaning, '먼저 숨을 고르자.');
     assert.equal(await box(page, MOMENT).count(), 0);
     assert.deepEqual(await read(page, drafts), {});
   }],
@@ -600,7 +610,7 @@ const scenes = [
     assert.deepEqual(await read(page, drafts), {});
   }],
 ];
-const larger = largeText.replaceAll('2 * ', '1.3 * ');
+const larger = scaleText(1.3);
 const shot = ([name, path, day, measure, rest = {}], suffix = '', view = {}) => ({
   name: 'resolution-' + name + suffix, path, viewport: { width: 360, height: 780 }, initScript: rpc + releases, storage, now: at(day, '21:10'),
   steps: [{ wait: 800 }, { measure }], ...rest, ...view,
@@ -608,5 +618,9 @@ const shot = ([name, path, day, measure, rest = {}], suffix = '', view = {}) => 
 const small = new Set(['card', 'evening-lost', 'evening-two-shown', 'capture-long', 'evening-empty', 'evening-missed', 'evening-none', 'sunday-hidden', 'sunday-shown', 'capture-share', 'sheet', 'evening-stuck', 'sheet-stuck']);
 export default [
   ...scenes.map((scene) => shot(scene)),
+  shot(['box-pair', '/diary?section=insight', TUESDAY, async page => {
+    await box(page, '깨달음 입력').fill('비 오는 날은 천천히');
+    await checkPair(page, '그때의 나도 적기', '남기기', true);
+  }], '-320-large', { viewport: { width: 320, height: 640 }, initScript: rpc + releases + largeText }),
   ...scenes.filter(([name]) => small.has(name)).map((scene) => shot(scene, '-320-large', { viewport: { width: 320, height: 640 }, initScript: (scene[4]?.initScript ?? rpc + releases) + larger })),
 ];

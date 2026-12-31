@@ -1,4 +1,4 @@
-// 자유노트: entry in 노트함, list, search, editor, two versions, 최근 삭제한 글, book link. Invented text only.
+// 자유노트: direct entry, list, search, editor, two versions, 최근 삭제한 글, book link. Invented text only.
 //   node scripts/preview/run.mjs --shots scripts/preview/notes-shots.mjs --out <dir> [--dark]
 import assert from 'node:assert/strict';
 
@@ -7,6 +7,7 @@ import { readingKey } from '../../../../packages/shared/reading.ts';
 import { newReadingBook } from '../../../../packages/shared/readingEdits.ts';
 import { saveKey } from './ai-shots.mjs';
 import { USER_ID } from './fixtures.mjs';
+import { choose, emptyNotebook, notebook, tab } from './notebooks.mjs';
 import { largeText, releases, rpc } from './record-preview.mjs';
 
 const uid = n => '00000000-0000-4000-8090-' + String(n).padStart(12, '0');
@@ -42,6 +43,15 @@ const large = { initScript: rpc + releases + grow + largeText };
 const tap = label => ({ click: { label } });
 const see = expectText => ({ expectText });
 const open = id => '/note?id=' + uid(id);
+const add = (inHeader = true) => ({ measure: async page => {
+  const action = page.getByRole('button', { name: '새 글 쓰기', exact: true });
+  await action.first().waitFor({ timeout: 3000 });
+  assert.equal(await action.count(), 1);
+  const pos = await action.boundingBox(), grid = await tab(page, 'thought').boundingBox();
+  assert.equal(pos.y < grid.y, inHeader);
+  assert.equal(await page.getByText('아직 쓴 글이 없어요.', { exact: true }).count(), inHeader ? 0 : 1);
+} });
+const empty = [notebook('note'), see('아직 쓴 글이 없어요.'), add(false), emptyNotebook('아직 쓴 글이 없어요.', '새 글 쓰기')];
 const fits = { measure: async page => {
   const { width, height } = page.viewportSize();
   const out = await page.evaluate(({ width }) => [...document.querySelectorAll('[role=button], input, textarea')].filter(el => {
@@ -52,15 +62,30 @@ const fits = { measure: async page => {
 } };
 
 export default [
-  { ...base, name: 'notes-entry', path: '/diary?section=thought', steps: [tap('노트함'), see('자유노트')] },
-  { ...base, name: 'notes-list', steps: [see('오늘 떠오른 문장'), fits] },
+  { ...base, name: 'notes-entry', path: '/diary?section=thought',
+    steps: [notebook('thought'), choose('note'), notebook('note'), see('오늘 떠오른 문장'), add()] },
+  { ...base, name: 'notes-list', steps: [see('오늘 떠오른 문장'), add(), fits] },
   { ...base, ...size(320), name: 'notes-list-320', steps: [see('오늘 떠오른 문장'), fits] },
   { ...base, ...size(320), ...large, name: 'notes-list-320-large', steps: [see('오늘 떠오른 문장'), fits] },
-  { ...base, name: 'notes-empty', storage: storage([]), steps: [see('아직 쓴 글이 없어요.')] },
-  { ...base, name: 'notes-new', steps: [tap('새 글 쓰기'), { fill: { label: '글 본문', value: '처음 쓰는 글' } }, { wait: 700 }, { measure: async page => {
+  { ...base, name: 'notes-empty', storage: storage([]), steps: empty },
+  { ...base, ...size(320), ...large, name: 'notes-empty-320-large', storage: storage([]), steps: [...empty, fits] },
+  { ...base, name: 'notes-trash-only', storage: storage(removed), steps: [see('최근 삭제한 글 2개'), add(), fits] },
+  { ...base, name: 'notes-unreadable', storage: storage([{ ...samples[0], version: 2 }]),
+    steps: [see('지금 앱에서는 열 수 없는 글이 1개 있어 그대로 두었어요.'), add(), fits] },
+  { ...base, name: 'notes-first', storage: storage([]), steps: [...empty, tap('새 글 쓰기'),
+    { fill: { label: '글 본문', value: '새 글의 첫 문장' } }, tap('뒤로'), see('새 글의 첫 문장'), add()] },
+  { ...base, name: 'notes-new', steps: [add(), tap('새 글 쓰기'), { fill: { label: '글 본문', value: '처음 쓰는 글' } }, { wait: 700 }, { measure: async page => {
     const saved = await page.evaluate(() => Object.keys(localStorage).filter(key => key.includes('notes-v1') && localStorage[key].includes('처음 쓰는 글')).length);
     assert.equal(saved, 1);
-  } }, tap('뒤로'), see('처음 쓰는 글')] },
+  } }, tap('뒤로'), see('처음 쓰는 글'), add()] },
+  { ...base, name: 'notes-edit-switch', steps: [
+    { click: { text: '오늘 떠오른 문장' } }, { fill: { label: '글 제목', value: '오늘 떠오른 두 문장' } },
+    { fill: { label: '글 본문', value: '천천히 가도 도착한다.\n잠깐 쉬어도 된다.' }, noSettle: true }, tap('뒤로'),
+    choose('mistake'), choose('note'), { click: { text: '오늘 떠오른 두 문장' } }, { measure: async page => {
+      assert.equal(await page.getByLabel('글 제목').inputValue(), '오늘 떠오른 두 문장');
+      assert.equal(await page.getByLabel('글 본문').inputValue(), '천천히 가도 도착한다.\n잠깐 쉬어도 된다.');
+    } },
+  ] },
   { ...base, name: 'notes-editor', path: open(1), steps: [see('연결한 책: 여름의 작은 도서관'), fits] },
   { ...base, name: 'notes-title-bar', path: open(3), steps: [{ measure: async page => {
     const title = page.getByLabel('글 제목'), bar = await title.boundingBox();
@@ -82,7 +107,11 @@ export default [
     assert.equal(await page.getByText(/^….*걸어간 이유/).count(), 1);
     assert.equal(await page.getByText('오늘 떠오른 문장').count(), 0);
   } }, fits] },
-  { ...base, name: 'notes-search-none', steps: [{ fill: { label: '제목, 내용, 책 이름 검색', value: '없는 말' } }, see('찾는 글이 없어요.')] },
+  { ...base, name: 'notes-search-none', steps: [{ fill: { label: '제목, 내용, 책 이름 검색', value: '없는 말' } },
+    see('찾는 글이 없어요.'), choose('rewrite'), choose('note'), see('찾는 글이 없어요.'),
+    see('최근 삭제한 글은 검색에 나오지 않아요.'), add(), { measure: async page => {
+      assert.equal(await page.getByLabel('제목, 내용, 책 이름 검색').inputValue(), '없는 말');
+    } }] },
   { ...base, name: 'notes-deleted', steps: [{ click: { text: '최근 삭제한 글 2개' } }, see('지운 글 예시'), fits, { snap: 'list' },
     { click: { text: '완전 삭제' } }, see('이 글을 완전히 삭제할까요?')] },
   { ...base, ...size(320), ...large, name: 'notes-deleted-320-large', path: '/deleted-notes', steps: [see('지운 글 예시'), fits] },

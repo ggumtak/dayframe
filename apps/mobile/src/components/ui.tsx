@@ -201,6 +201,21 @@ export function Button({ label, onPress, kind = 'primary', icon, leading, loadin
   );
 }
 
+/** Both actions grow to fill their line. A label wider than half puts each on its own line. */
+export function ButtonPair({ secondary, primary }: {
+  secondary: Pick<ComponentProps<typeof Button>, 'label' | 'disabled' | 'onPress'> & { kind: 'secondary' | 'ghost' };
+  primary: Pick<ComponentProps<typeof Button>, 'label' | 'disabled' | 'onPress'>;
+}) {
+  const [width, setWidth] = useState(0);
+  const button = { minWidth: Math.max(0, (width - space.sm) / 2), flexGrow: 1, paddingHorizontal: space.lg };
+  return (
+    <View onLayout={e => setWidth(e.nativeEvent.layout.width)} style={styles.buttonPair}>
+      <Button {...secondary} style={button} />
+      <Button {...primary} style={button} />
+    </View>
+  );
+}
+
 export function Chip({ label, icon, selected, radio, tone, color, onPress, style, accessibilityLabel, disabled }: {
   label: string; icon?: IconName; selected?: boolean;
   /** One choice of a radiogroup. */
@@ -449,11 +464,11 @@ export const EMPTY_ART = 120;
  * (a second, faint line) is for errors that need one. Decoration is off by default: with `showArt`, `art` (an
  * illustration from `@/components/art`) or else the `icon` in a quiet circle is drawn above the line.
  */
-export function EmptyState({ icon, art, showArt, title, message, action }: {
-  icon?: IconName; art?: ReactNode; showArt?: boolean; title: string; message?: string; action?: ReactNode;
+export function EmptyState({ icon, art, showArt, compact, title, message, action }: {
+  icon?: IconName; art?: ReactNode; showArt?: boolean; compact?: boolean; title: string; message?: string; action?: ReactNode;
 }) {
   const { colors } = useTheme();
-  const decoration = !showArt ? null : art ? (
+  const decoration = !showArt && !compact ? null : art ? (
     <View style={styles.emptyArt}>{art}</View>
   ) : icon ? (
     <View style={[styles.emptyIcon, { backgroundColor: colors.surfaceMuted }]}>
@@ -461,7 +476,7 @@ export function EmptyState({ icon, art, showArt, title, message, action }: {
     </View>
   ) : null;
   return (
-    <View style={[styles.empty, decoration && art ? styles.emptyWithArt : null]}>
+    <View style={[styles.empty, compact && styles.emptyCompact, decoration && art ? styles.emptyWithArt : null]}>
       {decoration}
       <Txt variant="body" tone="muted" style={{ textAlign: 'center' }}>{title}</Txt>
       {message ? <Txt variant="small" tone="faint" style={{ textAlign: 'center' }}>{message}</Txt> : null}
@@ -478,6 +493,8 @@ export function Loading() {
 /** A single-choice strip. The selected label sits on a raised surface, so it stays distinct in monochrome. */
 type SegmentProps<T extends string> = {
   value: T; options: readonly { value: T; label: string; icon?: IconName }[]; onChange: (value: T) => void;
+  /** Equal rows and columns, with room for the tallest label at either weight. */
+  grid?: { columns: number; minHeight: number };
 };
 
 export function Segmented<T extends string>({ fitLabels, ...props }: SegmentProps<T> & {
@@ -501,25 +518,29 @@ function FittedSegments<T extends string>(props: SegmentProps<T>) {
   );
 }
 
-function SegmentStrip<T extends string>({ value, options, onChange, onItemLayout, wrap = false, tall = false }: SegmentProps<T> & {
+function SegmentStrip<T extends string>({ value, options, onChange, grid, onItemLayout, wrap = false, tall = false }: SegmentProps<T> & {
   wrap?: boolean;
   tall?: boolean;
   onItemLayout?: ReturnType<typeof useChoiceRail>['onItemLayout'];
 }) {
   const { colors } = useTheme();
+  const cells = options.map((option, index) => (
+    <SegmentOption
+      key={option.value} label={option.label} icon={option.icon} active={option.value === value} natural={!!onItemLayout || wrap} tall={tall}
+      gridHeight={grid?.minHeight} onLayout={onItemLayout && (event => onItemLayout(index, event))} onPress={() => onChange(option.value)} />
+  ));
   return (
-    <View style={[styles.segmented, onItemLayout && styles.fittedStrip, wrap && styles.wrappedStrip, { backgroundColor: colors.surfaceMuted }]} accessibilityRole="tablist">
-      {options.map((option, index) => (
-        <SegmentOption
-          key={option.value} label={option.label} icon={option.icon} active={option.value === value} natural={!!onItemLayout || wrap} tall={tall}
-          onLayout={onItemLayout && (event => onItemLayout(index, event))} onPress={() => onChange(option.value)} />
-      ))}
+    <View style={[styles.segmented, onItemLayout && styles.fittedStrip, wrap && styles.wrappedStrip,
+      grid && styles.segmentGrid, { backgroundColor: colors.surfaceMuted }]} accessibilityRole="tablist">
+      {grid ? Array.from({ length: Math.ceil(cells.length / grid.columns) }, (_, row) => (
+        <View key={row} style={styles.segmentRow}>{cells.slice(row * grid.columns, (row + 1) * grid.columns)}</View>
+      )) : cells}
     </View>
   );
 }
 
-function SegmentOption({ label, icon, active, natural, tall, onLayout, onPress }: {
-  label: string; icon?: IconName; active: boolean; natural: boolean; tall: boolean; onLayout?: PressableProps['onLayout']; onPress: () => void;
+function SegmentOption({ label, icon, active, natural, tall, gridHeight, onLayout, onPress }: {
+  label: string; icon?: IconName; active: boolean; natural: boolean; tall: boolean; gridHeight?: number; onLayout?: PressableProps['onLayout']; onPress: () => void;
 }) {
   const { colors } = useTheme();
   const { reduced } = useMotion();
@@ -533,12 +554,14 @@ function SegmentOption({ label, icon, active, natural, tall, onLayout, onPress }
         onPress();
       }}
       style={({ pressed }) => [styles.segment, natural ? styles.fittedSegment : styles.equalSegment, tall && styles.tallSegment,
+        gridHeight !== undefined && { minHeight: gridHeight, paddingHorizontal: space.md / 2 },
         pressed && !active && { opacity: 0.6 }]}>
       <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.segmentFill,
         { backgroundColor: colors.surface, borderColor: colors.border }, highlight]} />
       {icon ? <Icon name={icon} size={15} color={active ? colors.accentText : colors.textMuted} /> : null}
-      <Txt variant="smallStrong" tone={active ? 'accent' : 'muted'} numberOfLines={1}
-        adjustsFontSizeToFit={!natural} style={{ flexShrink: natural ? 0 : 1, fontWeight: active ? '700' : '500' }}>{label}</Txt>
+      <Txt variant="smallStrong" tone={active ? 'accent' : 'muted'} numberOfLines={gridHeight ? undefined : 1}
+        adjustsFontSizeToFit={!natural && !gridHeight} style={{ flexShrink: natural ? 0 : 1, fontWeight: active ? '700' : '500',
+          textAlign: gridHeight ? 'center' : undefined }}>{label}</Txt>
     </Pressable>
   );
 }
@@ -873,6 +896,7 @@ const styles = StyleSheet.create({
     minHeight: 48, borderRadius: radius.pill, paddingHorizontal: space.xl, flexDirection: 'row', alignItems: 'center',
     justifyContent: 'center', gap: space.sm,
   },
+  buttonPair: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   chip: {
     flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 12, minHeight: 34, borderRadius: radius.pill, borderWidth: 1,
   },
@@ -897,11 +921,14 @@ const styles = StyleSheet.create({
   skeletonTitle: { height: 15, borderRadius: 6 },
   skeletonMeta: { height: 11, borderRadius: 5 },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: space.sm, padding: space.xxl, minHeight: 240 },
+  emptyCompact: { flex: 0, minHeight: 0, padding: 0 },
   emptyWithArt: { paddingVertical: space.xl },
   emptyArt: { marginBottom: space.xs },
   emptyIcon: { width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center', marginBottom: space.sm },
   emptyAction: { marginTop: space.sm },
   segmented: { flexDirection: 'row', borderRadius: radius.lg, padding: 3, gap: 2 },
+  segmentGrid: { flexDirection: 'column' },
+  segmentRow: { flexDirection: 'row', gap: 2 },
   segment: {
     minWidth: 0, minHeight: 38, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5,
   },

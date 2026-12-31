@@ -40,9 +40,9 @@ test('v2 uses standard CRC-32 and survives 1-byte reads through UTF-8, header, b
   assert.deepEqual(await decode(sample, 1), fixture);
 });
 
-test('v2 round-trips all five remembered diary sections and omits unknown ones', async () => {
+test('v2 round-trips all six notebooks and the legacy box value and omits unknown ones', async () => {
   const key = 'dayframe-diary-section';
-  for (const value of ['thought', 'mistake', 'insight', 'rewrite', 'bucket', 'invalid']) {
+  for (const value of ['thought', 'rewrite', 'mistake', 'insight', 'bucket', 'note', 'box', 'invalid']) {
     const file = buildBackup(fixture.server, { [key]: value }, fixture.app, now);
     const restored = await decode(Buffer.concat([...encodeBackup(file)]));
     assert.deepEqual(mergeDevice({}, restored.device), value === 'invalid' ? {} : { [key]: value });

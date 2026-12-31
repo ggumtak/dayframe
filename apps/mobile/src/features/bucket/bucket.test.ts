@@ -5,7 +5,65 @@ import { test } from 'node:test';
 import { isDeviceStoreKey } from '../backup/format.ts';
 import { diaryKey, recordKeys } from '../sync/records.ts';
 
+import { createBucketDraft } from './draft.ts';
 import { bucketDiskKey, bucketKey, bucketRecord } from './state.ts';
+
+test('a new wish and rename survive leaving the notebook without being submitted', async () => {
+  const writing = createBucketDraft('A');
+  const wish = { id: '1', title: '기차 여행', alternatives: ['밤 기차'], done: false };
+  assert.equal(writing.pending(), false);
+  writing.type('  여름 산책  ');
+  const off = writing.subscribe(() => {});
+  writing.edit(wish, wish.alternatives[0]);
+  writing.type('겨울 기차 여행');
+  off();
+  assert.equal(writing.pending(), true);
+  assert.deepEqual(createBucketDraft('B').read(), { draft: '' });
+  assert.deepEqual(writing.read(), { draft: '  여름 산책  ', rename: { wish, title: '겨울 기차 여행' } });
+  await assert.rejects(writing.save(async () => { throw new Error('stale'); }));
+  assert.equal(writing.read().rename?.wish, wish);
+  assert.equal(writing.read().rename?.title, '겨울 기차 여행');
+  writing.cancel();
+  assert.deepEqual(writing.read(), { draft: '  여름 산책  ' });
+  writing.edit(wish, '봄 기차 여행');
+  assert.equal(await writing.save(async (text, original) => {
+    assert.equal(original, wish);
+    assert.equal(text, '봄 기차 여행');
+  }), true);
+  assert.deepEqual(writing.read(), { draft: '  여름 산책  ' });
+  assert.equal(await writing.save(async (text, original) => {
+    assert.equal(original, undefined);
+    assert.equal(text, '  여름 산책  ');
+  }), true);
+  assert.equal(writing.pending(), false);
+  assert.deepEqual(writing.read(), { draft: '' });
+});
+
+test('a late save can neither submit twice nor erase later input, even when the text matches', async () => {
+  const writing = createBucketDraft('A');
+  for (const rename of [false, true]) {
+    if (rename) writing.edit({ id: '1', title: '바다', done: false }, '바다');
+    writing.type('가는 길');
+    const gate = Promise.withResolvers<void>();
+    const save = writing.save(() => gate.promise);
+    writing.type('가는 길에');
+    writing.type('가는 길');
+    assert.equal(await writing.save(async () => assert.fail('duplicate')), false);
+    gate.resolve();
+    assert.equal(await save, false);
+    assert.equal(writing.pending(), true);
+    assert.equal(rename ? writing.read().rename?.title : writing.read().draft, '가는 길');
+  }
+  writing.type('');
+  assert.equal(await writing.save(async () => assert.fail('blank rename')), false);
+  assert.equal(writing.read().draft, '가는 길');
+  writing.cancel();
+  writing.type('');
+  writing.edit({ id: '1', title: '바다', done: false }, '바다');
+  assert.equal(writing.pending(), true);
+  writing.cancel();
+  assert.equal(writing.pending(), false);
+});
 
 type Storage = typeof import('../sync/storage.ts');
 type Exchange = Parameters<Storage['exchangeRecords']>[1];
@@ -90,6 +148,19 @@ test('버킷리스트 계정 저장', async (t) => {
     await assert.rejects(list.rename('2', '이전 내용 덮어쓰기', stale));
     await assert.rejects(list.remove('2', stale));
     assert.equal((await list.read())[0].title, '바다 수영');
+  });
+
+  await t.test('resuming a rename keeps the original version and cannot replace a newer title', async () => {
+    const phone = await device('draft');
+    await phone.list.add('walk', '기차 여행');
+    const writing = createBucketDraft('A');
+    const [original] = await phone.list.snapshot();
+    writing.edit(original, original.title);
+    writing.type('겨울 기차 여행');
+    await phone.list.rename('walk', '여름 기차 여행');
+    await assert.rejects(writing.save((title, wish) => phone.list.rename(wish!.id, title, wish)), phone.StaleWishError);
+    assert.equal(writing.read().rename?.title, '겨울 기차 여행');
+    assert.deepEqual(await phone.list.snapshot(), [{ ...original, title: '여름 기차 여행' }]);
   });
 
   await t.test('드래그는 최신 항목의 순서만 바꾸고 삭제된 항목을 되살리지 않는다', async () => {

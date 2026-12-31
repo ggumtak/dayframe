@@ -106,7 +106,7 @@ const add = [
   { name: 'ac-ways', steps: [open, type(TYPED), more, ways, { wait: 300 }, { snap: 'open' }, ...run(page => there(page, '체크리스트', '템플릿', 'AI로 정리', '깨달음으로 남기기')),
     click('체크리스트'), { expectText: '+ 항목' }] },
   { name: 'ac-template', steps: [open, more, ways, click('템플릿'), { wait: 600 }, { expectText: '체크리스트 템플릿' }] },
-  { name: 'ac-insight', steps: [open, type('천천히 해도 된다'), more, ways, click('깨달음으로 남기기'), { wait: 400 }, { expectText: '깨달음으로 남겼어요. 기록 → 노트함 → 깨달음에서 볼 수 있어요.' }] },
+  { name: 'ac-insight', steps: [open, type('천천히 해도 된다'), more, ways, click('깨달음으로 남기기'), { wait: 400 }, { expectText: '깨달음으로 남겼어요. 기록 → 깨달음에서 볼 수 있어요.' }] },
   { name: 'ac-set', steps: [open, type('보고서'), more, { measure: page => page.getByRole('radio', { name: '간단 체크' }).click() }, click('메모 입력'),
     { wait: 200 }, type('첫 장만', '메모'), more, click('메모 입력'), more, click('태그'), { wait: 200 }, { snap: 'tags' }, click('전화'), more, click('먼저 끝낼 일'), { wait: 300 }, { snap: 'after' }, more,
     { measure: page => page.getByRole('switch', { name: '연속 추가' }).click() }, more, { wait: 300 },

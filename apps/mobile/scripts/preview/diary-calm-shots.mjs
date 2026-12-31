@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { Temporal } from '@js-temporal/polyfill';
 
 import { MORNING, TIME_ZONE, USER_ID } from './fixtures.mjs';
+import { choose, notebook, notebooks, writingDay } from './notebooks.mjs';
 import { largeText, releases, rpc } from './record-preview.mjs';
 
 const today = Temporal.Now.plainDateISO(TIME_ZONE);
@@ -47,7 +48,7 @@ const start = page => page.locator('[aria-label^="현재 시간 "]').filter({ vi
 
 /** What can be pressed on the page (without the tab bar), and text that is cut or sticks out. */
 const look = page => page.evaluate(() => {
-  const bar = el => (el.closest('[role=tablist]')?.querySelectorAll('[role=tab]').length ?? 0) >= 5;
+  const bar = el => el.closest('[role=tablist]')?.querySelector('[role=tab][aria-label="할 일"]');
   const shown = el => {
     const r = el.getBoundingClientRect();
     if (r.width < 6 || r.height < 6 || bar(el) || el.closest('[aria-hidden=true]')) return false;
@@ -61,20 +62,21 @@ const look = page => page.evaluate(() => {
   for (let n = walk.nextNode(); n; n = walk.nextNode()) {
     const el = n.parentElement;
     if (!n.nodeValue.trim() || /feather/i.test(getComputedStyle(el).fontFamily) || !shown(el)) continue;
-    // The strip of notebooks scrolls sideways with doubled text.
-    if (el.closest('[role=tablist]')) continue;
     const r = el.getBoundingClientRect();
     if (r.right > innerWidth + 1 || r.left < -1 || (el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).display !== 'inline')) cut.push(n.nodeValue.trim());
   }
   return { presses, cut };
 });
-/** At most `most` controls besides the four tabs of 기록 and the days of 최근 7일, none smaller than 40 dp high, nothing cut. */
-const calm = (most, tabs = 4) => check(async page => {
+/** Count the new search separately so the previous limits on other controls still hold. */
+const calm = (most, section = 'thought') => check(async page => {
+  await notebook(section).measure(page);
   const { presses, cut } = await look(page);
-  const own = presses.filter(({ name }) => !['관찰일기', '우정잉 일기', '실수노트', '노트함'].includes(name) && !/^\d+월 \d+일, /.test(name));
+  const labels = Object.values(notebooks);
+  const own = presses.filter(({ name }) => !labels.includes(name) && !/^\d+월 \d+일, /.test(name));
   console.log(own.length + ' controls: ' + own.map(p => p.name).join(' | '));
-  assert.equal(presses.filter(({ name }) => ['관찰일기', '우정잉 일기', '실수노트', '노트함'].includes(name)).length, tabs);
-  assert.ok(own.length <= most, own.length + ' controls, ' + most + ' allowed');
+  assert.deepEqual(presses.filter(p => labels.includes(p.name)).map(p => p.name), labels);
+  assert.equal(own.filter(p => p.name === '모든 기록 검색').length, 1);
+  assert.ok(own.length - 1 <= most, own.length + ' controls including search');
   assert.deepEqual(own.filter(p => p.h < 39.5 && !/일기 수정$/.test(p.name)), [], 'small touch targets');
   assert.equal(cut.join(' | '), '', 'cut: ' + cut.join(' | '));
 });
@@ -107,6 +109,43 @@ const feed = (page, line = null) => page.evaluate(el => {
 const LONG = Array.from({ length: 200 }, (_, i) => `${i + 1}번째 줄`).join('\n');
 const menu = name => [tap('더 보기'), tap(name)];
 
+// The web Keyboard never fires events. Shrink the available screen in the same frame as the Android event.
+const softwareKeyboard = `(() => {
+  let define, visible = false;
+  const events = { keyboardDidShow: new Set(), keyboardDidHide: new Set() };
+  const wrap = (factory, id, deps) => define(function (...args) {
+    factory.apply(this, args);
+    const keyboard = args[4].exports?.default;
+    if (!keyboard?.dismiss || !keyboard.isVisible || !keyboard.addListener) return;
+    keyboard.isVisible = () => visible;
+    keyboard.addListener = (event, handler) => {
+      events[event]?.add(handler);
+      return { remove() { events[event]?.delete(handler); } };
+    };
+  }, id, deps);
+  Object.defineProperty(window, '__d', { configurable: true, get: () => define && wrap, set: value => { define = value; } });
+  window.previewKeyboard = show => {
+    visible = show;
+    // Allow 300 dp for the keyboard and 24 for the status bar. Web keeps its bottom tabs in the layout.
+    const height = innerHeight - 300 - 24 + 58;
+    document.getElementById('root').style.maxHeight = show ? height + 'px' : '';
+    for (const handler of events[show ? 'keyboardDidShow' : 'keyboardDidHide']) handler({ endCoordinates: { height: 300, screenY: height } });
+  };
+})();`;
+
+const fourLines = async field => {
+  const lines = await field.evaluate(el => {
+    const r = el.getBoundingClientRect(), style = getComputedStyle(el);
+    let clip = el.parentElement;
+    while (!/auto|scroll/.test(getComputedStyle(clip).overflowY)) clip = clip.parentElement;
+    const frame = clip.getBoundingClientRect();
+    const top = r.y + parseFloat(style.paddingTop) + parseFloat(style.borderTopWidth);
+    const bottom = r.bottom - parseFloat(style.paddingBottom) - parseFloat(style.borderBottomWidth);
+    return (Math.min(bottom, frame.bottom) - Math.max(top, frame.y)) / parseFloat(style.lineHeight);
+  });
+  assert.ok(lines >= 4, 'only ' + lines + ' lines in view');
+};
+
 const tab = async (page, name) => { await page.getByRole('tab', { name, exact: true }).filter({ visible: true }).last().click({ timeout: 4000 }); await rest(700); };
 /** 관찰일기 is the page, and is the one that opens next time. */
 const home = async page => {
@@ -125,6 +164,39 @@ export default [
     for (const label of [...GONE, DOWN, 'AI랑 읽기', '일기 검색']) await gone(page, label);
     same(await count(page).count(), 0);
   })] })),
+  { ...base, name: 'diary-software-keyboard', ...size(360, 640), initScript: base.initScript + softwareKeyboard,
+    steps: [notebook('thought', 3), check(async page => {
+      const text = '하나\n둘\n셋\n넷';
+      await body(page).fill(text);
+      await page.keyboard.press('Control+Home');
+      await rest(400);
+      const top = (await body(page).boundingBox()).y;
+      await body(page).evaluate(el => { window.__editor = el; window.previewKeyboard(true); });
+      await rest(500);
+      same(await page.getByRole('tab', { name: '관찰일기', exact: true }).count(), 0);
+      await fourLines(body(page));
+      await keysFit(page);
+      await page.evaluate(() => window.previewKeyboard(false));
+      await rest(500);
+      assert.ok(await body(page).evaluate(el => el === window.__editor && el === document.activeElement && el.selectionStart === 0));
+      same(await body(page).inputValue(), text);
+      same((await body(page).boundingBox()).y, top);
+    }), notebook('thought', 3)] },
+  ...[['rewrite', '솔직한 마음'], ['mistake', '실수 입력'], ['insight', '깨달음 입력']].map(([section, label]) => ({
+    ...base, ...size(360, 640), now: writingDay, name: 'diary-software-keyboard-' + section,
+    path: '/diary?section=' + section, initScript: base.initScript + softwareKeyboard, storage: storage([]),
+    steps: [notebook(section), check(async page => {
+      const field = visible(page, label).last(), text = '하나\n둘\n셋\n넷';
+      await field.fill(text);
+      await field.evaluate(el => { window.__editor = el; window.previewKeyboard(true); });
+      await rest(500);
+      await fourLines(field);
+      await page.evaluate(() => window.previewKeyboard(false));
+      await rest(500);
+      assert.ok(await field.evaluate(el => el === window.__editor));
+      same(await field.inputValue(), text);
+    }), notebook(section)],
+  })),
   // The keys come with the cursor and go with it. The editor stays the same one, with its words, its cursor and its undo.
   { ...base, name: 'diary-writing', steps: [check(async page => {
     const rests = await barHeight(page), top = (await body(page).boundingBox()).y;
@@ -355,32 +427,36 @@ export default [
   { ...base, name: 'diary-to-prompt', steps: [...menu('AI 주제 받기'), see('AI 연결 키가 필요해요.')] },
   { ...base, name: 'diary-to-review', steps: [tap('하루 돌아보기'), { wait: 400 }] },
   // 우정잉 일기: the day, what to write, the last 7 days. Search, the reminder and 설정 are in ⋯.
-  { ...rewrite, name: 'rewrite-rest', steps: [calm(8), check(async page => { await gone(page, '우정잉 일기 검색'); })] },
-  { ...rewrite, ...size(320, 700), initScript: base.initScript + largeText, name: 'rewrite-rest-320-large', steps: [calm(8)] },
+  { ...rewrite, name: 'rewrite-rest', steps: [calm(8, 'rewrite'), check(async page => { await gone(page, '우정잉 일기 검색'); })] },
+  { ...rewrite, ...size(320, 700), initScript: base.initScript + largeText, name: 'rewrite-rest-320-large', steps: [calm(8, 'rewrite')] },
   { ...rewrite, ...size(320, 780), name: 'rewrite-week-320', steps: [check(async page => {
     await page.getByText(/^최근 7일/).last().scrollIntoViewIfNeeded();
     const boxes = await Promise.all((await page.getByLabel(/^\d+월 \d+일, (우정잉|작성|기록)/).filter({ visible: true }).all()).map(day => day.boundingBox()));
     same(boxes.length, 7);
     assert.ok(boxes.every(b => b.width >= 43.9 && b.height >= 44 && b.x >= 0 && b.x + b.width <= 320), JSON.stringify(boxes.map(b => [b.x, b.width])));
   })] },
-  { ...rewrite, ...size(1280, 800), name: 'rewrite-rest-tablet', steps: [calm(8)] },
+  { ...rewrite, ...size(1280, 800), name: 'rewrite-rest-tablet', steps: [calm(8, 'rewrite')] },
   { ...rewrite, name: 'rewrite-typed', steps: [{ fill: { label: '솔직한 마음', value: '말이 꼬여서 속상하다.' } }, tap('더 보기'), snap('menu'), { press: 'Escape' }, { wait: 500 },
     check(async page => { same(await visible(page, '솔직한 마음').last().inputValue(), '말이 꼬여서 속상하다.'); }), tap('전날'), snap('yesterday'), tap('오늘'),
     check(async page => { same(await visible(page, '솔직한 마음').last().inputValue(), '말이 꼬여서 속상하다.'); })] },
   { ...rewrite, name: 'rewrite-to-search', steps: [...menu('우정잉 일기 검색'), { wait: 400 }] },
+  { ...rewrite, name: 'diary-date-to-rewrite', path: `/diary?section=thought&date=${back(1)}&at=1`,
+    steps: [notebook('thought'), choose('rewrite'), notebook('rewrite'), see(past[0][2]), { rejectText: past[0][1] }] },
   // 기록 once more in the tab bar: from any other notebook to 관찰일기, opened by a link or not. From another tab it stays where it was.
-  ...['rewrite', 'mistake', 'box', 'insight', 'bucket', 'note'].flatMap(section => [['', { path: '/diary' }], ['-link', { path: '/diary?section=' + section + '&at=1' }]]
+  ...['rewrite', 'mistake', 'insight', 'bucket', 'note'].flatMap(section => [['', { path: '/diary' }], ['-link', { path: '/diary?section=' + section + '&at=1' }]]
     .map(([name, more]) => ({ ...base, ...more, storage: { ...storage(), 'dayframe-diary-section': name ? 'thought' : section }, name: 'diary-again-' + section + name, steps: [{ wait: 500 }, check(async page => {
+      await notebook(section).measure(page);
       same(await body(page).count(), 0);
       await tab(page, '할 일');
       await tab(page, '기록');
+      await notebook(section).measure(page);
       same(await body(page).count(), 0);
       await tab(page, '기록');
       await home(page);
     })] }))),
   // Words that were being written are there when the notebook is opened again.
   ...[['rewrite', '우정잉 일기', '솔직한 마음'], ['mistake', '실수노트', '실수 입력']].map(([section, name, label]) => ({ ...base, path: '/diary', name: 'diary-again-typed-' + section,
-    storage: { ...storage(), 'dayframe-diary-section': section }, steps: [{ wait: 500 }, check(async page => {
+    now: writingDay, storage: { ...storage(), 'dayframe-diary-section': section }, steps: [{ wait: 500 }, check(async page => {
       await visible(page, label).last().click();
       await page.keyboard.type('쓰다 만 글');
       await tab(page, '기록');

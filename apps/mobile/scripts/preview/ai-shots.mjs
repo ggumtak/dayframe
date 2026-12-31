@@ -5,6 +5,7 @@
 // api.anthropic.com are answered by mock-anthropic.mjs; nothing reaches Anthropic.
 
 import { ids, MORNING, USER_ID } from './fixtures.mjs';
+import { notebook } from './notebooks.mjs';
 import { releases, rpc } from './record-preview.mjs';
 
 export const KEY = 'sk-ant-api03-preview' + 'x'.repeat(60) + 'abcd';
@@ -182,8 +183,23 @@ export default [
   { name: 'ai-hub-no-key', path: '/assistant' },
   { name: 'ai-from-focus', path: '/focus', steps: [{ click: { label: 'AI 비서 에일리 열기' } }, ...saveKey()] },
   { name: 'ai-find-screen', path: '/assistant', steps: [
-    { click: { label: '화면 찾기' } }, { fill: { label: '기능 또는 설정 검색', value: '알림' } },
+    tap('화면 찾기'), { fill: { label: '기능 또는 설정 검색', value: '노트함' } }, { expectText: '일치하는 기능이 없어요.' },
+    { fill: { label: '기능 또는 설정 검색', value: '알림' } },
   ] },
+  ...[
+    ['insight', '깨달음'], ['bucket', '버킷리스트'], ['note', '자유노트'],
+    ['search', '모든 기록 검색', '/records-search'], ['capture', '깨달음 적기', '/resolution/capture'],
+  ].map(([id, title, path]) => ({
+    name: 'ai-find-' + id, path: '/assistant', steps: [
+      tap('화면 찾기'), { fill: { label: '기능 또는 설정 검색', value: title } },
+      { measure: async page => {
+        const row = page.getByRole('button', { name: title + ' 화면 열기', exact: true });
+        await row.getByText('기록 → ' + (id === 'capture' ? '깨달음' : title), { exact: true }).waitFor({ timeout: 3000 });
+        await row.click();
+      } },
+      path ? { measure: page => page.waitForFunction(to => location.pathname === to, path, { timeout: 4000 }) } : notebook(id),
+    ],
+  })),
   { name: 'ai-change-tabs', path: '/', steps: [
     { click: { label: 'AI 비서 에일리 열기' } }, ...saveKey(),
     { fill: { label: '무엇을 도와드릴까요?', value: '집중 탭을 두 번째로 옮기고 설정 열어 줘' } },
