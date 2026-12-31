@@ -409,39 +409,22 @@ export function formatCurrentHHMM(instant: Temporal.Instant, timeZone: string): 
   return `${String(zdt.hour).padStart(2, '0')}:${String(zdt.minute).padStart(2, '0')}`;
 }
 
-export type DiaryQuickInsertKind = 'arrow' | 'nextLineArrow' | 'bullet' | 'timestamp';
-
 /**
- * Inserts a one-tap writing token (`->`, newline `->`, `- ` bullet, or `HH:MM` moment timestamp) at the exact
- * cursor/selection range while keeping spacing clean and honoring `MAX_DIARY_CHARS`.
+ * Inserts the time as a line of its own at the cursor or over what is selected, with an empty line before it, up to
+ * `MAX_DIARY_CHARS`.
  */
-export function applyDiaryQuickInsert(
+export function insertDiaryTime(
   text: string,
   selection: { start: number; end: number },
-  kind: DiaryQuickInsertKind,
-  hhmm = '00:00',
+  hhmm: string,
 ): { text: string; cursor: number } {
   const start = Math.max(0, Math.min(text.length, selection.start));
   const end = Math.max(start, Math.min(text.length, selection.end));
   const before = text.slice(0, start);
   const after = text.slice(end);
 
-  let snippet: string;
-  if (kind === 'arrow') {
-    const needsLeadingSpace = before.length > 0 && !/\s$/.test(before);
-    snippet = needsLeadingSpace ? ' -> ' : '-> ';
-  } else if (kind === 'nextLineArrow') {
-    const atLineStart = before.length === 0 || before.endsWith('\n');
-    snippet = atLineStart ? '-> ' : '\n-> ';
-  } else if (kind === 'bullet') {
-    const atLineStart = before.length === 0 || before.endsWith('\n');
-    snippet = atLineStart ? '- ' : '\n- ';
-  } else {
-    const stamp = `${hhmm}\n`;
-    if (before.length === 0 || before.endsWith('\n\n')) snippet = stamp;
-    else if (before.endsWith('\n')) snippet = `\n${stamp}`;
-    else snippet = `\n\n${stamp}`;
-  }
+  const gap = before.length === 0 || before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n';
+  const snippet = `${gap}${hhmm}\n`;
 
   const remaining = Math.max(0, MAX_DIARY_CHARS - (before.length + after.length));
   const fitted = snippet.slice(0, remaining);

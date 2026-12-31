@@ -139,7 +139,6 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
       { keys: ['[', ']', 'Ctrl+[', 'Ctrl+]'], label: '보기 전환', detail: VIEW_LABELS },
       { keys: ['D'], label: '날짜 선택' },
       { keys: ['T'], label: '오늘·이번 주로 돌아가기' },
-      { keys: ['Ctrl+1'], label: '관찰일기에 화살표 넣기' },
       { keys: ['Ctrl+2'], label: '관찰일기에 현재 시간 넣기' },
     ],
   },

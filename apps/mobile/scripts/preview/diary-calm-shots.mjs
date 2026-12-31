@@ -40,8 +40,9 @@ const body = page => visible(page, '관찰일기 본문').last();
 /** One line each, since the run prints only the first one. */
 const same = (is, should) => assert.equal(is, should, JSON.stringify(is) + ' instead of ' + JSON.stringify(should));
 const matches = (is, should) => assert.match(is, should, JSON.stringify(is) + ' is not ' + should);
-const START = '현재 시간 10:00 넣기';
-const KEYS = [START, '화살표 넣기', '다음 줄 화살표 넣기', '목록 기호 넣기'];
+const DOWN = '키보드 내리기';
+/** Keys the bar no longer has: only the time and 내리기 come with the cursor. */
+const GONE = ['화살표 넣기', '다음 줄 화살표 넣기', '목록 기호 넣기'];
 const start = page => page.locator('[aria-label^="현재 시간 "]').filter({ visible: true });
 
 /** What can be pressed on the page (without the tab bar), and text that is cut or sticks out. */
@@ -84,13 +85,13 @@ const barHeight = page => page.evaluate(() => {
   return el.getBoundingClientRect().height;
 });
 /** The writing keys are on one line, equally high, inside the page. */
-const keysFit = async (page, scrolls = false) => {
-  const boxes = await Promise.all([...KEYS.slice(1), '키보드 내리기'].map(label => visible(page, label).last().boundingBox()));
-  boxes.push(await start(page).last().boundingBox());
+const keysFit = async page => {
+  for (const label of GONE) await gone(page, label);
+  const boxes = [await visible(page, DOWN).last().boundingBox(), await start(page).last().boundingBox()];
   assert.equal(new Set(boxes.map(b => Math.round(b.y))).size, 1, 'keys on two lines');
   assert.equal(new Set(boxes.map(b => Math.round(b.height))).size, 1, 'keys of different heights');
   assert.ok(boxes.every(b => b.height >= 44 && b.width >= 43.5), 'a key is under 44 dp');
-  if (!scrolls) for (const b of boxes) assert.ok(b.x >= 0 && b.x + b.width <= page.viewportSize().width, 'a key is cut off');
+  for (const b of boxes) assert.ok(b.x >= 0 && b.x + b.width <= page.viewportSize().width, 'a key is cut off');
 };
 const count = page => page.locator('[aria-label^="글자 수 "]').filter({ visible: true });
 const counts = async (page, text) => same(await count(page).getAttribute('aria-label'), `글자 수 ${text.length}자`);
@@ -121,8 +122,7 @@ const rests = [
 
 export default [
   ...rests.map(([name, more, most]) => ({ ...base, ...more, name: 'diary-rest' + name, steps: [calm(most), check(async page => {
-    for (const label of KEYS.slice(1)) await gone(page, label);
-    for (const label of ['키보드 내리기', 'AI랑 읽기', '일기 검색']) await gone(page, label);
+    for (const label of [...GONE, DOWN, 'AI랑 읽기', '일기 검색']) await gone(page, label);
     same(await count(page).count(), 0);
   })] })),
   // The keys come with the cursor and go with it. The editor stays the same one, with its words, its cursor and its undo.
@@ -141,33 +141,31 @@ export default [
     await counts(page, WRITTEN + '\n\n10:00\n차를 마셨다');
     // Typed as whole words, without a key going up, which is when a browser tells where the cursor is.
     await page.keyboard.press('End');
-    for (const label of KEYS.slice(1)) {
-      await visible(page, label).click();
-      await rest(350);
-      assert.ok(await body(page).evaluate(el => el === document.activeElement), label + ' took the cursor');
-    }
+    await start(page).click();
+    await rest(350);
+    assert.ok(await body(page).evaluate(el => el === document.activeElement), 'the time took the cursor');
     await page.keyboard.type('쉬는 날');
-    matches(await body(page).inputValue(), /\n10:00\n차를 마셨다 -> \n-> \n- 쉬는 날$/);
+    matches(await body(page).inputValue(), /\n10:00\n차를 마셨다\n\n10:00\n쉬는 날$/);
     await page.keyboard.press('Control+z');
     assert.doesNotMatch(await body(page).inputValue(), /쉬는 날$/);
     await page.keyboard.press('Control+y');
   }), snap('keys'), check(async page => {
     await press(page, '키보드 내리기');
-    await gone(page, '목록 기호 넣기');
+    await gone(page, DOWN);
     assert.ok(await body(page).evaluate(el => el === window.__editor), 'the editor was replaced');
     assert.match(await page.evaluate(([k, d]) => JSON.parse(localStorage.getItem(k))[d].content, [entries, back(0)]), /쉬는 날/);
   })] },
   { ...base, ...size(320, 700), initScript: base.initScript + largeText, name: 'diary-writing-320-large', steps: [check(async page => {
     await body(page).click();
     await rest(500);
-    await keysFit(page, true);
+    await keysFit(page);
   }), calm(12)] },
   { ...base, name: 'diary-writing-old-day', steps: [check(async page => {
     // Straight from one day into another: the keys do not blink away.
     await body(page).click();
     await rest(400);
     await page.evaluate(() => { window.__gone = 0; new MutationObserver(() => {
-      if (!document.querySelector('[aria-label="목록 기호 넣기"]')) window.__gone++;
+      if (!document.querySelector('[aria-label="키보드 내리기"]')) window.__gone++;
     }).observe(document.body, { childList: true, subtree: true }); });
     const old = page.getByLabel(/^어제 .* 일기 본문$/);
     await old.scrollIntoViewIfNeeded();
@@ -176,9 +174,9 @@ export default [
     await rest(500);
     assert.equal(await page.evaluate(() => window.__gone), 0);
     await keysFit(page);
-    await visible(page, '목록 기호 넣기').click();
+    await start(page).click();
     await rest(400);
-    matches(await old.inputValue(), /\n- $/);
+    matches(await old.inputValue(), /\n\n10:00\n$/);
     assert.equal(await body(page).inputValue(), WRITTEN);
   })] },
   // Two empty days or more are one line. It opens them all, and a day somebody was in is never taken away again.
