@@ -7,7 +7,7 @@ import { isDeviceStoreKey } from '../backup/format.ts';
 import {
   addMistakeEntry,
   appendWrittenPlans,
-  applyDiaryQuickInsert,
+  insertDiaryTime,
   applyOrganizedWeek,
   buildChronologicalDiaryDates,
   diaryDayInView,
@@ -170,27 +170,17 @@ test('thought diary sorting, searching, calendar dots, recent themes and deletio
   assert.equal(formatDiaryDividerDate(Temporal.PlainDate.from('2025-12-31'), nov29), '2025년 12월 31일 (수)');
   assert.equal(formatCurrentHHMM(Temporal.Instant.from('2026-11-29T14:35:00Z'), 'Asia/Seoul'), '23:35');
 
-  // Quick-insert tokens preserve cursor position and clean spacing for free-form cause-chain writing.
+  // The time is a line of its own, and the cursor stands on the line after it.
   assert.deepEqual(
-    applyDiaryQuickInsert('발가락 찧음', { start: 6, end: 6 }, 'arrow'),
-    { text: '발가락 찧음 -> ', cursor: 10 },
-  );
-  assert.deepEqual(
-    applyDiaryQuickInsert('발가락 찧음 ', { start: 7, end: 7 }, 'arrow'),
-    { text: '발가락 찧음 -> ', cursor: 10 },
-  );
-  assert.deepEqual(
-    applyDiaryQuickInsert('결과: 늦게 잠', { start: 8, end: 8 }, 'nextLineArrow'),
-    { text: '결과: 늦게 잠\n-> ', cursor: 12 },
-  );
-  assert.deepEqual(
-    applyDiaryQuickInsert('', { start: 0, end: 0 }, 'timestamp', '23:35'),
+    insertDiaryTime('', { start: 0, end: 0 }, '23:35'),
     { text: '23:35\n', cursor: 6 },
   );
   assert.deepEqual(
-    applyDiaryQuickInsert('아침 메모', { start: 5, end: 5 }, 'timestamp', '23:35'),
+    insertDiaryTime('아침 메모', { start: 5, end: 5 }, '23:35'),
     { text: '아침 메모\n\n23:35\n', cursor: 13 },
   );
+  assert.equal(insertDiaryTime('아침 메모\n', { start: 6, end: 6 }, '23:35').text, '아침 메모\n\n23:35\n');
+  assert.equal(insertDiaryTime('발가락 찧음 -> 아픔\n- 약', { start: 16, end: 16 }, '23:35').text, '발가락 찧음 -> 아픔\n- 약\n\n23:35\n', 'older arrows and lists stay');
 });
 
 test('parseDiaryMap drops malformed and blank entries cleanly', () => {
@@ -674,7 +664,7 @@ test('undoing a dismissed copy brings it back beside what the day holds by now',
   assert.deepEqual(restoreDiaryOtherTexts(gone, onlyCopies, onlyCopies.otherTexts)[date], onlyCopies);
 });
 
-test('diary date jump planning, scroll index recovery, search snippet, and bullet quick-insert', () => {
+test('diary date jump planning, scroll index recovery, and search snippet', () => {
   const today = Temporal.PlainDate.from('2026-11-29');
   const bounds = { initialDays: 14, pageSize: 14, maxInlineExpandDays: 60, maxStreamDays: 365 };
 
@@ -706,11 +696,6 @@ test('diary date jump planning, scroll index recovery, search snippet, and bulle
   assert.equal(snippet.match, '산책');
   assert.ok(snippet.before.includes('오래'));
   assert.ok(snippet.after.includes('커피'));
-
-  // Bullet quick-insert adds '- ' cleanly at start of line or on a new line.
-  assert.deepEqual(applyDiaryQuickInsert('', { start: 0, end: 0 }, 'bullet'), { text: '- ', cursor: 2 });
-  assert.deepEqual(applyDiaryQuickInsert('첫 항목', { start: 4, end: 4 }, 'bullet'), { text: '첫 항목\n- ', cursor: 7 });
-  assert.deepEqual(applyDiaryQuickInsert('첫 항목\n', { start: 5, end: 5 }, 'bullet'), { text: '첫 항목\n- ', cursor: 7 });
 });
 
 test('applyOrganizedWeek preserves >400-char raw mistake text when splitting and builds week picker options', () => {
@@ -812,7 +797,7 @@ test('기록 남기기 writes where the cursor was and over what was selected th
       keyboardAway,
       write: (iso, held) => {
         const range = quickInsertRange(9, held ?? (focused === iso ? at : null), at);
-        wrote.push([iso, applyDiaryQuickInsert('abcDEFghi', range, 'timestamp', '10:00').text]);
+        wrote.push([iso, insertDiaryTime('abcDEFghi', range, '10:00').text]);
       },
     });
     return { wrote, focused };

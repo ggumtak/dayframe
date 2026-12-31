@@ -281,8 +281,8 @@ export default function DiaryTab() {
   useKeyHandler(
     (event) => {
       if (event.modal || reviewDate || menuOpen || calendarOpen || searchOpen || handoffOpen || !!deleteTargetDateIso) return false;
-      if (activeSection === 'thought' && (matchesCombo(event, 'ctrl+1') || matchesCombo(event, 'ctrl+2'))) {
-        if (!event.repeat) thoughtActionsRef.current?.quickInsert(event.key === '1' ? 'arrow' : 'timestamp');
+      if (activeSection === 'thought' && matchesCombo(event, 'ctrl+2')) {
+        if (!event.repeat) thoughtActionsRef.current?.insertTime();
         return true;
       }
       if (event.editing) return false;

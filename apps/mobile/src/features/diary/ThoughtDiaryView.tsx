@@ -48,7 +48,6 @@ import { DayReview } from './DayReviewSheet';
 import { DiaryCalendarSheet, DiarySearchSheet } from './DiarySheets';
 import { DictationTidySwitch, useDictationTidy } from './DictationTidy';
 import {
-  applyDiaryQuickInsert,
   buildChronologicalDiaryDates,
   caretComfortScrollTarget,
   caretOnLastLine,
@@ -59,7 +58,6 @@ import {
   diaryDayInView,
   diaryEditorMinHeight,
   diaryEndRoom,
-  type DiaryQuickInsertKind,
   type EmptyDayRun,
   foldEmptyDays,
   formatCurrentHHMM,
@@ -77,6 +75,7 @@ import {
   recentDiaryThemes,
   resolveScrollTargetIndex,
   searchDiaryEntries,
+  insertDiaryTime,
   quickInsertRange,
   startDiaryWriting,
 } from './model';
@@ -104,11 +103,6 @@ const KEY_PROBLEM_KINDS = new Set<AiErrorKind>([
 const keyExtractorIso = (iso: string) => iso;
 /** In a browser a press on the bar would take the cursor out of the day it writes into. */
 const keepFocus = (e: { preventDefault: () => void }) => { if (Platform.OS === 'web') e.preventDefault(); };
-const QUICK_KEYS: readonly { kind: DiaryQuickInsertKind; text: string; label: string }[] = [
-  { kind: 'arrow', text: '->', label: '화살표 넣기' },
-  { kind: 'nextLineArrow', text: '줄바꿈 ->', label: '다음 줄 화살표 넣기' },
-  { kind: 'bullet', text: '목록', label: '목록 기호 넣기' },
-];
 
 type DayBox = { y: number; height: number };
 interface DayCellsValue {
@@ -248,7 +242,7 @@ interface DayBlockHandle {
   insertPrompt: (prompt: string) => void;
   applyReview: (content: string) => void;
   /** `held`: what was selected when the key was pressed, for an editor that had the cursor then. */
-  quickInsert: (kind: DiaryQuickInsertKind, hhmm: string, held?: { start: number; end: number } | null) => void;
+  insertTime: (hhmm: string, held?: { start: number; end: number } | null) => void;
   selection: () => { start: number; end: number } | null;
   /** The focused editor and the bottom of its caret's line inside it, while the caret is on the last line. */
   caretLine: () => { input: TextInputInstance; bottom: number } | null;
@@ -256,7 +250,7 @@ interface DayBlockHandle {
 
 export interface ThoughtDiaryActions {
   openPrompt: () => void;
-  quickInsert: (kind: DiaryQuickInsertKind) => void;
+  insertTime: () => void;
   flush: () => void;
   discard: (dateIso?: string) => void;
   scrollToDate: (iso: string) => void;
@@ -559,10 +553,10 @@ function DiaryEditor({
     };
   }, [appendRef, appendText]);
 
-  const quickInsert = useCallback((kind: DiaryQuickInsertKind, hhmm: string, held?: { start: number; end: number } | null) => {
+  const insertTime = useCallback((hhmm: string, held?: { start: number; end: number } | null) => {
     const current = draftRef.current;
     const sel = quickInsertRange(current.length, held ?? (inputRef.current?.isFocused() ? selectionRef.current : null), selectionRef.current);
-    const { text: nextText, cursor } = applyDiaryQuickInsert(current, sel, kind, hhmm);
+    const { text: nextText, cursor } = insertDiaryTime(current, sel, hhmm);
     handleChangeText(nextText);
     replaceText(nextText);
     moveCaret(cursor);
@@ -627,7 +621,7 @@ function DiaryEditor({
         flush();
         moveCaret(content.length);
       },
-      quickInsert,
+      insertTime,
       selection: () => selectionRef.current,
       caretLine: () => {
         const input = inputRef.current;
@@ -641,7 +635,7 @@ function DiaryEditor({
       flush();
       registerHandle(dateIso, null);
     };
-  }, [bottomPadding, dateIso, discard, flush, handleChangeText, insertPrompt, moveCaret, quickInsert, registerHandle, replaceText, inputRef]);
+  }, [bottomPadding, dateIso, discard, flush, handleChangeText, insertPrompt, moveCaret, insertTime, registerHandle, replaceText, inputRef]);
 
   const placeholder = isToday
     ? '지금 하고 있는 일과 기분'
@@ -1326,7 +1320,7 @@ export function ThoughtDiaryView({
     listRef.current?.scrollToOffset({ offset: Math.max(0, y), animated: true });
   }, [boxes, listRef]);
 
-  const insertInto = useCallback((targetIso: string, kind: DiaryQuickInsertKind, held?: { start: number; end: number } | null) => {
+  const insertInto = useCallback((targetIso: string, held?: { start: number; end: number } | null) => {
     haptic.tap();
     const currentHHMM = formatCurrentHHMM(Temporal.Now.instant(), timeZone);
     const outOfView = displayDateRef.current !== targetIso;
@@ -1338,26 +1332,21 @@ export function ThoughtDiaryView({
     const mounted = handlesRef.current.get(targetIso);
     if (mounted) {
       // The editor's caret and height change follow, and the comfort scroll keeps the insertion in view.
-      mounted.quickInsert(kind, currentHHMM, held);
+      mounted.insertTime(currentHHMM, held);
       if (outOfView) showCursor(targetIso, mounted.selection()?.end ?? 0, mounted.getDraft().length);
       return;
     }
     const existing = getDiaryMap()[targetIso]?.content ?? '';
-    const { text: nextText } = applyDiaryQuickInsert(
+    const { text: nextText } = insertDiaryTime(
       existing,
       { start: existing.length, end: existing.length },
-      kind,
       currentHHMM,
     );
     saveDiaryContent(targetIso, nextText);
     jumpToDate(targetIso, true);
   }, [jumpToDate, onSelectDate, showCursor, timeZone]);
 
-  const handleQuickInsert = useCallback((kind: DiaryQuickInsertKind) => insertInto(resolveTargetDateIso(), kind), [insertInto, resolveTargetDateIso]);
-
-  const handleTimestampInsert = useCallback(() => {
-    handleQuickInsert('timestamp');
-  }, [handleQuickInsert]);
+  const handleInsertTime = useCallback(() => insertInto(resolveTargetDateIso()), [insertInto, resolveTargetDateIso]);
 
   const handleStartWriting = useCallback(() => startDiaryWriting({
     day: resolveTargetDateIso,
@@ -1366,7 +1355,7 @@ export function ThoughtDiaryView({
       return handle && { isFocused: handle.isFocused, selection: handle.selection, blur: () => handle.input()?.blur() };
     },
     keyboardAway: Platform.OS !== 'web' && !Keyboard.isVisible(),
-    write: (iso, held) => insertInto(iso, 'timestamp', held),
+    write: (iso, held) => insertInto(iso, held),
   }), [insertInto, resolveTargetDateIso]);
 
   const handleDismissKeyboard = useCallback(() => {
@@ -1434,7 +1423,7 @@ export function ThoughtDiaryView({
   // Expose actions to parent screen (header menu copy/delete, tab re-tap, keyboard shortcut `t`).
   useEffect(() => {
     actionsRef.current = {
-      quickInsert: handleQuickInsert,
+      insertTime: handleInsertTime,
       openPrompt: handleOpenPrompt,
       flush: flushAllBlocks,
       discard: discardBlock,
@@ -1462,7 +1451,7 @@ export function ThoughtDiaryView({
     return () => {
       actionsRef.current = null;
     };
-  }, [actionsRef, handleOpenPrompt, handleQuickInsert, discardBlock, flushAllBlocks, jumpToDate, scrollToBottomExact, streamBottomIso, todayIso]);
+  }, [actionsRef, handleOpenPrompt, handleInsertTime, discardBlock, flushAllBlocks, jumpToDate, scrollToBottomExact, streamBottomIso, todayIso]);
 
   const handleNextPrompt = useCallback(() => {
     haptic.tap();
@@ -1754,24 +1743,9 @@ export function ThoughtDiaryView({
         }}
         style={[styles.quickBar, { borderTopColor: colors.border, backgroundColor: colors.background }]}>
         {writing ? (
-          <ScrollView
-            key="keys" horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always"
-            style={styles.quickKeysBox} contentContainerStyle={styles.quickKeys}>
-            <DiaryQuickBarTimestamp small timeZone={timeZone} onPress={handleTimestampInsert} />
-            {QUICK_KEYS.map(({ kind, text, label }) => (
-              <Pressable
-                key={kind}
-                accessibilityRole="button"
-                accessibilityLabel={label}
-                onPress={() => handleQuickInsert(kind)}
-                style={({ pressed }) => [
-                  styles.quickKey,
-                  { backgroundColor: colors.surfaceMuted, opacity: pressed ? 0.65 : 1 },
-                ]}>
-                <Txt variant="smallStrong" tabular>{text}</Txt>
-              </Pressable>
-            ))}
-          </ScrollView>
+          <View key="keys" style={styles.quickKeysBox}>
+            <DiaryQuickBarTimestamp small timeZone={timeZone} onPress={handleInsertTime} />
+          </View>
         ) : <DiaryQuickBarTimestamp key="start" timeZone={timeZone} onPress={handleStartWriting} />}
         <VoiceButton key="voice" target={speech} disabled={folded.has(displayDateIso)} />
         {writing ? (
@@ -1932,7 +1906,6 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
   },
   quickKeysBox: { flex: 1 },
-  quickKeys: { flexGrow: 1, alignItems: 'center', gap: 6 },
   quickKey: {
     flexGrow: 1,
     alignItems: 'center',
