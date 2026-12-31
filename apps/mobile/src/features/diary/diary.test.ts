@@ -664,7 +664,7 @@ test('undoing a dismissed copy brings it back beside what the day holds by now',
   assert.deepEqual(restoreDiaryOtherTexts(gone, onlyCopies, onlyCopies.otherTexts)[date], onlyCopies);
 });
 
-test('diary date jump planning, scroll index recovery, search snippet, and bullet quick-insert', () => {
+test('diary date jump planning, scroll index recovery, and search snippet', () => {
   const today = Temporal.PlainDate.from('2026-11-29');
   const bounds = { initialDays: 14, pageSize: 14, maxInlineExpandDays: 60, maxStreamDays: 365 };
 
@@ -696,11 +696,6 @@ test('diary date jump planning, scroll index recovery, search snippet, and bulle
   assert.equal(snippet.match, '산책');
   assert.ok(snippet.before.includes('오래'));
   assert.ok(snippet.after.includes('커피'));
-
-  // Bullet quick-insert adds '- ' cleanly at start of line or on a new line.
-  assert.deepEqual(applyDiaryQuickInsert('', { start: 0, end: 0 }, 'bullet'), { text: '- ', cursor: 2 });
-  assert.deepEqual(applyDiaryQuickInsert('첫 항목', { start: 4, end: 4 }, 'bullet'), { text: '첫 항목\n- ', cursor: 7 });
-  assert.deepEqual(applyDiaryQuickInsert('첫 항목\n', { start: 5, end: 5 }, 'bullet'), { text: '첫 항목\n- ', cursor: 7 });
 });
 
 test('applyOrganizedWeek preserves >400-char raw mistake text when splitting and builds week picker options', () => {
@@ -802,7 +797,7 @@ test('기록 남기기 writes where the cursor was and over what was selected th
       keyboardAway,
       write: (iso, held) => {
         const range = quickInsertRange(9, held ?? (focused === iso ? at : null), at);
-        wrote.push([iso, applyDiaryQuickInsert('abcDEFghi', range, 'timestamp', '10:00').text]);
+        wrote.push([iso, insertDiaryTime('abcDEFghi', range, '10:00').text]);
       },
     });
     return { wrote, focused };
