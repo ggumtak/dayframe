@@ -85,7 +85,8 @@ export function createFixtures(now = Temporal.Now.instant()) {
   ];
 
   // Days until the end of this month, for the "last day of month" repeat.
-  const monthEnd = today.with({ day: today.daysInMonth }).since(today).days;
+  // Never today: on the last of a month one more task would be due than the shots count.
+  const soon = today.add({ days: 1 }), monthEnd = soon.with({ day: soon.daysInMonth }).since(today).days;
   // A day later this week (but not today) when possible, otherwise next Monday.
   const laterThisWeek = Math.min(7 - today.dayOfWeek, 3) || 1;
 
@@ -129,7 +130,7 @@ export function createFixtures(now = Temporal.Now.instant()) {
       recurrence_rule: 'FREQ=WEEKLY' }),
     task({ title: '엄마 생신 선물 고르기', ...personal, priority: 1, due_at: at(5), all_day: true }),
     task({ title: '자동차 보험 갱신', ...personal, priority: 2, due_at: at(12, 11 * 60) }),
-    task({ title: '월세 이체', ...personal, priority: 1, due_at: at(monthEnd || 0), all_day: true,
+    task({ title: '월세 이체', ...personal, priority: 1, due_at: at(monthEnd), all_day: true,
       recurrence_rule: 'FREQ=MONTHLY;BYMONTHDAY=-1' }),
     // 14-18: undated
     task({ title: '책 「프로젝트 헤일메리」 읽기', priority: 4 }),

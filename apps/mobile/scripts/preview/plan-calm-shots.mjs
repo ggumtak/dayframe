@@ -2,9 +2,11 @@
 //   node scripts/preview/run.mjs --shots scripts/preview/plan-calm-shots.mjs --out <dir> [--dark]
 import assert from 'node:assert/strict';
 
-import { createFixtures, MORNING, USER_ID } from './fixtures.mjs';
+import { createFixtures, USER_ID } from './fixtures.mjs';
 import { largeText, releases, rpc } from './record-preview.mjs';
 
+// The days are written out below (12월 30일, 1월 1일, 이번 주 with 모레 in it), so the clock stands on that Wednesday whenever this runs.
+const MORNING = Date.parse('2026-12-30T10:00:00+09:00');
 const base = {
   path: '/upcoming', viewport: { width: 360, height: 780 }, now: MORNING, initScript: rpc + releases,
   storage: { 'dayframe-account': USER_ID, 'account-sync/mirror-owner': USER_ID },
