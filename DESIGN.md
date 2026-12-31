@@ -90,12 +90,14 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   Cards never clip (`overflow` visible): a row lifted for dragging keeps its shadow, and swipe actions stay inside the
   row. 10 dp of padding above the first row and below the last keeps square rows clear of the corners. Inside a card,
   rows paint `surface` at rest (`useRowBackground` / `useOnCard`).
-- **지난 일** (할 일 and 예정, unfolded): two lines, and only two things that look like buttons. The title's line carries
-  `여러 날로` and `선택 삭제` as plain words (44 dp targets; each opens a sheet). Below, 8 dp clear of them, two equal halves of
-  one line act on everything at once: `모두 오늘로` and, under the right thumb, `모두 삭제` (danger ink), both 52 dp,
-  `surfaceMuted`, no outline, 12 dp apart. The first names its number only where it takes more than the title counts. Deleting
-  acts at one tap with a 10 s undo; repeating tasks only pass over the missed occurrence. Large text puts the words, then the
-  halves, on lines of their own; nothing is cut or shrunk. Multi-select has `모두 오늘로` and `여러 날로` as the halves. The
+- **지난 일** (할 일 and 예정, unfolded): two lines, and only three things that look like buttons. The title's line carries
+  `여러 날로` and `선택 삭제` as plain words (44 dp targets; each opens a sheet). Below, 8 dp clear of them, three equal
+  thirds of one line act on everything at once: `모두 오늘로`, `모두 완료` and, under the right thumb, `모두 삭제` (danger ink), all
+  52 dp, `surfaceMuted`, no outline, 12 dp apart. The first names its number only where it takes more than the title counts.
+  Completing and deleting act at one tap with a 10 s undo. `모두 완료` counts as done yesterday, so today's 완료한 일 stays what was
+  done today, and a repeating task goes on to today's own occurrence; deleting only passes over the missed one. Where three do
+  not fit (320 dp, large text) `모두 오늘로` takes the first line and the other two are halves of the next; nothing is cut or
+  shrunk. Nothing here runs by itself when the day changes. Multi-select has `모두 오늘로` and `여러 날로` as the halves. The
   timetable keeps the title's line alone, `모두 오늘로` and `여러 날로` as its words.
 - **할 일** (route `index`, one day at a time, today on every start and after the day rolls over): one job, finishing the
   next thing. Under the summary line: `차례로 시작` (a run through the whole list) · 지난 일 when unfolded · one sortable
@@ -277,7 +279,7 @@ The owner's standing rule: no screen, sheet or menu may show too much or ask for
    What is set once lives in 설정.
 6. **Equal things look equal.** Two buttons side by side have one width, height and shape; three or more may take the
    width their words need, at one height. At most one filled button. The action used
-   most, or asked for by the owner, gets the easiest place (모두 삭제: the right half, one tap, with undo).
+   most, or asked for by the owner, gets the easiest place (모두 삭제: the right end, one tap, with undo).
 7. **One fact once.** No number, name or explanation twice on a screen. Help text only where a first use fails without it.
 8. **Nothing gets lost.** When something leaves a screen, the pull request says where it lives now, and a screen check taps it there.
 

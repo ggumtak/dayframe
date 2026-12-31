@@ -15,6 +15,7 @@ import { type OverdueRow, rowCheck } from './overdueDelete';
 import { overdueDeleteCopy as copy } from './overdueDeleteCopy';
 import { deferDelete } from './pendingDeletes';
 import { taskLinks } from './taskLinks';
+import type { useTaskFlow } from './useTaskFlow';
 
 type Actions = ReturnType<typeof useTaskActions>;
 
@@ -64,6 +65,19 @@ export function deleteOverdue(actions: Actions, rows: readonly OverdueRow[]) {
     onAction: () => { pending?.undo(); skipped.undo(); },
     onDismiss: pending?.commit,
   });
+}
+
+/** 모두 완료 for the rows the screen showed, without those that changed since. No cheer: it is tidying up, and needs the width. */
+export function completeOverdue(flow: Pick<ReturnType<typeof useTaskFlow>, 'completeOverdue'>, shown: readonly Task[]) {
+  const { done, undo } = flow.completeOverdue(shown);
+  const left = shown.length - done.length;
+  if (!done.length) {
+    showToast(copy.kept(left), { why: 'blocked' });
+    return;
+  }
+  haptic.success();
+  const message = copy.completed(done.length, done.some(task => task.recurrence_rule));
+  showToast(left ? `${message} ${copy.kept(left)}` : message, { duration: 10_000, actionLabel: '실행 취소', onAction: undo });
 }
 
 /** Keep just this gesture's rendered action. Web press-in can arrive after a redraw. */

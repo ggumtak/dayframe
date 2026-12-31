@@ -10,13 +10,13 @@ import { overdueDeleteCopy } from './overdueDeleteCopy';
 import { heldPress } from './taskRemoval';
 
 /**
- * 지난 일 above a day's list (할 일, 예정, the timetable). Two things look like buttons, the two that act on everything at
- * once: 모두 오늘로 and 모두 삭제, equal halves of one line. The two that open a sheet, 여러 날로 and 선택 삭제, are plain words on
- * the title's line. Without the deletes (multi-select) the halves are 모두 오늘로 and 여러 날로; `slim` (the timetable) is
- * the title's line alone.
+ * 지난 일 above a day's list (할 일, 예정, the timetable). Three things look like buttons, the ones that act on everything at
+ * once: 모두 오늘로, 모두 완료 and 모두 삭제, equal thirds of one line. The two that open a sheet, 여러 날로 and 선택 삭제, are plain
+ * words on the title's line. Without these (multi-select) there are two halves, 모두 오늘로 and 여러 날로; `slim` (the
+ * timetable) is the title's line alone.
  */
 export function OverdueBar({
-  count, moveCount = count, onSpread, onMoveToday, onDeleteAll, onPickDelete, spreadLabel = '여러 날로 나누기', moveTodayLabel = '모두 오늘로 옮기기',
+  count, moveCount = count, onSpread, onMoveToday, onCompleteAll, onDeleteAll, onPickDelete, spreadLabel = '여러 날로 나누기', moveTodayLabel = '모두 오늘로 옮기기',
   open, onToggle, plain = false, slim = false,
 }: {
   /** 할 일: the title in the smaller of the screen's own two text sizes. */
@@ -28,7 +28,8 @@ export function OverdueBar({
   onSpread: () => void;
   /** The caller owns the haptic and the toast: moving is a success, not a tap. */
   onMoveToday: () => void;
-  /** Shown together: 모두 삭제 acts at once, 선택 삭제 opens 지난 할 일 삭제. */
+  /** Shown together: 모두 완료 and 모두 삭제 act at once, 선택 삭제 opens 지난 할 일 삭제. */
+  onCompleteAll?: () => void;
   onDeleteAll?: () => void;
   onPickDelete?: () => void;
   spreadLabel?: string;
@@ -47,7 +48,9 @@ export function OverdueBar({
     haptic.tap();
     onSpread();
   };
-  const deletes = !!onDeleteAll && !!onPickDelete;
+  const deletes = !!onCompleteAll && !!onDeleteAll && !!onPickDelete;
+  // Thirds are equal. With a number in it the first is as wide as its words, and the other two stay a pair.
+  const third = moveCount === count ? moveText : overdueDeleteCopy.complete;
 
   return (
     <View style={[styles.bar, slim && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border }]}>
@@ -82,8 +85,13 @@ export function OverdueBar({
       {slim ? null : (
         <Halves style={styles.halves}>
           <Half label={moveText} beside={deletes ? overdueDeleteCopy.all : '여러 날로'} accessibilityLabel={moveTodayLabel} onPress={onMoveToday} />
-          {deletes ? <DeleteAll beside={moveText} count={count} onDeleteAll={onDeleteAll} />
-            : <Half label="여러 날로" beside={moveText} accessibilityLabel={spreadLabel} onPress={spread} />}
+          {deletes ? (
+            // Together, so that where three do not fit 모두 오늘로 has the first line and these two are halves of the next.
+            <Halves style={styles.two}>
+              <All kind="complete" beside={third} count={count} onPress={onCompleteAll} />
+              <All kind="delete" beside={third} count={count} onPress={onDeleteAll} />
+            </Halves>
+          ) : <Half label="여러 날로" beside={moveText} accessibilityLabel={spreadLabel} onPress={spread} />}
         </Halves>
       )}
     </View>
@@ -104,7 +112,7 @@ export function OverdueDeleteActions({ count, onDeleteAll, onPick, style }: {
           haptic.tap();
           onPick();
         }} />
-      <DeleteAll beside={overdueDeleteCopy.pick} count={count} onDeleteAll={onDeleteAll} />
+      <All kind="delete" beside={overdueDeleteCopy.pick} count={count} onPress={onDeleteAll} />
     </Halves>
   );
 }
@@ -133,16 +141,17 @@ function Half({ label, beside, accessibilityLabel, onPress }: {
   );
 }
 
-/** The right half, under the thumb. It takes the rows that were there when the finger went down. */
-function DeleteAll({ beside, count, onDeleteAll }: { beside: string; count: number; onDeleteAll: () => void }) {
+/** 모두 완료, and 모두 삭제 on the right, under the thumb. They take the rows that were there when the finger went down. */
+function All({ kind, beside, count, onPress }: { kind: 'complete' | 'delete'; beside: string; count: number; onPress: () => void }) {
   const { colors } = useTheme();
+  const deletes = kind === 'delete';
   const [held] = useState(heldPress);
   return (
     <Pressable
-      accessibilityRole="button" accessibilityLabel={overdueDeleteCopy.allLabel(count)}
-      {...held(onDeleteAll)}
-      style={({ pressed }) => [styles.half, { backgroundColor: pressed ? colors.dangerSoft : colors.surfaceMuted }]}>
-      <Txt variant="bodyStrong" tone="danger" style={styles.center}>{overdueDeleteCopy.all}</Txt>
+      accessibilityRole="button" accessibilityLabel={deletes ? overdueDeleteCopy.allLabel(count) : overdueDeleteCopy.completeLabel(count)}
+      {...held(onPress)}
+      style={({ pressed }) => [styles.half, { backgroundColor: !pressed ? colors.surfaceMuted : deletes ? colors.dangerSoft : colors.border }]}>
+      <Txt variant="bodyStrong" tone={deletes ? 'danger' : undefined} style={styles.center}>{deletes ? overdueDeleteCopy.all : overdueDeleteCopy.complete}</Txt>
       <Beside label={beside} />
     </Pressable>
   );
@@ -169,6 +178,8 @@ const styles = StyleSheet.create({
   // Above 모두 삭제 a gap that answers nothing, for the finger that slips off a word.
   halves: { marginTop: space.sm, marginBottom: space.md },
   pair: { flexDirection: 'row', flexWrap: 'wrap', gap: space.md },
+  // Twice the room to spare that 모두 오늘로 gets, for two.
+  two: { flexGrow: 2, flexShrink: 1 },
   beside: { height: 0, overflow: 'hidden', opacity: 0 },
   half: {
     flexGrow: 1, minHeight: 52, paddingHorizontal: space.xs, paddingVertical: space.sm, borderRadius: radius.md,

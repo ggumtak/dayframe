@@ -4,7 +4,7 @@ import { useCallback, useRef } from 'react';
 
 import { queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
-import { completedTasksOnce, hideTasks, nextDueAfterComplete, nextPosition, openFamily, unhideTasks, useTaskActions } from '@/data/tasks';
+import { completedTasksOnce, hideTasks, isTaskHidden, nextDueAfterComplete, nextPosition, openFamily, unhideTasks, useTaskActions } from '@/data/tasks';
 import { setTaskReminder } from '@/features/reminders/overrides';
 import { getPersonalPrefs } from '@/features/settings/prefsStore';
 import { dueBucket, dueDate, dueMinutes, formatDue, instantFor, logicalToday, type PlainDate, sameInstant, Temporal } from '@/lib/dates';
@@ -205,6 +205,54 @@ export function useTaskFlow() {
       actionLabel: previous ? '모두 취소' : '실행 취소',
       onAction: action,
     });
+  }, [actions, uncomplete]);
+
+  /**
+   * 지난 일 → 완료: checks off those of `shown` that are still as the screen showed them, as the last thing of yesterday.
+   * So 완료한 일 of today keeps to what was done today, and a repeat goes on to today's own occurrence: checked off now, a
+   * missed daily task would take today's along. Subtasks go as in `complete`, and `undo` puts back all of it, nothing else.
+   */
+  const completeOverdue = useCallback((shown: readonly Task[]) => {
+    const { dayStartHour } = getPersonalPrefs();
+    const open = queryClient.getQueryData<Task[]>(keys.tasks)?.filter((item) => !isTaskHidden(item.id)) ?? [];
+    const completed = queryClient.getQueryData<Task[]>(keys.completedTasks);
+    const listed = new Map(open.map((item) => [item.id, item]));
+    const done = shown.flatMap((was) => {
+      const task = listed.get(was.id);
+      return task && sameInstant(task.due_at, was.due_at) && task.recurrence_rule === was.recurrence_rule ? [task] : [];
+    });
+    const lastOfYesterday = (task: Task) => Temporal.Instant.from(instantFor(logicalToday(task.timezone, dayStartHour), null, task.timezone))
+      .subtract({ milliseconds: 1 }).toString();
+    const plan = completionPlan(done, open, completed ?? []);
+    const nextById = new Map<string, string | null>();
+    for (const task of plan.complete) {
+      // A repeating subtask that is not overdue is done early: from yesterday its next date could be the one it has.
+      const doneAt = task.recurrence_rule && dueBucket(task, dayStartHour) !== 'overdue' ? undefined : lastOfYesterday(task);
+      nextById.set(task.id, nextDueAfterComplete(task, doneAt));
+      actions.complete(task, doneAt);
+    }
+    for (const child of plan.reopen) actions.reopen(child);
+    let undone = false;
+    // As in `complete`: right after a start the checked subtasks of a repeat may not be known yet.
+    if (!completed && done.some((task) => task.recurrence_rule)) {
+      const at = Date.now();
+      void completedTasksOnce().then((list) => {
+        if (undone || !list) return;
+        for (const child of completionPlan(done, [], list).reopen) {
+          if (Date.parse(child.completed_at ?? '') > at) continue;
+          plan.reopen.push(child);
+          actions.reopen(child);
+        }
+      });
+    }
+    return {
+      done,
+      undo: () => {
+        undone = true;
+        for (const task of plan.complete) uncomplete(task, task.due_at, nextById.get(task.id));
+        for (const child of plan.reopen) actions.complete(child);
+      },
+    };
   }, [actions, uncomplete]);
 
   const remove = useCallback((task: Task) => {
@@ -442,7 +490,7 @@ export function useTaskFlow() {
   }, [actions]);
 
   return {
-    ...actions, complete, uncomplete, remove, reschedule, restoreSchedule, moveOverdueToday, postpone, skipOccurrence, duplicate,
+    ...actions, complete, completeOverdue, uncomplete, remove, reschedule, restoreSchedule, moveOverdueToday, postpone, skipOccurrence, duplicate,
     resetChecklist,
   };
 }
