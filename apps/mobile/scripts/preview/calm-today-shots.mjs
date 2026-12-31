@@ -5,8 +5,10 @@ import assert from 'node:assert/strict';
 
 import { todayTitle } from '../../src/features/planning/feedbackCopy.ts';
 import { runCopy } from '../../src/features/taskRun/copy.ts';
+import { priorityMark, taskA11yLabel } from '../../src/features/tasks/priority.ts';
+import { colorsFor, priorityTone } from '../../src/theme/tokens.ts';
 import { createFixtures, MORNING, USER_ID } from './fixtures.mjs';
-import { largeText, pickSlot, releases, rpc } from './record-preview.mjs';
+import { largeText, phoneSizes, pickSlot, releases, rpc } from './record-preview.mjs';
 
 const base = {
   path: '/', now: MORNING, initScript: rpc + releases,
@@ -222,8 +224,61 @@ const day = [
 ];
 
 const dayOnly = db => { db.tasks = db.tasks.slice(8); db.completions = []; db.habits = []; };
+// Give four existing sample titles the same date and no repeat, so both screens show the same rows.
+const priorities = [open[0], open[1], open[4], open[2]].map(({ title, id }, i) => ({ title, id, priority: i + 1 }));
+const priorityDay = db => {
+  db.tasks = priorities.map(task => ({ ...db.tasks[7], ...task, position: task.priority }));
+  db.taskTags = []; db.completions = []; db.habits = []; db.habitLogs = [];
+};
+const rgb = hex => 'rgb(' + hex.slice(1).match(/../g).map(pair => parseInt(pair, 16)).join(', ') + ')';
+const palette = async page => colorsFor(await page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches), 'blue');
+const priorityRows = async (page, scale) => {
+  const colors = await palette(page);
+  const rows = [];
+  for (const { title, priority } of priorities) {
+    await row(page, title);
+    const info = await named(page, title + ' 완료').evaluate((box, title) => {
+      const body = box.closest('[role=button]');
+      const name = [...body.querySelectorAll('[dir]')].find(el => el.textContent.endsWith(title));
+      const mark = name.querySelector('span'), style = getComputedStyle(name);
+      return {
+        label: body.getAttribute('aria-label'), size: parseFloat(style.fontSize),
+        wrapped: name.clientHeight > parseFloat(style.lineHeight) + 1,
+        fits: name.scrollWidth <= name.clientWidth + 1 && name.scrollHeight <= name.clientHeight + 1,
+        ink: [mark?.textContent.trim() ?? '', mark && getComputedStyle(mark).color, getComputedStyle(box.firstElementChild).borderTopColor, style.color],
+      };
+    }, title);
+    const tone = priorityTone(colors, priority);
+    assert.ok(info.label.startsWith(taskA11yLabel(title, priority)) && info.fits && Math.abs(info.size - 16 * scale) < 0.1, JSON.stringify(info));
+    if (priority === 2 && scale === 2) assert.ok(info.wrapped, title);
+    assert.deepEqual(info.ink, [priorityMark(priority), priority === 4 ? null : rgb(tone.text), rgb(tone.mark), rgb(colors.text)], title);
+    rows.push(info.ink);
+  }
+  return rows;
+};
+const completedPriority = async page => {
+  const before = await priorityRows(page, 1);
+  await press(page, FIRST + ' 완료');
+  await page.getByLabel(/완료한 일 1개 펼치기$/).click({ timeout: 5000 });
+  const faint = rgb((await palette(page)).textFaint);
+  const box = named(page, FIRST + ' 완료 취소');
+  assert.equal(await box.getAttribute('aria-checked'), 'true');
+  assert.equal(await box.evaluate(el => getComputedStyle(el.firstElementChild).backgroundColor), faint);
+  const title = named(page, FIRST + ' 완료 상세 보기').getByText(FIRST, { exact: true });
+  assert.deepEqual(await title.evaluate(el => [getComputedStyle(el).color, getComputedStyle(el).textDecorationLine]), [faint, 'line-through']);
+  await press(page, FIRST + ' 완료 취소');
+  assert.deepEqual(await priorityRows(page, 1), before);
+};
 export default [
   ...day.map(shot => ({ ...base, ...shot })),
+  { ...base, name: 'calm-priority-done', prepare: priorityDay, steps: run([completedPriority]) },
+  ...phoneSizes.map(({ suffix, viewport, scale, text, steps }) => {
+    let today;
+    return { ...base, name: 'calm-priority-' + suffix, viewport, prepare: priorityDay, initScript: base.initScript + text,
+      steps: [...steps, { measure: async page => { today = await priorityRows(page, scale); } }, { snap: 'today' },
+        { measure: page => page.goto(new URL('/upcoming', page.url()).href) },
+        { measure: async page => assert.deepEqual(await priorityRows(page, scale), today) }] };
+  }),
   { ...base, name: 'calm-empty', prepare: dayOnly, steps: run([page => says(page, '오늘 할 일이 없어요.'), page => gone(page, runCopy.start), calm]) },
   ...[[320, true], [320, false], [360, false]].map(([width, large]) => ({
     ...base, name: 'calm-' + width + (large ? '-large' : ''), viewport: { width, height: 800 },

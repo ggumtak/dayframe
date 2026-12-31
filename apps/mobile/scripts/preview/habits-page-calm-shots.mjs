@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 
+import { galleryCategories, routineLabel } from '../../src/features/habits/routines.ts';
 import { ids, USER_ID } from './fixtures.mjs';
-import { largeText, releases, rpc } from './record-preview.mjs';
+import { fontScale, largeText, phoneSizes, releases, rpc } from './record-preview.mjs';
 
 // The calm habit pages: 습관 상세 is the record with 습관 설정 behind one line, 새 습관 asks for a name and a goal, and the
 // ⋯ of 습관 is short. Every function that moved is opened here from its new place.
@@ -55,21 +56,11 @@ const pair = check(async (page) => {
   assert.ok(a.height >= 52);
 });
 
-/** The browser's app always hears a text size of 1; this tells it 2, as a phone at 200% does. */
-const doubled = check(async (page) => {
-  await page.route('**/*.js', async (route) => {
-    const answer = await route.fetch();
-    await route.fulfill({ response: answer, body: (await answer.text()).replaceAll('fontScale:1', 'fontScale:2') });
-  });
-  await page.reload();
-  await page.waitForTimeout(1500);
-});
-
 const all = [];
 for (const [suffix, viewport, extra] of [['', { width: 360, height: 780 }, ''], ['-320', { width: 320, height: 700 }, largeText]]) {
   const big = !!suffix;
   const shot = (name, path, steps) => all.push({
-    name: 'habits-page-' + name + suffix, path, viewport, storage, prepare, initScript: rpc + releases + extra, steps: big ? [doubled, ...steps] : steps,
+    name: 'habits-page-' + name + suffix, path, viewport, storage, prepare, initScript: rpc + releases + extra, steps: big ? [fontScale(2), ...steps] : steps,
   });
   const page = '/habit/' + water;
   shot('record', page, [
@@ -123,8 +114,63 @@ shot('make', '/habit/new', [
   })]);
 // 추천 습관 lies over a page with something typed, which is still there on the way back.
 shot('gallery', '/habit/new', [
-  { fill: { label: '습관 이름', value: '창문' } }, open('추천 습관'), at(/\/routines/), check((page) => page.goBack()), { wait: 500 },
+  { fill: { label: '습관 이름', value: '창문' } }, open('추천 습관'), at(/\/routines/),
+  open('달리기'), at(/\/habit\/new/), { expectText: '3회' },
+  check(async page => assert.equal(await label(page, '습관 이름').inputValue(), '달리기')),
+  click('닫기'), at(/\/routines/), check((page) => page.goBack()), { wait: 500 },
   check(async (page) => assert.equal(await label(page, '습관 이름').inputValue(), '창문'))]);
+shot('gallery-add', '/routines', [
+  click('물 2리터 마시기 바로 추가'), check(async page => {
+    assert.equal(new URL(page.url()).pathname, '/routines');
+    assert.deepEqual(db.habits.filter(h => h.name === '물 2리터 마시기').map(h => [h.cadence, h.target_count]), [['daily', 8]]);
+    assert.ok(await label(page, '물 2리터 마시기, 하루 8번, 이미 추가한 습관, 자세히 보기').isVisible());
+    assert.equal(await label(page, '물 2리터 마시기 바로 추가').count(), 0);
+    await label(page, '실행 취소').click({ timeout: 3000 });
+  }), check(async page => {
+    assert.ok(await label(page, '물 2리터 마시기 바로 추가').isVisible());
+    assert.ok(!db.habits.some(h => h.name === '물 2리터 마시기'));
+    assert.deepEqual(await stored(page), meta);
+  }),
+  open('명상 10분'), at(new RegExp('/habit/' + id(4))), { expectText: '습관 설정' }, click('뒤로'),
+  at(/\/routines/), click('직접 만들기'), at(/\/habit\/new/),
+  check(async page => assert.equal(await label(page, '습관 이름').inputValue(), '')),
+]);
+
+const galleryLayout = (title, scale) => check(async page => {
+  const { items } = galleryCategories.find(group => group.title === title);
+  const buttons = page.getByRole('button').filter({ visible: true });
+  const rows = await page.getByRole('button', { name: /설정하고 추가하기$|이미 추가한 습관, 자세히 보기$/ }).evaluateAll(mains => {
+    const card = mains[0]?.parentElement.parentElement;
+    const rect = el => el.getBoundingClientRect();
+    const fits = el => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1;
+    return mains.map((main, i) => {
+      const row = main.parentElement, [avatar, words, added] = main.children, [name, frequency] = words.children;
+      const action = added || main.nextElementSibling, a = rect(action), b = rect(avatar);
+      const divider = i && rect(row.previousElementSibling);
+      return {
+        text: [name.textContent, frequency.textContent],
+        sizes: [name, frequency].map(el => parseFloat(getComputedStyle(el).fontSize)),
+        aligned: row.parentElement === card && (!i || (divider.height <= 1 && divider.x === rect(name).x))
+          && rect(name).bottom <= rect(frequency).top && rect(name).x === rect(frequency).x && fits(name) && fits(frequency)
+          && b.width === 36 && b.height === 36 && a.width === 48 && a.height >= 48 && a.right <= innerWidth
+          && Math.abs(a.y + a.height / 2 - b.y - b.height / 2) < 1,
+        x: a.x, quick: !added, separate: added ? !added.matches('[role=button]')
+          : action.matches('[role=button]') && rect(main).right <= a.left && action.getAttribute('aria-label') === name.textContent + ' 바로 추가',
+      };
+    });
+  });
+  assert.deepEqual(rows.map(r => r.text), items.map(item => [item.name, routineLabel(item)]));
+  for (const r of rows) {
+    assert.ok(r.aligned && r.separate && r.x === rows[0].x, JSON.stringify(r));
+    assert.ok(Math.abs(r.sizes[0] - 16 * scale) < 0.1 && Math.abs(r.sizes[1] - 13 * scale) < 0.1, JSON.stringify(r));
+  }
+  assert.equal(await buttons.count() - rows.length - rows.filter(r => r.quick).length, 11);
+});
+for (const { suffix, viewport, text: extra, steps, scale } of phoneSizes) {
+  all.push({ name: 'habits-page-gallery-' + suffix, path: '/routines', viewport, storage, prepare, initScript: rpc + releases + extra,
+    steps: [...steps, galleryLayout('추천', scale), { snap: 'recommended' }, click('건강'), galleryLayout('건강', scale),
+      check(page => start(page, '눈 쉬게 하기').scrollIntoViewIfNeeded())] });
+}
 shot('filter', '/habits', [
   click('습관 메뉴'), { wait: 400 }, open('할 날 보기'), click('쉬는 날 습관 보기'), { wait: 500 }, { expectText: "'쉬는 날' 습관을 보고 있어요." }, { snap: 'on' },
   click('습관 메뉴'), { wait: 400 }, check((page) => label(page, '할 날 보기, 쉬는 날').waitFor({ timeout: 3000 })), open('할 날 보기'),

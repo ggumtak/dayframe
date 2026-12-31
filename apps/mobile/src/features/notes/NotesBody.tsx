@@ -44,7 +44,7 @@ export function NotesBody({ owner, listRef, focused = true, onShowAdd, query, se
   }
   return (
     <FlatList ref={listRef} data={hits} keyExtractor={hit => hit.page.id} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
-      initialNumToRender={12} maxToRenderPerBatch={12} windowSize={7} contentContainerStyle={[styles.content, empty && styles.empty]}
+      initialNumToRender={12} maxToRenderPerBatch={12} windowSize={7} contentContainerStyle={[styles.content, !pages.length && !words.length && styles.empty]}
       renderItem={row} ItemSeparatorComponent={Divider}
       ListHeaderComponent={(
         <View style={styles.head}>
@@ -74,7 +74,7 @@ export function NotesBody({ owner, listRef, focused = true, onShowAdd, query, se
         </View>
       )}
       ListEmptyComponent={words.length ? <EmptyState title={c.noMatch} message={removed ? c.noMatchHint : undefined} />
-        : empty ? <EmptyState compact icon="edit-3" title={c.empty} action={<Button label={c.write} icon="plus" onPress={write} />} /> : undefined} />
+        : <EmptyState compact icon="edit-3" title={c.empty} action={empty ? <Button label={c.write} icon="plus" onPress={write} /> : undefined} />} />
   );
 }
 

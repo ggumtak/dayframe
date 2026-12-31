@@ -31,11 +31,11 @@ import { VoiceButton, VoiceStrip } from '@/features/voice/VoiceInput';
 import { stillListening, useVoice, useVoiceBusy, useVoiceState, voice } from '@/features/voice/useVoice';
 import { VOICE_IDLE, type VoiceTarget } from '@/features/voice/voice';
 import { haptic } from '@/lib/haptics';
-import { fontFamily, radius, space, useTheme } from '@/theme';
+import { CARD_GAP, fontFamily, radius, space, useTheme } from '@/theme';
 
 type ToolChannel = 'organize' | 'plan' | 'breakdown' | 'review';
 
-const TOOLS: readonly { icon: IconName; name: string; tag: string; route: string; channel: ToolChannel }[] = [
+const TOOLS: readonly { icon: IconName; name: string; tag: string; route: typeof AI_ROUTES[ToolChannel]; channel: ToolChannel }[] = [
   { icon: 'edit-3', name: '메모 정리', tag: '메모 → 할 일', route: AI_ROUTES.organize, channel: 'organize' },
   { icon: 'clock', name: 'AI 하루 계획', tag: '빈 시간에 넣기', route: AI_ROUTES.plan, channel: 'plan' },
   { icon: 'layers', name: '큰 일 쪼개기', tag: '단계 나누기', route: AI_ROUTES.breakdown, channel: 'breakdown' },
@@ -174,12 +174,6 @@ const ToolRow = memo(function ToolRow({
       ) : (
         <Txt variant="small" tone="muted">{tag}</Txt>
       )}
-      {needsKey ? (
-        <View style={styles.runningBadge}>
-          <Icon name="key" size={13} color={colors.textMuted} />
-          <Txt variant="small" tone="muted">AI 연결 키 필요</Txt>
-        </View>
-      ) : null}
     </Pressable>
   );
 });
@@ -268,11 +262,12 @@ const ChatRoomEntry = memo(function ChatRoomEntry({
   );
 });
 
-/** AI 비서: quick prompt bar, direct access to 자유 부탁 chat rooms with live status, and one line per tool. */
 export default function AssistantHub() {
   const { colors } = useTheme();
   const isFocused = useScreenFocused();
   const { ready, hasKey } = useAiKeyStatus();
+  const needsKey = ready && !hasKey;
+  const openTool = (route: typeof SHORTCUT_ROUTES[number]) => router.push(needsKey ? AI_ROUTES.key : route);
 
   const tabBar = useTabBarConfig();
   const { width: tabWidth, fontScale } = useWindowDimensions();
@@ -335,7 +330,7 @@ export default function AssistantHub() {
       if (!event.ctrl && !event.alt && !event.meta && !event.shift && ['1', '2', '3', '4', '5'].includes(event.key)) {
         const route = SHORTCUT_ROUTES[Number(event.key) - 1];
         if (route) {
-          if (!event.repeat) router.push(route as never);
+          if (!event.repeat) openTool(route);
           return true;
         }
       }
@@ -354,14 +349,14 @@ export default function AssistantHub() {
       footer={speechShown ? <VoiceStrip target={speech} stop /> : undefined}
       right={<IconButton name="settings" label="에일리 설정" onPress={() => router.push(AI_ROUTES.key)} color={colors.textMuted} />}>
       <Card style={{ gap: space.md }}>
-        <View style={styles.roomTitleLine}>
-          <View style={{ flexDirection: 'row', gap: space.sm, alignItems: 'center', flex: 1 }}>
+        <View style={[styles.roomTitleLine, needsKey && { flexWrap: 'wrap' }]}>
+          <View style={{ flexDirection: 'row', gap: space.sm, alignItems: 'center', flex: 1, minWidth: needsKey ? '50%' : 0 }}>
             <View style={{ backgroundColor: colors.accentSoft, padding: space.sm, borderRadius: radius.md }}>
               <AiIcon size={23} color={colors.accentText} />
             </View>
             <View style={{ flex: 1, gap: 2 }}>
               <Txt variant="bodyStrong">에일리</Txt>
-              <Txt variant="meta" tone="muted" numberOfLines={2}>
+              <Txt variant="meta" tone="muted" numberOfLines={needsKey ? undefined : 2}>
                 {[screenTitle(source.screen, guide), source.date, selectionCount ? selectionCount + '개 선택' : null].filter(Boolean).join(' · ')}
               </Txt>
             </View>
@@ -429,7 +424,7 @@ export default function AssistantHub() {
         </SectionCard>
       ) : null}
       <Txt variant="section" accessibilityRole="header" style={{ marginTop: space.xs }}>AI 도구</Txt>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: needsKey ? CARD_GAP : space.sm }}>
         {TOOLS.map((tool) => (
           <ToolRow
             key={tool.route}
@@ -437,8 +432,8 @@ export default function AssistantHub() {
             name={tool.name}
             tag={tool.tag}
             running={toolStatusByChannel[tool.channel]}
-            needsKey={ready && !hasKey}
-            onPress={() => router.push((ready && !hasKey ? AI_ROUTES.key : tool.route) as never)}
+            needsKey={needsKey}
+            onPress={() => openTool(tool.route)}
           />
         ))}
       </View>
