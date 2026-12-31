@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { Temporal } from '@js-temporal/polyfill';
 
 import { TIME_ZONE, USER_ID } from './fixtures.mjs';
+import { checkPair, tab } from './notebooks.mjs';
 import { largeText, releases, rpc } from './record-preview.mjs';
 
 const RESUMED = '지난번에 수정하다 저장 안 한 글이에요.';
@@ -70,11 +71,13 @@ const run = (name, place, measure, rest = {}) => ({
 const type = async (page, place, text) => {
   await place.open(page, place.saved);
   await box(page, place.label).fill(text);
+  if (place !== places.today) await checkPair(page, '취소', '저장');
 };
 const resumed = async (page, place, text) => {
   await place.open(page, place.saved);
   await seen(page).waitFor({ timeout: 4000 });
   assert.equal(await box(page, place.label).inputValue(), text);
+  if (place !== places.today) await checkPair(page, '취소', '저장');
 };
 
 // A new 하루의 다짐, from the card's 다른 다짐으로 바꾸기 or from 할 일 (하루 한눈에 after noon) while none is chosen.
@@ -152,12 +155,29 @@ const anew = [
   run('new-320-large', places.today, (page) => begun(page, replace), { viewport: { width: 320, height: 700 }, initScript: rpc + releases + largeText }),
 ];
 
+const weekly = run('weekly', places.mistake, async page => {
+  for (const [label, text] of [
+    ['1번 실수 개선 방법', '전날 자료를 보내기'], ['이번 주 메모', '아침에 다시 보기'], ['다음 주 한 가지 다짐', '혼자 결정하지 않기'],
+  ]) {
+    const add = button(page, label + ' 추가');
+    await (await add.count() ? add : button(page, label)).click();
+    await box(page, label).fill(text);
+    await tab(page, 'note').click();
+    await tab(page, 'mistake').click();
+    await button(page, label).getByText(text, { exact: true }).waitFor({ timeout: 4000 });
+  }
+});
+
 export default Object.entries(places).flatMap(([name, place]) => [
   // Back at once, before the second is over; then a fresh start; then saved.
   run(name + '-keep', place, async (page) => {
     await type(page, place, half(place));
     await leave(page, place.label);
     assert.ok((await place.texts(page)).includes(place.saved), 'the saved text is untouched');
+    if (name !== 'today') {
+      await tab(page, 'bucket').click();
+      await tab(page, name).click();
+    }
     await resumed(page, place, half(place));
     await page.reload({ waitUntil: 'load' });
     await page.waitForTimeout(1200);
@@ -205,6 +225,7 @@ export default Object.entries(places).flatMap(([name, place]) => [
     await resumed(page, place, half(place));
   }, { viewport: { width: 320, height: 700 }, initScript: rpc + releases + largeText }),
 ]).concat([
+  weekly,
   // The entry changed on another device meanwhile: that text stays, the draft is saved as an entry of its own.
   run('elsewhere', places.insight, async (page, place) => {
     await type(page, place, half(place));

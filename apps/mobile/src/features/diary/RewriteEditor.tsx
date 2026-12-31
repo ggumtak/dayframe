@@ -160,7 +160,7 @@ export function RewriteEditor({ date, entry, autoFocus, speech, actions, origina
           cursorColor={covered ? colors.onRedaction : colors.accent}
           placeholderTextColor={covered ? colors.redactionHint : colors.textMuted}
           style={[styles.editor, {
-            height: Math.max(120, Math.min(180, height * 0.18), fontScale * DIARY_EDITOR_LINE_HEIGHT * 3 + space.lg),
+            height: Math.max(120, Math.min(180, height * 0.18), fontScale * DIARY_EDITOR_LINE_HEIGHT * 4 + 2 * space.md + 2),
             backgroundColor: covered ? colors.redaction : colors.surfaceMuted,
             color: covered ? colors.onRedaction : colors.text,
             borderColor: covered ? colors.control : colors.surfaceMuted,

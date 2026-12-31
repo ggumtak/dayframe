@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { Temporal } from '@js-temporal/polyfill';
 
 import { TIME_ZONE, USER_ID } from './fixtures.mjs';
+import { choose, notebook, notebooks, writingDay } from './notebooks.mjs';
 import { largeText, releases, rpc } from './record-preview.mjs';
 
 // The web build has no Back. This gives it React Native's BackHandler (newest listener first, then the app closes) and
@@ -77,7 +78,7 @@ const touch = (x, y, type) => ({ noSettle: true, measure: async (page) => {
 const click = (label) => ({ click: { label } });
 const holds = (label, value) => ({ noSettle: true, measure: async (page) => {
   const box = page.getByLabel(label, { exact: true }).filter({ visible: true }).last();
-  assert.equal(await box.evaluate((el) => el.matches('textarea') ? el.value : el.innerText.trim()), value);
+  assert.equal(await box.evaluate((el) => el.matches('input, textarea') ? el.value : el.innerText.trim()), value);
 } });
 /** The app leaves the screen and Android ends it: a fresh start with what is on the phone. */
 const killed = { measure: async (page) => {
@@ -101,6 +102,10 @@ const review = { storage: { ...account, 'dayframe-mistake-notes-v1': JSON.string
   aiStatus: 'pending', aiSummary: null, aiCategory: null, aiOrder: null, aiRepeated: false, aiRepeatNote: null, aiOrganizedAt: null,
   fixPlan: '', reviewed: false }] }) } };
 const mistakes = '/diary?section=mistake', insight = '/diary?section=insight';
+const wish = { id: 'walk', title: '저녁별 보며 걷기', done: false };
+const bucket = { storage: { ...account, ['local/bucket-v2/' + USER_ID]: JSON.stringify({
+  revision: 1, base: { wishes: [wish], deletedIds: [] }, blocked: [], imported: [],
+}) }, initScript: rpc + releases + androidBack };
 const wide = (width) => ({ viewport: { width, height: 760 } });
 
 export default [
@@ -132,11 +137,22 @@ export default [
     press, expect('', 0), holds('이번 주 메모', '가방은 전날 밤에 싸기'), killed, holds('이번 주 메모', '가방은 전날 밤에 싸기')]),
   first('mistake-box', mistakes, [{ click: { text: /남은 \d+개 보기/ } }, click('실수 추가')], review),
   at('back-draft-mistake', mistakes, [{ fill: { label: '실수 입력', value: '우산을 두고 나왔다' } }, killed, holds('실수 입력', '우산을 두고 나왔다'),
-    click('저장'), holds('실수 입력', ''), killed, holds('실수 입력', '')]),
+    click('저장'), holds('실수 입력', ''), killed, holds('실수 입력', '')], { now: writingDay }),
   at('back-draft-insight', insight, [{ measure: (page) => page.getByText('다짐', { exact: true }).first().click() },
-    { fill: { label: '다짐 입력', value: '하루에 한 번은 걷기' } }, press, expect('', 0), { click: { text: '깨달음' } },
+    { fill: { label: '다짐 입력', value: '하루에 한 번은 걷기' } }, ...asks('/diary'), choose('bucket'), choose('insight'),
     holds('다짐 입력', '하루에 한 번은 걷기'), killed, { snap: 'again' }, holds('다짐 입력', '하루에 한 번은 걷기')]),
-  first('bucket', '/diary?section=bucket', []),
+  ...Object.keys(notebooks).map(id => at('back-ask-' + id, '/diary?section=' + id,
+    [notebook(id), ...asks('/diary'), { ...notebook(id), noSettle: true }, press, expect('', 1)])),
+  first('bucket', '/diary?section=bucket', [click(wish.title + ' 수정'), holds('버킷리스트 수정', wish.title)], bucket),
+  first('insight-selection', insight, [click('더 보기'), click('여러 개 선택'), { expectText: '모두 선택' }], {
+    storage: { ...account, 'dayframe-insights-v1': JSON.stringify([
+      { id: 'one', kind: 'insight', text: '걸으면 생각이 정리된다.', createdAt: '2026-11-02T00:00:00.000Z' },
+    ]) },
+  }),
+  at('back-records-result', '/records-search?q=' + encodeURIComponent('저녁별'), [
+    click(wish.title), notebook('bucket'), press, expect('', 0, '/records-search'),
+    holds('검색어', '저녁별'), { measure: page => page.getByLabel(wish.title, { exact: true }).waitFor({ timeout: 3000 }) },
+  ], bucket),
   at('back-first-pushed', '/', [tab('습관'), tab('성장'), gear, expect('', 0, '/settings'),
     press, expect('', 0, '/growth'), ...asks('/growth')]),
   at('back-cold-link', '/settings', asks('/settings')),

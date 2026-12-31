@@ -79,16 +79,25 @@ import {
   weekReviewProgress,
   weekSaturdayFor,
 } from './model.ts';
-import { isDiarySection, isDiaryView, SECTION_OPTIONS, STRIP, VIEW_ORDER } from './sections.ts';
+import { diarySection, isDiarySection, isDiaryView, notebookGrid, SECTION_OPTIONS, VIEW_ORDER } from './sections.ts';
 
-test('기록 links and remembered choices accept exactly the six section IDs in keyboard order', () => {
+test('the six notebooks and shortcuts have one order, and old links still open the diary', () => {
   assert.deepEqual(SECTION_OPTIONS.map(item => item.value), ['thought', 'rewrite', 'mistake', 'insight', 'bucket', 'note']);
+  assert.deepEqual(SECTION_OPTIONS.map(row => row.label), ['관찰일기', '우정잉 일기', '실수노트', '깨달음', '버킷리스트', '자유노트']);
+  assert.deepEqual(VIEW_ORDER, SECTION_OPTIONS.map(item => item.value));
   for (const { value, label } of SECTION_OPTIONS) {
     assert.ok(isDiarySection(value));
+    assert.ok(isDiaryView(value));
+    assert.equal(diarySection(value), value);
     assert.equal(isDiarySection(label), false);
   }
+  assert.equal(isDiarySection('box'), false);
+  assert.ok(isDiaryView('box'));
+  assert.equal(diarySection('box'), 'thought');
   for (const invalid of [undefined, null, ['bucket'], 'bucket-list', 'diary', 'Bucket', '']) {
     assert.equal(isDiarySection(invalid), false);
+    assert.equal(isDiaryView(invalid), false);
+    assert.equal(diarySection(invalid), null);
   }
 });
 
@@ -852,13 +861,15 @@ test('a comfort scroll that is still running is not started over', () => {
   assert.equal(comfortScrollInFlight(last, 1200, 9_000), false, 'clock moved back');
 });
 
-test('the strip holds the three daily notebooks and 노트함, and every link and stored value stays valid', () => {
-  assert.deepEqual(STRIP.map(row => row.label), ['관찰일기', '우정잉 일기', '실수노트', '노트함']);
-  assert.deepEqual(VIEW_ORDER, ['thought', 'rewrite', 'mistake', 'box', 'insight', 'bucket', 'note']);
-  for (const id of ['thought', 'mistake', 'rewrite', 'insight', 'bucket', 'note', 'box']) assert.ok(isDiaryView(id));
-  // 노트함 is a place, not a kind of record.
-  assert.equal(isDiarySection('box'), false);
-  assert.equal(isDiaryView('unknown'), false);
+test('notebook columns allow the widest weight to fit exactly, falling back to two before wrapping', () => {
+  assert.deepEqual(notebookGrid(328, 94), { columns: 3, labelWidth: 94 });
+  assert.deepEqual(notebookGrid(328, 94.1), { columns: 2, labelWidth: 148 });
+  assert.equal(notebookGrid(327, 94).columns, 2);
+  assert.equal(notebookGrid(288, 77).columns, 3);
+  assert.equal(notebookGrid(288, 89).columns, 2);
+  assert.equal(notebookGrid(328, 89).columns, 3);
+  assert.equal(notebookGrid(380, 119).columns, 2);
+  assert.deepEqual(notebookGrid(288, 160), { columns: 2, labelWidth: 128 });
 });
 
 test('an edited mistake keeps its text when the note was changed or deleted elsewhere meanwhile', () => {

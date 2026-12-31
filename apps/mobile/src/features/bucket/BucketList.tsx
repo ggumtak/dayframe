@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type RefObject, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   Keyboard, Platform, Pressable, type ScrollViewInstance, type TextInputInstance, type ViewInstance, StyleSheet, TextInput, View,
 } from 'react-native';
@@ -10,7 +10,7 @@ import { Checkbox } from '@/components/Checkbox';
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { SortableList, SortScrollContext, useSortableRow, useSortScroll } from '@/components/SortableList';
-import { Button, Header, Icon, IconButton, type IconName, Loading, Screen, Txt } from '@/components/ui';
+import { Button, EmptyState, Header, Icon, IconButton, type IconName, Loading, Screen, Txt } from '@/components/ui';
 import { useKeyHandler } from '@/features/keyboard/manager';
 import { useAddShortcut } from '@/features/keyboard/useAddShortcut';
 import { matchesCombo } from '@/features/keyboard/normalize';
@@ -21,38 +21,42 @@ import { useUnsaved } from '@/lib/useUnsaved';
 import { radius, space, type, useTheme } from '@/theme';
 
 import { bucketFor, type BucketWish, StaleWishError } from './bucket';
+import { bucketDraft } from './draft';
 import { reorderWish } from './reorder';
+
+export function useBucketDraft(owner = '') {
+  const writing = useMemo(() => bucketDraft(owner), [owner]);
+  useUnsaved(useSyncExternalStore(writing.subscribe, writing.pending, writing.pending));
+  return writing;
+}
 
 /** Standalone frame for the drag and transfer self-checks. */
 export function BucketList({ owner }: { owner: string }) {
   const insets = useSafeAreaInsets();
+  const writing = useBucketDraft(owner);
   return (
     <Screen style={{ paddingBottom: insets.bottom }}>
       <Header title="버킷리스트" />
-      <BucketListBody owner={owner} />
+      <BucketListBody writing={writing} />
     </Screen>
   );
 }
 
-export function BucketListBody({ owner, scrollRef, focused = true, wishId, at }: {
-  owner: string; scrollRef?: RefObject<ScrollViewInstance | null>; focused?: boolean; wishId?: string; at?: string;
+export function BucketListBody({ writing, scrollRef, focused = true, wishId, at }: {
+  writing: ReturnType<typeof useBucketDraft>; scrollRef?: RefObject<ScrollViewInstance | null>; focused?: boolean; wishId?: string; at?: string;
 }) {
+  const { owner } = writing;
   const { colors } = useTheme();
   const { ref, metrics, context, scrollEnabled, onScroll, onScrollBeginDrag, onLayout, onContentSizeChange, resetScroll } = useSortScroll(scrollRef);
   const store = useMemo(() => bucketFor(owner), [owner]);
   const syncStatus = useRecordSyncStatus();
   const [rows, setRows] = useState<BucketWish[]>();
-  // The new wish keeps its text while another one is edited.
-  const [draft, setDraft] = useState('');
-  useUnsaved(!!draft.trim());
-  const [edited, setEdited] = useState('');
-  const [editing, setEditing] = useState<BucketWish>();
+  const { draft, rename } = useSyncExternalStore(writing.subscribe, writing.read, writing.read);
+  const editing = rename?.wish;
   const [deleting, setDeleting] = useState<BucketWish>();
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
-  const saving = useRef(false);
   const input = useRef<TextInputInstance>(null);
-  const draftVersion = useRef(0);
 
   useEffect(() => {
     let active = true;
@@ -64,6 +68,8 @@ export function BucketListBody({ owner, scrollRef, focused = true, wishId, at }:
     void refresh();
     return () => { active = false; stop(); };
   }, [store, retry]);
+
+  useEffect(() => () => writing.leave(), [writing]);
 
   const linked = useRef<ViewInstance>(null);
   const jumped = useRef<string | undefined>(undefined);
@@ -82,12 +88,13 @@ export function BucketListBody({ owner, scrollRef, focused = true, wishId, at }:
     return () => cancelAnimationFrame(frame);
   }, [ref, metrics, focused, rows, wishId, at]);
 
-  const text = editing ? edited : draft;
+  const text = rename?.title ?? draft;
+  const selectTitle = !!editing && (editing.title === text || editing.alternatives?.includes(text));
 
   const cancelEdit = useCallback(() => {
-    setEditing(undefined);
+    writing.cancel();
     Keyboard.dismiss();
-  }, []);
+  }, [writing]);
 
   const canCancel = focused && !!editing && !deleting;
   useKeyHandler(event => {
@@ -112,26 +119,19 @@ export function BucketListBody({ owner, scrollRef, focused = true, wishId, at }:
     if (!deleting) return;
     setError('');
     void store.remove(deleting.id, deleting).then(() => {
-      if (editing?.id === deleting.id) cancelEdit();
+      if (writing.read().rename?.wish.id === deleting.id) writing.cancel();
     }, failed);
   }
 
   async function save() {
-    if (!text.trim() || saving.current) return;
-    const submitted = draftVersion.current;
-    saving.current = true;
     setError('');
     try {
-      await (editing ? store.rename(editing.id, text, editing) : store.add(uuid(), text));
+      const saved = await writing.save((title, wish) => wish ? store.rename(wish.id, title, wish) : store.add(uuid(), title));
+      if (!saved || !input.current) return;
       if (!editing) resetScroll();
-      // A slow disk write must not clear newer input.
-      if (submitted !== draftVersion.current) return;
-      if (!editing) setDraft('');
-      cancelEdit();
+      input.current.blur();
     } catch (error) {
       failed(error);
-    } finally {
-      saving.current = false;
     }
   }
 
@@ -154,15 +154,13 @@ export function BucketListBody({ owner, scrollRef, focused = true, wishId, at }:
       renderItem={item => (
         <WishRow item={item} linked={item.id === wishId ? linked : undefined} editing={editingId === item.id}
           onEdit={title => {
-            if (saving.current) return;
-            setEditing(item);
-            setEdited(title);
+            writing.edit(item, title);
             setError('');
           }}
           onToggle={() => { setError(''); void store.toggle(item.id).catch(failed); }}
           onDelete={() => { Keyboard.dismiss(); setDeleting(item); }} />
       )} />
-  ) : null, [rows, owner, store, wishId, editingId, failed]);
+  ) : null, [rows, owner, store, wishId, editingId, failed, writing]);
   return (
     <>
       <ScreenKeyboardAvoid style={styles.page}>
@@ -173,10 +171,10 @@ export function BucketListBody({ owner, scrollRef, focused = true, wishId, at }:
           <>
             <View style={[styles.inputBar, { backgroundColor: colors.surface, borderColor: editing ? colors.accent : colors.border }]}>
               <TextInput ref={input}
-                key={editing?.id ?? 'new'} autoFocus={!!editing} selectTextOnFocus={!!editing}
+                key={editing?.id ?? 'new'} autoFocus={selectTitle} selectTextOnFocus={selectTitle}
                 accessibilityLabel={editing ? '버킷리스트 수정' : '버킷리스트 입력'}
                 value={text} placeholder="버킷리스트 입력"
-                onChangeText={value => { draftVersion.current++; (editing ? setEdited : setDraft)(value); }}
+                onChangeText={writing.type}
                 placeholderTextColor={colors.textMuted} maxLength={300}
                 style={[type.body, styles.field, { color: colors.text }]}
                 onSubmitEditing={save} returnKeyType="done" />
@@ -197,15 +195,8 @@ export function BucketListBody({ owner, scrollRef, focused = true, wishId, at }:
               <ScrollView ref={ref} style={styles.flex} keyboardShouldPersistTaps="handled"
                 scrollEnabled={scrollEnabled} onScroll={onScroll} onScrollBeginDrag={onScrollBeginDrag}
                 onLayout={onLayout} onContentSizeChange={onContentSizeChange} scrollEventThrottle={16}
-                contentContainerStyle={styles.list}>
-                {list ?? (
-                  <View style={styles.empty}>
-                    <View style={[styles.star, { backgroundColor: colors.accentSoft }]}>
-                      <Icon name="star" size={26} color={colors.accentText} />
-                    </View>
-                    <Txt variant="bodyStrong" style={styles.center}>첫 번째 버킷리스트를 적어 보세요.</Txt>
-                  </View>
-                )}
+                contentContainerStyle={[styles.list, !list && { paddingTop: space.md }]}>
+                {list ?? <EmptyState compact icon="star" title="첫 번째 버킷리스트를 적어 보세요." />}
               </ScrollView>
             </SortScrollContext.Provider>
           </>
@@ -287,7 +278,4 @@ const styles = StyleSheet.create({
   },
   done: { textDecorationLine: 'line-through' },
   pressed: { opacity: 0.7 },
-  empty: { alignItems: 'center', gap: space.md, paddingTop: space.xl },
-  center: { textAlign: 'center' },
-  star: { width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center' },
 });

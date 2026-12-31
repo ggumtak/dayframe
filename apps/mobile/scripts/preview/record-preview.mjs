@@ -25,11 +25,13 @@ export const releases = `(() => {
   window.fetch = (url, options) => String(url).startsWith('https://api.github.com/')
     ? Promise.resolve(Response.json({ tag_name: 'v1.0.0', assets: [] })) : original(url, options);
 })();`;
-export const largeText = `document.addEventListener('DOMContentLoaded', () => {
+// Keep the literal multipliers in largeText for shots that derive their 130% scale from it.
+export const scaleText = factor => `document.addEventListener('DOMContentLoaded', () => {
   const scale = () => document.querySelectorAll('[dir], input, textarea').forEach(el => {
-    if (el.dataset.scaled || (!el.matches('input, textarea') && (!el.childNodes.length || el.childElementCount))) return;
+    // A task title has its own text and a nested priority mark that inherits its size.
+    if (el.dataset.scaled || (!el.matches('input, textarea') && ![...el.childNodes].some(n => n.nodeType === 3 && n.data.trim()))) return;
     const s = getComputedStyle(el);
-    if (/Feather/i.test(s.fontFamily)) return;
+    if (/Feather/i.test(s.fontFamily) || /^[\\p{Extended_Pictographic}\\p{Emoji_Modifier}\\u200d\\ufe0f]+$/u.test(el.textContent)) return;
     const px = parseFloat(s.fontSize), h = parseFloat(s.lineHeight);
     // A field can change typography as it goes from placeholder to value.
     // Reapply the preview scale when React replaces both inline metrics.
@@ -38,18 +40,35 @@ export const largeText = `document.addEventListener('DOMContentLoaded', () => {
         if (el.style.fontSize === el.dataset.scaled) return;
         const style = getComputedStyle(el);
         const size = parseFloat(style.fontSize), height = parseFloat(style.lineHeight);
-        el.dataset.scaled = el.style.fontSize = 2 * size + 'px';
-        if (height) el.style.lineHeight = 2 * height + 'px';
+        el.style.fontSize = ${factor} * size + 'px';
+        el.dataset.scaled = el.style.fontSize;
+        if (height) el.style.lineHeight = ${factor} * height + 'px';
       });
       observer.observe(el, { attributes: true, attributeFilter: ['style'] });
     }
-    el.dataset.scaled = 2 * px + 'px';
-    el.style.fontSize = 2 * px + 'px';
-    if (h) el.style.lineHeight = 2 * h + 'px';
+    el.style.fontSize = ${factor} * px + 'px';
+    el.dataset.scaled = el.style.fontSize;
+    if (h) el.style.lineHeight = ${factor} * h + 'px';
   });
   new MutationObserver(scale).observe(document.body, { childList:true, subtree:true });
   scale();
 });`;
+export const largeText = scaleText(2);
+
+// Report the same scale to layout code that reads Dimensions on web.
+export const fontScale = factor => ({ measure: async page => {
+  await page.route('**/*.js', async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, body: (await response.text()).replaceAll(/\bfontScale:\s*1(?=\s*[,}])/g, 'fontScale:' + factor) });
+  });
+  await page.reload();
+  await page.waitForTimeout(1500);
+} });
+
+export const phoneSizes = [320, 360, 412].flatMap(width => [1, 1.3, 1.5, 2].map(scale => ({
+  suffix: width + '-' + Math.round(scale * 100), viewport: { width, height: 780 }, scale,
+  text: scale === 1 ? '' : scaleText(scale), steps: scale === 1 ? [] : [fontScale(scale)],
+})));
 
 /** The big key. It names the set it finishes, and ignores a second press this soon after the last. */
 export const record = { measure: async page => {

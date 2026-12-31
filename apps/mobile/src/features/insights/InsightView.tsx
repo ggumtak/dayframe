@@ -3,7 +3,7 @@ import { memo, type RefObject, useCallback, useEffect, useMemo, useRef, useState
 import { Linking, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, TextInput, type TextInputInstance, useWindowDimensions, View } from 'react-native';
 
 import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
-import { Button, Chip, Icon, IconButton, type IconName, Loading, Row, SectionCard, Segmented, SelectBox, Sheet, Txt } from '@/components/ui';
+import { Button, ButtonPair, Chip, EmptyState, Icon, IconButton, type IconName, Loading, Row, SectionCard, Segmented, SelectBox, Sheet, Txt } from '@/components/ui';
 import { dropEditDrafts, useEditDraft } from '@/features/diary/editDrafts';
 import { EDIT_RESUMED, type EditDraftKey } from '@/features/diary/editDraftsModel';
 import { formatDiaryDay } from '@/features/diary/model';
@@ -155,25 +155,31 @@ function Composer({ filter, query }: { filter: InsightKind | null; query: string
         style={[styles.input, { backgroundColor: colors.surfaceMuted, color: colors.text }]} />
       <TooLong length={long} />
       {extrasOpen ? <ExtraFields value={value} round={round} onChange={typed} editable={!saving} /> : null}
-      <View style={styles.actions}>
-        {canSave && !extrasOpen ? <Button label={copy.addExtras} kind="ghost" onPress={() => setExtrasOpen(true)} style={styles.compact} /> : null}
-        <Button label="남기기" kind="primary" disabled={!canSave} onPress={() => void save()} style={styles.compact} />
-      </View>
+      {canSave && !extrasOpen ? (
+        <ButtonPair secondary={{ label: copy.addExtras, kind: 'ghost', onPress: () => setExtrasOpen(true) }}
+          primary={{ label: '남기기', onPress: () => void save() }} />
+      ) : (
+        <Button label="남기기" disabled={!canSave} onPress={() => void save()} style={{ alignSelf: 'flex-end', paddingHorizontal: space.lg }} />
+      )}
     </View>
   );
 }
 
 /**
- * 기록 > 노트함 > 깨달음: a quick box for a realisation or a resolution worth keeping for years, and the list of them,
+ * A quick box for a realisation or a resolution worth keeping for years, and the list of them,
  * pinned ones grouped at the top. Tap an entry to view full text, edit, pin, copy or delete it.
  */
 export function InsightView({
   scrollRef,
+  query,
+  setQuery,
   selecting = false,
   onExitSelecting,
   openId,
 }: {
   scrollRef: RefObject<ScrollViewInstance | null>;
+  query: string;
+  setQuery: (text: string) => void;
   selecting?: boolean;
   onExitSelecting?: () => void;
   /** Open from the start: the entry a search result led to. */
@@ -188,7 +194,6 @@ export function InsightView({
     if (!setResolution(active === item ? null : item.id, selection)) showToast(MARKER_FAILED, { tone: 'error' });
   }, [active, selection]);
   const boxReady = useBoxReady();
-  const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<InsightKind | null>(null);
   const [open, setOpen] = useState<Insight | null>(() => all.find(item => item.id === openId) ?? null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
@@ -352,7 +357,7 @@ export function InsightView({
       <ScrollView
         ref={scrollRef}
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={[styles.content, selecting && { paddingBottom: 180 }]}>
+        contentContainerStyle={[styles.content, !all.length && { gap: space.xl }, selecting && { paddingBottom: 180 }]}>
         {boxReady ? <Settled target={BOX} wait={emptyBox}><Composer filter={filter} query={query} /></Settled> : <>{emptyBox}<DraftsUnread /></>}
 
         {all.length || showSearch ? (
@@ -411,10 +416,8 @@ export function InsightView({
               ))}
             </SectionCard>
           ) : null}
-          {!all.length ? (
-            <Txt variant="small" tone="muted" style={{ paddingVertical: space.lg }}>
-              아직 깨달음이나 다짐이 없어요.
-            </Txt>
+          {!all.length && !showSearch ? (
+            <EmptyState compact icon="sun" title="아직 깨달음이나 다짐이 없어요." />
           ) : !shown.length ? (
             <Txt variant="small" tone="muted" style={{ paddingVertical: space.lg }}>찾는 기록이 없어요.</Txt>
           ) : null}
@@ -624,8 +627,8 @@ function InsightEditor({ opened: pressed, onClose }: { opened: Insight; onClose:
       </ScrollView>
       {resumed || notes.resumed ? <Txt variant="small" tone="muted" style={{ marginTop: space.sm }}>{EDIT_RESUMED}</Txt> : null}
       <View style={styles.sheetActions}>
-        <Button label="취소" kind="secondary" disabled={saving} onPress={() => { finishEdit(); notes.drop(); onClose(); }} style={{ flex: 1 }} />
-        <Button label="저장" kind="primary" disabled={!canSave} onPress={() => void handleSave()} style={{ flex: 2 }} />
+        <ButtonPair secondary={{ label: '취소', kind: 'secondary', disabled: saving, onPress: () => { finishEdit(); notes.drop(); onClose(); } }}
+          primary={{ label: '저장', disabled: !canSave, onPress: () => void handleSave() }} />
       </View>
     </>
   );
@@ -635,7 +638,7 @@ const styles = StyleSheet.create({
   content: { padding: space.lg, paddingBottom: space.xxl * 3, gap: space.lg },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   input: {
-    ...(type.body as object), fontFamily, fontSize: 15, lineHeight: 22, minHeight: 96,
+    ...(type.body as object), fontFamily, fontSize: 15, lineHeight: 22, minHeight: 4 * 22 + 2 * space.sm,
     borderRadius: radius.md, paddingHorizontal: space.md, paddingVertical: space.sm,
   },
   searchBox: {
@@ -648,7 +651,6 @@ const styles = StyleSheet.create({
   },
   searchInput: { flex: 1, fontFamily, fontSize: 15, paddingVertical: 8 },
   clearBtn: { width: 28, height: 28, borderRadius: 14 },
-  actions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: space.sm },
   compact: { minHeight: 40, paddingHorizontal: space.lg },
   start: { alignSelf: 'flex-start' },
   item: { paddingVertical: space.md, paddingHorizontal: space.lg, gap: 6 },
@@ -657,7 +659,7 @@ const styles = StyleSheet.create({
   itemBody: { gap: 6 },
   itemBodySelectable: { flex: 1, minWidth: 0 },
   itemHead: { flexWrap: 'wrap', flexDirection: 'row', alignItems: 'center', gap: space.sm },
-  sheetActions: { flexDirection: 'row', gap: space.sm, marginTop: space.md },
+  sheetActions: { marginTop: space.md },
   batchWrap: {
     position: 'absolute',
     left: space.md,

@@ -11,7 +11,7 @@ import { readingAttachment } from '../reading/assistant.ts';
 import { saveReading } from '../reading/state.ts';
 import { diaryAttachment } from '../diary/handoff.ts';
 import { addMistakeEntry, EMPTY_MISTAKE_STATE, parseDiaryMap, upsertDiaryEntry } from '../diary/model.ts';
-import { isCollection, SECTION_OPTIONS } from '../diary/sections.ts';
+import { SECTION_OPTIONS } from '../diary/sections.ts';
 import { DEFAULT_TAB_BAR, setTabHidden } from '../settings/tabBar.ts';
 import { history, saveEntry, saveLive, saveTip, tipsOf } from '../workout/state.ts';
 import { appGuide, guideMatches, guideRoute, screenTitle } from './appGuide.ts';
@@ -238,10 +238,16 @@ test('기록 guide destinations and source labels stay available with a hidden t
   assert.equal(screenTitle('diary', guide), '기록');
   assert.equal(guideMatches(guide, '기록')[0].id, 'diary');
   assert.equal(guide.find(entry => entry.id === 'dayReview')?.location, '기록 → 관찰일기');
+  assert.equal(guide.find(entry => entry.id === 'capture')?.location, '기록 → 깨달음');
+  const search = guideMatches(guide, '모든 기록 검색')[0];
+  assert.equal(search.location, '기록 → 모든 기록 검색');
+  assert.equal(search.route, '/records-search');
+  assert.deepEqual(guideMatches(guide, '노트함'), []);
+  assert.ok(!guide.some(entry => entry.route === '/diary?section=box'));
   for (const { value, label } of SECTION_OPTIONS) {
     const entry = guideMatches(guide, label)[0];
     assert.equal(entry.id, value);
-    assert.equal(entry.location, (isCollection(value) ? '기록 → 노트함 → ' : '기록 → ') + label);
+    assert.equal(entry.location, '기록 → ' + label);
     assert.equal(entry.route, '/diary?section=' + value);
     assert.ok(guide.find(item => item.id === 'diary')?.description.includes(label));
   }

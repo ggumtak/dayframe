@@ -1,5 +1,8 @@
+import assert from 'node:assert/strict';
+
 import { MORNING, USER_ID } from './fixtures.mjs';
-import { largeText, releases, rpc } from './record-preview.mjs';
+import { choose, notebook, notebooks, tab } from './notebooks.mjs';
+import { largeText, releases, rpc, scaleText } from './record-preview.mjs';
 
 const text = '상대의 말을 끝까지 듣고 요지를 파악하자. 말할 때는 나에게 집중하자.';
 const createdAt = '2026-12-10T02:00:00.000Z';
@@ -20,15 +23,22 @@ const day = { click: { text: '하루 한눈에' } };
 const expect = expectText => ({ expectText });
 const seeResolution = expect('하루의 다짐');
 const shared = { storage, initScript: rpc + releases, deviceScaleFactor: 1 };
-const strip = { measure: async page => {
-  const labels = ['관찰일기', '우정잉 일기', '실수노트', '노트함'];
-  for (const label of labels) {
-    const tab = page.getByRole('tab', { name: label, exact: true });
-    await tab.waitFor({ timeout: 3000 });
-    if (!await tab.evaluate(el => el.getBoundingClientRect().right <= innerWidth &&
-      [...el.querySelectorAll('*')].every(node => node.scrollWidth <= node.clientWidth + 1))) throw Error('Clipped ' + label);
+const sections = Object.keys(notebooks);
+const stableGrid = { measure: async page => {
+  const start = await notebook('thought').measure(page);
+  for (const section of sections.slice(1)) {
+    await tab(page, section).click({ timeout: 3000 });
+    assert.deepEqual(await notebook(section).measure(page), start);
   }
 } };
+const saved = value => ({ ...storage, 'dayframe-account': USER_ID, 'dayframe-diary-section': value });
+const unchanged = value => ({ measure: async page => {
+  assert.equal(await page.evaluate(() => localStorage.getItem('dayframe-diary-section')), value);
+} });
+const link = section => ({ measure: page => page.evaluate(next => {
+  history.pushState(null, '', '/diary?section=' + next + '&at=2');
+  dispatchEvent(new PopStateEvent('popstate', { state: null }));
+}, section) });
 
 // Verify a resolution update in isolation, without counting memo bailouts.
 function instrument() {
@@ -82,7 +92,7 @@ export default [
     storage: { ['local/bucket-v2/' + encodeURIComponent(USER_ID)]: JSON.stringify({
       revision: 1, base: { wishes, deletedIds: [] }, blocked: [], imported: [],
     }) },
-    steps: [{ measure: async page => {
+    steps: [notebook('bucket'), { measure: async page => {
       const target = page.getByText(wishes[21].title, { exact: true });
       await target.waitFor({ timeout: 3000 });
       const params = new URL(page.url()).searchParams;
@@ -197,24 +207,45 @@ export default [
     } },
     tap('하루 돌아보기'),
   ] },
-  ...[320, 412].flatMap(width => {
-    const viewport = { width, height: width === 320 ? 700 : 915 };
+  ...[320, 360, 412].flatMap(width => {
+    const viewport = { width, height: width === 320 ? 700 : width === 360 ? 760 : 915 };
     const shot = (name, path, steps = [], seed = storage) =>
       ({ ...shared, name: name + '-' + width, path, viewport, steps, storage: seed });
     return [
-      ...['thought', 'mistake', 'rewrite'].map(section => shot(section, '/diary?section=' + section, [strip])),
-      shot('collection', '/diary', [tap('노트함'), expect('깨달음')]),
-      { ...shot('box-large', '/diary?section=box', [expect('깨달음'), expect('모든 기록 검색')]), initScript: rpc + releases + largeText },
-      shot('insight', '/diary?section=insight', [tap('다짐: ' + text), tap('할 일에 표시'), expect('할 일에서 숨기기'), tap('취소'), seeResolution]),
+      ...sections.filter(id => id !== 'insight').map(id => shot(id, '/diary?section=' + id, [notebook(id, 3)])),
+      ...[1, 1.3, 1.5, 2].map(scale => ({
+        ...shot('notebooks-' + scale, '/diary', [stableGrid]),
+        initScript: shared.initScript + scaleText(scale),
+      })),
+      { ...shot('legacy-link-large', '/diary?section=box', [notebook('thought', 2), unchanged('insight')], saved('insight')),
+        initScript: shared.initScript + largeText },
+      shot('insight', '/diary?section=insight', [notebook('insight', 3), tap('다짐: ' + text), tap('할 일에 표시'), expect('할 일에서 숨기기'), tap('취소'), seeResolution]),
       shot('today-empty', '/', [{ rejectText: '하루의 다짐' }]),
       shot('today', '/', [seeResolution], active),
     ];
   }),
+  { ...shared, name: 'records-wrapped-labels', path: '/diary', viewport: narrow, initScript: shared.initScript + scaleText(2.5),
+    steps: [stableGrid, { measure: async page => {
+      assert.ok((await tab(page, 'note').boundingBox()).height > 48, 'wrapped labels must raise every cell');
+    } }] },
+  { ...shared, name: 'records-filtered', path: '/diary?section=insight',
+    storage: { ...storage, [key]: JSON.stringify([...items, ...older]) },
+    steps: [notebook('insight'), { fill: { label: '깨달음 찾기', value: '없는 말' } }, expect('찾는 기록이 없어요.'),
+      choose('note'), choose('insight'), expect('찾는 기록이 없어요.'),
+      { measure: async page => assert.equal(await page.getByLabel('깨달음 찾기').inputValue(), '없는 말') },
+      { rejectText: '아직 깨달음이나 다짐이 없어요.' }, tap('검색어 지우기'), expect(previous)] },
   { ...shared, name: 'records-back', path: '/diary?section=rewrite', steps: [
-    tap('노트함'), tap('버킷리스트'), tap('노트함으로 돌아가기'), tap('우정잉 일기'), tap('더 보기'), tap('우정잉 일기 검색'),
+    notebook('rewrite'), choose('bucket'), notebook('bucket'), choose('rewrite'), notebook('rewrite'),
+    tap('더 보기'), tap('우정잉 일기 검색'), expect('우정잉 일기 검색'),
   ] },
-  { ...shared, name: 'records-saved', path: '/diary', storage: { ...storage, 'dayframe-diary-section': 'insight' },
-    steps: [tap('노트함으로 돌아가기'), strip, tap('관찰일기'), tap('더 보기'), expect('AI 주제 받기')] },
+  { ...shared, name: 'records-search-access', path: '/diary', viewport: { width: 360, height: 640 },
+    steps: sections.flatMap(id => [choose(id), notebook(id), tap('모든 기록 검색'), expect('모든 기록 검색'), tap('뒤로'), notebook(id)]) },
+  { ...shared, name: 'records-saved', path: '/diary', storage: saved('insight'),
+    steps: [notebook('insight'), unchanged('insight'), choose('thought'), notebook('thought'), tap('더 보기'), expect('AI 주제 받기')] },
+  ...['box', 'invalid'].map(value => ({ ...shared, name: 'records-saved-' + value, path: '/diary', storage: saved(value),
+    steps: [notebook('thought'), unchanged(value)] })),
+  { ...shared, name: 'records-mounted-links', path: '/diary', storage: saved('note'),
+    steps: [notebook('note'), ...sections.flatMap(id => [link(id), notebook(id)]), link('box'), notebook('thought'), unchanged('note')] },
   { ...shared, name: 'records-switch', path: '/', storage: active, steps: [
     ...['오전', '오후', '저녁', '전체'].flatMap(label => [
       tap('더 보기'), { wait: 400 }, { click: { text: '시간대' } },

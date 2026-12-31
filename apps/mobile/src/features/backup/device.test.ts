@@ -75,6 +75,15 @@ test('every transferable store round-trips, including sparse legacy rows with no
   assert.deepEqual(mergeDevice(device, clean), {});
 });
 
+test('the old diary section round-trips unchanged and cannot replace a current choice', () => {
+  const key = 'dayframe-diary-section';
+  const old = { [key]: 'box' };
+  assert.deepEqual(sanitizeDevice(old), old);
+  assert.deepEqual(mergeDevice({}, sanitizeDevice(old)), old);
+  assert.deepEqual(mergeDevice({ [key]: 'note' }, old), {});
+  assert.deepEqual(sanitizeDevice({ [key]: 'unknown' }), {});
+});
+
 test('rewrite backups round-trip a standalone line and restore missing lines once without replacing local writing', () => {
   const happiness = { text: '따뜻한 물', updatedAt: day };
   const entry = { original: '원문', rewrite: '한 줄' };

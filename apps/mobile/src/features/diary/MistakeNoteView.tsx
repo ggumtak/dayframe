@@ -24,7 +24,7 @@ import { AiIcon } from '@/components/AiIcon';
 import { Checkbox } from '@/components/Checkbox';
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
-import { Button, Chip, Divider, Icon, IconButton, Row, Sheet, Txt } from '@/components/ui';
+import { Button, ButtonPair, Chip, Divider, Icon, IconButton, Row, Sheet, Txt } from '@/components/ui';
 import { claimedAccountId, queryClient } from '@/data/client';
 import { keys } from '@/data/keys';
 import { nextPosition, useTaskActions } from '@/data/tasks';
@@ -1449,8 +1449,8 @@ export function MistakeNoteView({
             <DraftsUnread />
             {editResumed ? <Txt variant="small" tone="muted" style={{ marginTop: space.sm }}>{EDIT_RESUMED}</Txt> : null}
             <View style={styles.editActions}>
-              <Button label="취소" kind="secondary" onPress={() => { finishEdit(); setEditingEntry(null); }} style={{ flex: 1 }} />
-              <Button label="저장" kind="primary" disabled={!canSaveEdit} onPress={handleSaveEdit} style={{ flex: 2 }} />
+              <ButtonPair secondary={{ label: '취소', kind: 'secondary', onPress: () => { finishEdit(); setEditingEntry(null); } }}
+                primary={{ label: '저장', disabled: !canSaveEdit, onPress: handleSaveEdit }} />
             </View>
           </>
         ) : null}
@@ -1537,7 +1537,7 @@ const styles = StyleSheet.create({
     fontFamily,
     fontSize: 15,
     lineHeight: 22,
-    minHeight: 88,
+    minHeight: 4 * 22 + 2 * space.md,
     borderRadius: radius.md,
     paddingHorizontal: space.md,
     paddingVertical: space.md,
@@ -1755,8 +1755,6 @@ const styles = StyleSheet.create({
     padding: space.md,
   },
   editActions: {
-    flexDirection: 'row',
-    gap: space.sm,
     marginTop: space.md,
   },
 });

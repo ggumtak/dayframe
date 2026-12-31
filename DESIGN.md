@@ -137,7 +137,7 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   habit with steps adds `n단계 시작`. Settled rows stay in place in quiet ink. Habits that are off today fold into one line
   at the bottom. The week squares, timer, amount and steps live on the habit's page, the day bars in 기록 한눈에 보기, and
   the view filter, 오늘 남은 습관, 순서 바꾸기, 보관한 습관 and routine runs under ⋯. Text here is 20, 16 and 13 only. Keep the list mounted
-  during a switch so the scroll position, filter, selection and active routine survive. Load skincare only on demand.
+  during a switch so the scroll position, filter, selection and active routine survive. 추천 습관 uses one card per category, frequency below each name and a separate 48 dp add button. Load skincare only on demand.
   The 피부 section opens on today's logical weekday and shows morning and evening products together. The current
   period uses the accent. Whole rows toggle today's checks. Other weekdays and the week overview are read-only.
   자세히 shows the original steps, notes, references and saved versions. Narrow tables repeat each column heading.
@@ -188,19 +188,27 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   routine default separately. Routine edits show removable chips below the note, hiding the 대체: line.
   Reorder views have drag and labelled arrows.
 - **AI 비서** opens from all eight tabs, 피부, task and habit detail, and settings. Its first card shows the source,
-  local 화면 찾기 and the prompt. Recent conversations and a two-column grid of tools follow. The composer
+  local 화면 찾기 and one connection prompt without a key. With a key, show the prompt and recent chats. Four tagged tools follow in two columns. The composer
   shows the source and a one-request writing attachment. Edits have selectable previews and deletes have a separate confirmation.
-- **기록** uses a fixed `관찰일기 · 실수노트 · 우정잉 일기` strip. 모아보기 opens 깨달음 or 버킷리스트.
+- **기록** keeps the same title and magnifier above six tabs in reading order, `관찰일기 · 우정잉 일기 · 실수노트` then
+  `깨달음 · 버킷리스트 · 자유노트`. The `surfaceMuted` grid has a 3 dp inset and 2 dp gaps. Equal cells are at least 48 dp high.
+  Use three columns when every label fits at both weights, otherwise two. Long labels wrap. The grid hides while the
+  software keyboard is open. The bracket keys cycle through the six tabs. Tapping 기록 again opens 관찰일기, then today.
   관찰일기 at rest has one filled button, `10:00 기록 남기기`. The writing keys (the time and `내리기`, nothing else) come with the cursor, in a bar that
-  keeps its height and shows the live count. Search, topics and AI랑 읽기 are in ⋯. Two empty days or more are one line that opens. Every date on the records screens is written `12월 18일 (금)`, with the year only from another year and the weekday left out where it is tight. An empty page offers `AI 주제 받기` under its grey words until the first letter. 깨달음 can show one 다짐 at the start of the scrollable 할 일 list across time filters.
-  버킷리스트 uses the 기록 app bar and keeps wishes in the chosen order. 우정잉 일기 replaces the original editor with a black
+  keeps its height and shows the live count. 일기 검색, topics and AI랑 읽기 are in ⋯. Two empty days or more are one line that opens. Every date on the records screens is written `12월 18일 (금)`, with the year only from another year and the weekday left out where it is tight. An empty page offers `AI 주제 받기` under its grey words until the first letter. 깨달음 can show one 다짐 at the start of the scrollable 할 일 list across time filters.
+  버킷리스트 keeps wishes in the chosen order. New and edited titles stay in memory across notebook changes until saved or cancelled.
+  우정잉 일기 replaces the original editor with a black
   cover (`redaction`) and light writing (`onRedaction`). Only saved rewrites appear in search and count in the last
   seven days. 우정잉 일기는 하루에 여러 편을 쓴 순서대로 보여 주며, 원문은 글마다 그 자리에서 열고 날짜나 화면을 벗어나면 다시 가린다.
   고마웠던 건은 짧은 질문을 곁들이고, 오늘의 행복 기준은 글 수와 별개로 날짜마다 한 줄을 자동 저장한다.
   실수노트 links to the most recent unfinished review from the previous eight weeks.
   이번 주 메모 belongs to the selected Sun–Sat week, 지난 메모 folds earlier notes, and AI summaries expand beyond two lines independently of 원문.
-- **모든 기록 검색** (`features/records`): one row in 검색, above the results while searching (it carries the words over) and a row in 모아보기. Results are grouped by kind, four rows first;
-  a result opens the exact entry with a back arrow to the same words. 우정잉 일기 shows saved rewrites only, never originals. Nothing is written or fetched.
+- Empty 깨달음, 버킷리스트 and 자유노트 show a 24 dp icon in a 56 dp circle above a centered muted message, 24 dp below the
+  preceding content. The first two keep their composers. An empty 자유노트 puts its only 새 글 쓰기 button below the message.
+  The 깨달음 and 실수노트 edit sheets and the 깨달음 composer give paired buttons equal space with an 8 dp gap. They stack when needed.
+- **모든 기록 검색** (`features/records`) opens from the magnifier beside 기록 or the row in 검색 that carries the search words over.
+  Results are grouped by kind, four rows first. A result opens the exact entry. Android Back and the notebook magnifier
+  return to the same results and query. 우정잉 일기 shows saved rewrites only, never originals. Nothing is written or fetched.
 - **Task detail** (`app/task/[id].tsx`): app bar (← · list/section, or ↑ parent for a subtask · 에일리 · ⋯) → meta line (checkbox ·
   one `날짜 · 시간 · 반복` button that opens the date sheet · the priority flag on the right; `이번만 건너뛰기` under it for a repeat) →
   title (20 px bold), note and link chips, then chips only for what is set → `추가 설정`, a closed fold that names what it holds (태그, 소요

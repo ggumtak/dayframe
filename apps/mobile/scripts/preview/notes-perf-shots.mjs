@@ -2,6 +2,7 @@
 //   node scripts/preview/run.mjs --shots scripts/preview/notes-perf-shots.mjs --out <dir>
 import { newNote, noteKey } from '../../../../packages/shared/notes.ts';
 import { USER_ID } from './fixtures.mjs';
+import { notebook, tab } from './notebooks.mjs';
 import { releases, rpc } from './record-preview.mjs';
 
 const uid = n => '00000000-0000-4000-8090-' + String(n).padStart(12, '0');
@@ -40,10 +41,10 @@ const type = async (page, name, field, value) => {
 
 export default [{
   name: 'notes-500', path: '/diary?section=thought', storage, initScript: rpc + releases + watch, viewport: { width: 360, height: 760 },
-  steps: [{ click: { label: '노트함' } }, { expectText: '자유노트' }, { wait: 600 }, { measure: async page => {
+  steps: [notebook('thought'), { measure: async page => {
     console.log('\n  500 notes, ' + letters + ' letters, CPU x6');
     await slow(page);
-    await timed(page, 'open the list', () => page.getByText('자유노트', { exact: true }).click(), () => page.getByText('예시 글 1', { exact: true }).waitFor());
+    await timed(page, 'open the list', () => tab(page, 'note').click(), () => page.getByText('예시 글 1', { exact: true }).waitFor());
     const search = page.getByLabel('제목, 내용, 책 이름 검색');
     await type(page, 'search', search, 'abcdefghij');
     await search.fill('');

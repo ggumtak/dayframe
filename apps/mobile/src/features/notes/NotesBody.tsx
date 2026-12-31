@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { type RefObject, useCallback, useDeferredValue, useMemo, useState } from 'react';
+import { type RefObject, useCallback, useDeferredValue, useLayoutEffect, useMemo } from 'react';
 import { FlatList, Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { Button, Divider, EmptyState, Icon, IconButton, ListSkeleton, Txt } from '@/components/ui';
@@ -16,29 +16,36 @@ import { unsavedNotes } from './writer';
 const write = () => openNewNote();
 const row = ({ item }: { item: NoteHit }) => <NoteRow page={item.page} found={item.found} onOpen={openNote} />;
 
-/** 기록 → 자유노트. The screen around it owns the header and its + button, so any layout can hold this list. */
-export function NotesBody({ owner, listRef, focused = true }: {
-  owner: string; listRef?: RefObject<FlatList | null>; focused?: boolean;
+/** The tab owns the header and its add button. */
+export function NotesBody({ owner, listRef, focused = true, onShowAdd, query, setQuery }: {
+  owner: string; listRef?: RefObject<FlatList | null>; focused?: boolean; onShowAdd: (show: boolean) => void;
+  query: string; setQuery: (text: string) => void;
 }) {
   const { colors } = useTheme();
   const { book, failed, unreadable, retry } = useNotes(owner);
   usePurge(owner, !!book);
   useAddShortcut(write, { enabled: focused });
-  const [query, setQuery] = useState('');
   const typed = useDeferredValue(query);
   const words = useMemo(() => searchWords(typed), [typed]);
   const pages = useMemo(() => book && liveNotes(book), [book]);
   const hits = useMemo(() => pages && findNotes(pages, words), [pages, words]);
   const removed = useMemo(() => book ? removedNotes(book).length : 0, [book]);
   const openTrash = useCallback(() => router.push('/deleted-notes'), []);
+  // Writing whose screen is gone but that the disk has not taken yet. It is tried again by itself.
+  const waiting = unsavedNotes(owner);
+  const blank = pages?.length === 0 && !waiting.length && !unreadable?.size && !words.length;
+  const empty = blank && !removed;
+  const showAdd = !!pages && !empty;
+  useLayoutEffect(() => {
+    onShowAdd(showAdd);
+    return () => onShowAdd(false);
+  }, [onShowAdd, showAdd]);
   if (!pages) {
     return failed ? <EmptyState title={c.loadError} action={<Button kind="secondary" label={c.retry} onPress={retry} />} /> : <ListSkeleton />;
   }
-  // Writing whose screen is gone but that the disk has not taken yet. It is tried again by itself.
-  const waiting = unsavedNotes(owner);
   return (
     <FlatList ref={listRef} data={hits} keyExtractor={hit => hit.page.id} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
-      initialNumToRender={12} maxToRenderPerBatch={12} windowSize={7} contentContainerStyle={styles.content}
+      initialNumToRender={12} maxToRenderPerBatch={12} windowSize={7} contentContainerStyle={[styles.content, blank && styles.empty]}
       renderItem={row} ItemSeparatorComponent={Divider}
       ListHeaderComponent={(
         <View style={styles.head}>
@@ -68,12 +75,13 @@ export function NotesBody({ owner, listRef, focused = true }: {
         </View>
       )}
       ListEmptyComponent={words.length ? <EmptyState title={c.noMatch} message={removed ? c.noMatchHint : undefined} />
-        : <EmptyState title={c.empty} action={<Button label={c.write} icon="plus" onPress={write} />} />} />
+        : blank ? <EmptyState compact icon="edit-3" title={c.empty} action={empty ? <Button label={c.write} icon="plus" onPress={write} /> : undefined} /> : undefined} />
   );
 }
 
 const styles = StyleSheet.create({
   content: { paddingHorizontal: space.sm, paddingBottom: space.xxl },
+  empty: { paddingTop: space.xl - space.xs },
   head: { gap: space.xs },
   notice: { paddingHorizontal: space.sm, paddingVertical: space.sm },
   search: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 44, borderRadius: radius.md, paddingLeft: space.md, marginHorizontal: space.sm },
