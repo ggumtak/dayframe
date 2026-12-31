@@ -59,7 +59,8 @@ export const notebook = (section, columns) => ({ measure: async page => {
     assert.equal(c.color, rgb(c.selected ? colors.accentText : colors.textMuted));
     if (c.selected) assert.ok(c.fill === rgb(colors.surface) && c.stroke > 0 && c.border === rgb(colors.border));
   }
-  const search = button(page, '모든 기록 검색'), ailey = button(page, 'AI 비서 에일리 열기');
+  // The tab that was open before stays in the page behind this one.
+  const search = button(page, '모든 기록 검색').last(), ailey = button(page, 'AI 비서 에일리 열기').last();
   const s = await search.boundingBox(), a = await ailey.boundingBox();
   const title = await page.getByRole('heading', { name: '기록', exact: true }).first().boundingBox();
   assert.ok(title && s && a && s.y + s.height <= frame.y && s.x + s.width <= a.x && s.width >= 40 && s.height >= 40);
@@ -105,7 +106,7 @@ export const emptyNotebook = (title, action) => ({ measure: async page => {
       gap: r.top - group.previousElementSibling.getBoundingClientRect().bottom };
   });
   assert.ok(Math.abs(shape.x - page.viewportSize().width / 2) < 1);
-  assert.equal(shape.gap, 24);
+  assert.equal(shape.gap, 24, 'the icon starts ' + shape.gap + ' below what is above it');
   assert.deepEqual([shape.w, shape.h, shape.size, shape.fill], [56, 56, '24px', rgb(colors.surfaceMuted)]);
   assert.deepEqual([shape.color, shape.align, shape.min], [rgb(colors.textMuted), 'center', '0px']);
   const filled = await page.getByRole('button').evaluateAll((keys, accent) => keys.filter(el => getComputedStyle(el).backgroundColor === accent)

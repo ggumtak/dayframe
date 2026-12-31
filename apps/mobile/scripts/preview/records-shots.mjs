@@ -103,7 +103,11 @@ export default [
       assert.equal(new URL(page.url()).pathname, '/records-search');
       assert.equal(await field(page, '검색어').inputValue(), '올레길');
       assert.equal(await field(page, wishes[0].title).count(), 1);
-    } }] },
+    } },
+    // A wish half typed on the page a result opened is still there after a look at the results.
+    tap(wishes[0].title), notebook('bucket'), { measure: page => field(page, '버킷리스트 입력').last().fill('쓰다 만 소망') },
+    tap('모든 기록 검색'), { wait: 400 }, tap(wishes[0].title), notebook('bucket'),
+    { measure: async page => assert.equal(await field(page, '버킷리스트 입력').last().inputValue(), '쓰다 만 소망') }] },
   { name: 'records-search-from-tasks', ...bucket, path: '/search', steps: [
     { fill: { label: '검색어', value: '올레길' } }, { click: { text: '‘올레길’ 일기·노트에서도 찾기' } }, { expectText: '모든 기록 검색' },
     { measure: async page => {

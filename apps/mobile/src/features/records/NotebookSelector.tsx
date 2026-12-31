@@ -18,6 +18,8 @@ export const NotebookSelector = memo(function NotebookSelector({ value, onChange
   useEffect(() => {
     const show = Keyboard.addListener('keyboardDidShow', () => setHidden(true));
     const hide = Keyboard.addListener('keyboardDidHide', () => setHidden(false));
+    // It may have opened or closed between the first render and here.
+    setHidden(Keyboard.isVisible());
     return () => { show.remove(); hide.remove(); };
   }, []);
 

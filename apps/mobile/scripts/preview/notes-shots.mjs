@@ -43,13 +43,13 @@ const large = { initScript: rpc + releases + grow + largeText };
 const tap = label => ({ click: { label } });
 const see = expectText => ({ expectText });
 const open = id => '/note?id=' + uid(id);
-const add = (inHeader = true) => ({ measure: async page => {
+const add = (inHeader = true, blank = !inHeader) => ({ measure: async page => {
   const action = page.getByRole('button', { name: '새 글 쓰기', exact: true });
   await action.first().waitFor({ timeout: 3000 });
   assert.equal(await action.count(), 1);
   const pos = await action.boundingBox(), grid = await tab(page, 'thought').boundingBox();
   assert.equal(pos.y < grid.y, inHeader);
-  assert.equal(await page.getByText('아직 쓴 글이 없어요.', { exact: true }).count(), inHeader ? 0 : 1);
+  assert.equal(await page.getByText('아직 쓴 글이 없어요.', { exact: true }).count(), blank ? 1 : 0);
 } });
 const empty = [notebook('note'), see('아직 쓴 글이 없어요.'), add(false), emptyNotebook('아직 쓴 글이 없어요.', '새 글 쓰기')];
 const fits = { measure: async page => {
@@ -69,7 +69,7 @@ export default [
   { ...base, ...size(320), ...large, name: 'notes-list-320-large', steps: [see('오늘 떠오른 문장'), fits] },
   { ...base, name: 'notes-empty', storage: storage([]), steps: empty },
   { ...base, ...size(320), ...large, name: 'notes-empty-320-large', storage: storage([]), steps: [...empty, fits] },
-  { ...base, name: 'notes-trash-only', storage: storage(removed), steps: [see('최근 삭제한 글 2개'), add(), fits] },
+  { ...base, name: 'notes-trash-only', storage: storage(removed), steps: [see('최근 삭제한 글 2개'), add(true, true), fits] },
   { ...base, name: 'notes-unreadable', storage: storage([{ ...samples[0], version: 2 }]),
     steps: [see('지금 앱에서는 열 수 없는 글이 1개 있어 그대로 두었어요.'), add(), fits] },
   { ...base, name: 'notes-first', storage: storage([]), steps: [...empty, tap('새 글 쓰기'),

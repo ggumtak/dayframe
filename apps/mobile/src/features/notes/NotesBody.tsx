@@ -33,7 +33,8 @@ export function NotesBody({ owner, listRef, focused = true, onShowAdd, query, se
   const openTrash = useCallback(() => router.push('/deleted-notes'), []);
   // Writing whose screen is gone but that the disk has not taken yet. It is tried again by itself.
   const waiting = unsavedNotes(owner);
-  const empty = pages?.length === 0 && !removed && !waiting.length && !unreadable?.size && !words.length;
+  const blank = pages?.length === 0 && !waiting.length && !unreadable?.size && !words.length;
+  const empty = blank && !removed;
   const showAdd = !!pages && !empty;
   useLayoutEffect(() => {
     onShowAdd(showAdd);
@@ -44,7 +45,7 @@ export function NotesBody({ owner, listRef, focused = true, onShowAdd, query, se
   }
   return (
     <FlatList ref={listRef} data={hits} keyExtractor={hit => hit.page.id} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
-      initialNumToRender={12} maxToRenderPerBatch={12} windowSize={7} contentContainerStyle={[styles.content, !pages.length && !words.length && styles.empty]}
+      initialNumToRender={12} maxToRenderPerBatch={12} windowSize={7} contentContainerStyle={[styles.content, blank && styles.empty]}
       renderItem={row} ItemSeparatorComponent={Divider}
       ListHeaderComponent={(
         <View style={styles.head}>
@@ -74,7 +75,7 @@ export function NotesBody({ owner, listRef, focused = true, onShowAdd, query, se
         </View>
       )}
       ListEmptyComponent={words.length ? <EmptyState title={c.noMatch} message={removed ? c.noMatchHint : undefined} />
-        : <EmptyState compact icon="edit-3" title={c.empty} action={empty ? <Button label={c.write} icon="plus" onPress={write} /> : undefined} />} />
+        : blank ? <EmptyState compact icon="edit-3" title={c.empty} action={empty ? <Button label={c.write} icon="plus" onPress={write} /> : undefined} /> : undefined} />
   );
 }
 

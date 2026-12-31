@@ -476,7 +476,7 @@ export function EmptyState({ icon, art, showArt, compact, title, message, action
     </View>
   ) : null;
   return (
-    <View style={[styles.empty, compact && styles.emptyCompact, decoration && art ? styles.emptyWithArt : null]}>
+    <View style={[compact ? styles.emptyCompact : styles.empty, decoration && art ? styles.emptyWithArt : null]}>
       {decoration}
       <Txt variant="body" tone="muted" style={{ textAlign: 'center' }}>{title}</Txt>
       {message ? <Txt variant="small" tone="faint" style={{ textAlign: 'center' }}>{message}</Txt> : null}
@@ -921,7 +921,7 @@ const styles = StyleSheet.create({
   skeletonTitle: { height: 15, borderRadius: 6 },
   skeletonMeta: { height: 11, borderRadius: 5 },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: space.sm, padding: space.xxl, minHeight: 240 },
-  emptyCompact: { flex: 0, minHeight: 0, padding: 0 },
+  emptyCompact: { alignItems: 'center', gap: space.sm },
   emptyWithArt: { paddingVertical: space.xl },
   emptyArt: { marginBottom: space.xs },
   emptyIcon: { width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center', marginBottom: space.sm },

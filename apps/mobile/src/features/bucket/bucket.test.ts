@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { isDeviceStoreKey } from '../backup/format.ts';
 import { diaryKey, recordKeys } from '../sync/records.ts';
 
-import { createBucketDraft } from './draft.ts';
+import { bucketDraft, createBucketDraft } from './draft.ts';
 import { bucketDiskKey, bucketKey, bucketRecord } from './state.ts';
 
 test('a new wish and rename survive leaving the notebook without being submitted', async () => {
@@ -39,6 +39,44 @@ test('a new wish and rename survive leaving the notebook without being submitted
   assert.deepEqual(writing.read(), { draft: '' });
 });
 
+test('every open 기록 screen shares one draft until the account changes', () => {
+  const first = bucketDraft('A');
+  first.type('여름 산책');
+  assert.equal(bucketDraft('A').read().draft, '여름 산책');
+  assert.equal(bucketDraft('B').read().draft, '');
+  assert.equal(bucketDraft('A').read().draft, '');
+});
+
+test('leaving ends a rename that was only opened and keeps one that was typed', () => {
+  const writing = createBucketDraft('A');
+  const wish = { id: '1', title: '바다', alternatives: ['산'], done: false };
+  for (const title of ['바다', '산']) {
+    writing.edit(wish, title);
+    assert.equal(writing.pending(), false);
+    writing.leave();
+    assert.equal(writing.read().rename, undefined);
+  }
+  writing.edit(wish, '바다');
+  writing.type('밤바다');
+  writing.leave();
+  assert.equal(writing.pending(), true);
+  assert.equal(writing.read().rename?.title, '밤바다');
+});
+
+test('typing during a slow rename leaves the next save starting from the title just written', async () => {
+  const writing = createBucketDraft('A');
+  writing.edit({ id: '1', title: '바다', alternatives: ['산'], done: false }, '바다');
+  writing.type(' 밤바다 ');
+  const gate = Promise.withResolvers<void>();
+  const save = writing.save(() => gate.promise);
+  writing.type('밤바다 보기');
+  gate.resolve();
+  assert.equal(await save, false);
+  assert.equal(await writing.save(async (title, wish) => {
+    assert.deepEqual([title, wish?.title, wish?.alternatives], ['밤바다 보기', '밤바다', undefined]);
+  }), true);
+});
+
 test('a late save can neither submit twice nor erase later input, even when the text matches', async () => {
   const writing = createBucketDraft('A');
   for (const rename of [false, true]) {
@@ -59,9 +97,6 @@ test('a late save can neither submit twice nor erase later input, even when the 
   assert.equal(writing.read().draft, '가는 길');
   writing.cancel();
   writing.type('');
-  writing.edit({ id: '1', title: '바다', done: false }, '바다');
-  assert.equal(writing.pending(), true);
-  writing.cancel();
   assert.equal(writing.pending(), false);
 });
 

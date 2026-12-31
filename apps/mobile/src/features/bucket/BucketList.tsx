@@ -21,11 +21,11 @@ import { useUnsaved } from '@/lib/useUnsaved';
 import { radius, space, type, useTheme } from '@/theme';
 
 import { bucketFor, type BucketWish, StaleWishError } from './bucket';
-import { createBucketDraft } from './draft';
+import { bucketDraft } from './draft';
 import { reorderWish } from './reorder';
 
 export function useBucketDraft(owner = '') {
-  const writing = useMemo(() => createBucketDraft(owner), [owner]);
+  const writing = useMemo(() => bucketDraft(owner), [owner]);
   useUnsaved(useSyncExternalStore(writing.subscribe, writing.pending, writing.pending));
   return writing;
 }
@@ -68,6 +68,8 @@ export function BucketListBody({ writing, scrollRef, focused = true, wishId, at 
     void refresh();
     return () => { active = false; stop(); };
   }, [store, retry]);
+
+  useEffect(() => () => writing.leave(), [writing]);
 
   const linked = useRef<ViewInstance>(null);
   const jumped = useRef<string | undefined>(undefined);
