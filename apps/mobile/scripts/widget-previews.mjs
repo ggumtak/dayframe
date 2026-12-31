@@ -134,6 +134,9 @@ const widgets = [
     + quickIcon(`<circle cx="11" cy="11" r="6.5" fill="none" stroke="${c.muted}" stroke-width="2"/><path d="M16 16l4 4" stroke="${c.muted}" stroke-width="2" stroke-linecap="round"/>`)
     + quickIcon(`<circle cx="12" cy="12" r="8" fill="none" stroke="${c.muted}" stroke-width="2"/><path d="M12 8v4l2.8 1.8" fill="none" stroke="${c.muted}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`)
     + `</div>` },
+  { name: 'diary', width: 170, height: 60, plain: true, body: `<div style="display:flex;align-items:center;justify-content:center;height:100%;padding:0 10px">`
+    + `<svg width="20" height="20" viewBox="0 0 24 24"><path d="M4.5 19.5l1-4L16 5a2.1 2.1 0 0 1 3 3L8.5 18.5z" fill="none" stroke="${c.accent}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+    + `<div style="font-size:14px;font-weight:700;margin-left:8px">관찰일기 쓰기</div></div>` },
   // widgets.tsx's WALLS.day and windowLight.
   { name: 'resolution', width: 340, height: 180, plain: true, body: `<div style="position:relative;height:100%;background:linear-gradient(125deg,#DCD8D1,#CCC4BA);display:flex;flex-direction:column;justify-content:center;padding:12px 20px;color:#2B2A28">`
     + `<svg style="position:absolute;inset:0" width="340" height="180" viewBox="0 0 320 170"><g transform="translate(166 6) rotate(5) skewX(-10)">${[0, 1.5, 3].flatMap((inset) => [0, 1].flatMap((column) => [0, 1, 2, 3].map((row) =>
@@ -153,7 +156,8 @@ for (const widget of widgets) {
   await page.setViewportSize({ width: widget.width, height: widget.height });
   writeFileSync(sheet, `<meta charset="utf-8"><style>${css}</style><div class="frame" style="width:${widget.width}px;height:${widget.height}px;${widget.plain ? 'padding:0' : ''}">${widget.body}</div>`);
   await page.goto(pathToFileURL(sheet).href);
-  await page.evaluate(() => document.fonts.ready);
+  // The regular weight is what is checked, also for a widget that has no text in it.
+  await page.evaluate(() => document.fonts.load('15px Pretendard').then(() => document.fonts.ready));
   if (!(await page.evaluate(() => document.fonts.check('15px Pretendard')))) throw new Error('Pretendard did not load');
   const png = await page.screenshot({ omitBackground: true });
   await sharp(png).webp({ lossless: true, effort: 6 }).toFile(join(out, widget.name + '.webp'));

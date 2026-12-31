@@ -432,6 +432,23 @@ export function insertDiaryTime(
   return { text: nextText, cursor: before.length + fitted.length };
 }
 
+/**
+ * The day with a note at its end. A full day keeps it beside its text, under 이 날짜의 다른 기록. `again`: it may be there
+ * already, and is not added twice.
+ */
+export function withDiaryNote(map: DiaryMap, date: string, note: string, again: boolean, nowIso: string): DiaryMap {
+  const text = note.trim();
+  if (!text) return map;
+  const entry = map[date];
+  if (again && (entry?.content.includes(text) || entry?.otherTexts?.includes(text))) return map;
+  const next = joinDiaryText(entry?.content ?? '', text);
+  if (next !== null) return upsertDiaryEntry(map, date, next, nowIso);
+  return { ...map, [date]: {
+    ...(entry ?? { date, content: '', promptUsed: null, createdAt: nowIso }), updatedAt: nowIso,
+    otherTexts: [...new Set([...(entry?.otherTexts ?? []), text])],
+  } };
+}
+
 /** Whether every 일기 쓰기 of one 에일리 batch fits its day, in the order they are written. */
 export function diaryWritesFit(
   map: DiaryMap,

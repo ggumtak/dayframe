@@ -17,5 +17,22 @@
                     android:host="quick-add" />
             </intent-filter>
         </activity>
+        <!-- Exported because Android opens no unexported screen by its address, which is all a widget has. Not BROWSABLE: no web page opens it. -->
+        <activity
+            android:name=".DiaryNoteActivity"
+            android:theme="@style/DayframeQuickAddOverlay"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:launchMode="singleInstance"
+            android:windowSoftInputMode="stateVisible|adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data
+                    android:scheme="dayframe-overlay"
+                    android:host="diary" />
+            </intent-filter>
+        </activity>
     </application>
 </manifest>

@@ -37,6 +37,7 @@ import {
   updateMistakeFixPlan,
   updateMistakeRawText,
   upsertDiaryEntry,
+  withDiaryNote,
 } from './model';
 import { hydrateWeeklyMemos, memoCopies, parseWeeklyMemos, type WeeklyMemos, writeWeeklyMemo } from './weeklyMemo';
 
@@ -151,6 +152,14 @@ export function saveDiaryContent(date: string, content: string, promptUsed?: str
     }
     return upsertDiaryEntry(prev, date, content, nowIso, promptUsed);
   });
+}
+
+/**
+ * What the widget's window wrote goes to the end of that day. Resolves once it is on disk and rejects when it isn't, so the
+ * widget's copy is kept until then. `again`: an earlier run may have added it before it was cut off.
+ */
+export function addDiaryNote(date: string, text: string, again: boolean): Promise<void> {
+  return diaryStore.commit(map => withDiaryNote(map, date, text, again, new Date().toISOString()));
 }
 
 /**

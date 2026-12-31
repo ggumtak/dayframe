@@ -10,9 +10,10 @@ import org.json.JSONObject
 
 /**
  * One private record in noBackupFilesDir, which Android copies neither to the cloud nor to a new phone: the sentence, the
- * switch and the waiting shares must not come back without the account they belong to.
+ * switch, the waiting shares and what the 관찰일기 widget keeps (modules/widget-quick-add) must not come back without the
+ * account they belong to.
  */
-internal class Kept<T : Any>(
+class Kept<T : Any>(
   private val name: String, private val empty: T, private val parse: (JSONObject) -> T, private val format: (T) -> JSONObject,
 ) {
   @Volatile private var known: T? = null
@@ -61,4 +62,4 @@ internal class Kept<T : Any>(
   }
 }
 
-internal fun JSONObject.text(key: String): String? = if (isNull(key)) null else getString(key)
+fun JSONObject.text(key: String): String? = if (isNull(key)) null else getString(key)

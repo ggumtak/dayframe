@@ -45,7 +45,7 @@ import { changePendingAdds, type PendingQuickAdd, readPendingAdds, readSnapshot,
 import { ACTIONS, type WidgetName, WIDGETS } from './names';
 import { EVENING_HOUR, resolutionFace, type WidgetResolution } from './resolution';
 import { unclaimedCopy } from './unclaimedCopy';
-import { calendarWidget, focusWidget, habitsWidget, quickAddWidget, resolutionWidget, todayWidget, upcomingWidget } from './widgets';
+import { calendarWidget, diaryWidget, focusWidget, habitsWidget, quickAddWidget, resolutionWidget, todayWidget, upcomingWidget } from './widgets';
 
 const ACCENT_KEY = 'dayframe-accent';
 const FOCUS_PREFS_KEY = 'dayframe-focus-prefs';
@@ -174,6 +174,8 @@ export function drawWidget(name: string, snapshot: WidgetSnapshot, now = Date.no
       const day = logicalToday(zone, dayStartHour, Temporal.Instant.fromEpochMilliseconds(now)).toString();
       return resolutionWidget({ face: resolutionFace(snapshot, day, hour, dayStartHour) });
     }
+    case WIDGETS.diary:
+      return diaryWidget({ accent });
     case WIDGETS.quickAdd:
       return quickAddWidget({ accent, focusMinutes: prefs.focusPrimaryMinutes, notice, repairId: snapshot.repairs?.[0]?.id });
     case WIDGETS.calendar: {
@@ -310,7 +312,7 @@ export async function leaveAccount(): Promise<boolean> {
     await redrawWidgets(SIGNED_OUT_SNAPSHOT);
   });
   queue = clearing.catch(() => {});
-  const [wall] = await Promise.all([resolutionWall?.forget().catch(() => false) ?? true, queue]);
+  const [wall] = await Promise.all([resolutionWall?.forget().catch(() => false) ?? true, queue, widgetQuickAdd?.leaveDiary().catch(() => {})]);
   return wall;
 }
 

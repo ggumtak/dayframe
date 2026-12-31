@@ -17,7 +17,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   export const uuid = () => 'new', widgetStart = (_, begin) => begin();
   const quiet = async () => {}, noop = () => null;
   export { quiet as requestWidgetUpdate, quiet as setNotificationChannelAsync, noop as onRecordChange, noop as cancelOccurrence, noop as cancelHabitAlert,
-    noop as completeOccurrence, noop as calendarWidget, noop as focusWidget, noop as habitsWidget, noop as quickAddWidget, noop as resolutionWidget, noop as todayWidget,
+    noop as completeOccurrence, noop as calendarWidget, noop as focusWidget, noop as habitsWidget, noop as diaryWidget, noop as quickAddWidget, noop as resolutionWidget, noop as todayWidget,
     noop as upcomingWidget };
   export const AndroidImportance = {}, AndroidNotificationVisibility = {}, SchedulableTriggerInputTypes = { DATE: 'date' },
     AppState = { addEventListener() {} }, Platform = { OS: 'android' }, Appearance = { getColorScheme: () => 'dark' }, getCalendars = () => [{ timeZone: 'Asia/Seoul' }];

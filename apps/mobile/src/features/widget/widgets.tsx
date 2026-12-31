@@ -70,6 +70,8 @@ const focusIcon = (color: string) =>
   svg(`<circle cx="12" cy="12" r="8" fill="none" stroke="${color}" stroke-width="2"/><path d="M12 8v4l2.8 1.8" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`);
 const plus = (background: string, foreground: string) =>
   svg(`<circle cx="12" cy="12" r="12" fill="${background}"/><path d="M12 7.5v9M7.5 12h9" stroke="${foreground}" stroke-width="2.0" stroke-linecap="round"/>`, 24);
+const penIcon = (color: string) =>
+  svg(`<path d="M4.5 19.5l1-4L16 5a2.1 2.1 0 0 1 3 3L8.5 18.5z" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`);
 const postponeIcon = (color: string) =>
   svg(`<path d="M5 12h13M13 7l5 5-5 5" fill="none" stroke="${color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`);
 
@@ -512,6 +514,24 @@ function QuickAdd({ focusMinutes = 25, notice, repairId, palette }: QuickAddWidg
   );
 }
 export const quickAddWidget = (props: QuickAddWidgetProps = {}) => both(QuickAdd, props);
+
+// ---- 관찰일기 쓰기 (2×1). Never shows what was written: anyone can see a home screen.
+
+function DiaryWrite({ palette }: { palette: Palette }) {
+  return (
+    <FlexWidget
+      clickAction="OPEN_URI" clickActionData={{ uri: 'dayframe-overlay://diary' }} accessibilityLabel="관찰일기 쓰기"
+      style={{
+        height: 'match_parent', width: 'match_parent', backgroundColor: palette.background, borderRadius: RADIUS,
+        flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10,
+      }}>
+      <SvgWidget svg={penIcon(palette.accent)} style={{ height: 20, width: 20 }} />
+      <TextWidget text="관찰일기 쓰기" maxLines={1} truncate="END"
+        style={{ fontSize: 14, fontWeight: '700', color: palette.text, marginLeft: 8 }} />
+    </FlexWidget>
+  );
+}
+export const diaryWidget = (props: { accent?: AccentId } = {}) => both(DiaryWrite, props);
 
 // ---- 달력
 
