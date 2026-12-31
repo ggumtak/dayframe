@@ -1,9 +1,10 @@
 import { router } from 'expo-router';
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, View } from 'react-native';
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, View, type ViewInstance } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Chip, Header, Icon, IconButton, safeBack, Screen, Txt } from '@/components/ui';
+import { Chip, Divider, Header, Icon, IconButton, safeBack, Screen, SectionCard, Txt } from '@/components/ui';
+import { useChoiceRail } from '@/components/useChoiceRail';
 import { useHabitActions, useHabits } from '@/data/habits';
 import { HabitAvatar } from '@/features/habits/HabitAvatar';
 import { type HabitTimeOfDay, setHabitMeta } from '@/features/habits/habitMeta';
@@ -35,55 +36,49 @@ function inferTimeOfDay(routine: Routine): HabitTimeOfDay {
   return 'anytime';
 }
 
-const PresetCard = memo(function PresetCard({
-  routine, added, focused, onOpen, onQuickAdd,
+const AVATAR = 36;
+const PresetRow = memo(function PresetRow({
+  routine, added, onOpen, onQuickAdd,
 }: {
   routine: Routine;
   added: boolean;
-  focused: boolean;
   onOpen: (routine: Routine) => void;
   onQuickAdd: (routine: Routine) => void;
 }) {
   const { colors } = useTheme();
   return (
-    <Pressable
-      accessibilityRole="button" accessibilityState={{ selected: added }}
-      accessibilityLabel={`${routine.name}, ${routineLabel(routine)}${added ? ', 이미 추가한 습관, 자세히 보기' : ', 눌러서 설정하고 추가하기'}`}
-      onPress={() => onOpen(routine)}
-      style={({ pressed }) => [styles.card, {
-        backgroundColor: focused ? colors.accentSoft : colors.surface,
-        borderColor: focused ? colors.accent : added ? colors.accentSoft : colors.border,
-        opacity: pressed ? 0.78 : 1,
-      }]}>
-      <HabitAvatar name={routine.name} emoji={routine.emoji} size={36} />
-      <Txt variant="bodyStrong" numberOfLines={1} style={{ flex: 1 }}>{routine.name}</Txt>
-      <Txt variant="caption" tone="faint" tabular>{routineLabel(routine)}</Txt>
-      {added ? (
-        <View style={styles.addedMark} accessible accessibilityLabel="추가됨">
-          <Icon name="check" size={15} color={colors.accentText} />
-          <Icon name="chevron-right" size={15} color={colors.textFaint} />
+    <>
+      <Pressable
+        accessibilityRole="button" accessibilityState={{ selected: added }}
+        accessibilityLabel={`${routine.name}, ${routineLabel(routine)}${added ? ', 이미 추가한 습관, 자세히 보기' : ', 눌러서 설정하고 추가하기'}`}
+        onPress={() => onOpen(routine)}
+        style={({ pressed }) => [styles.main, pressed && { backgroundColor: colors.surfaceMuted }]}>
+        <HabitAvatar name={routine.name} emoji={routine.emoji} size={AVATAR} />
+        <View style={styles.words}>
+          <Txt variant="bodyStrong">{routine.name}</Txt>
+          <Txt variant="small" tone="muted" tabular>{routineLabel(routine)}</Txt>
         </View>
-      ) : (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`${routine.name} 바로 추가`}
-          hitSlop={6}
-          onPress={() => onQuickAdd(routine)}
-          style={({ pressed }) => [
-            styles.quickAddBtn,
-            {
-              backgroundColor: pressed ? colors.border : colors.surfaceMuted,
-              borderColor: colors.border,
-            },
-          ]}>
-          <Icon name="plus" size={16} color={colors.accentText} />
+        {added ? (
+          <View style={styles.action}>
+            <Icon name="check" size={15} color={colors.accentText} />
+            <Icon name="chevron-right" size={15} color={colors.textFaint} />
+          </View>
+        ) : null}
+      </Pressable>
+      {added ? null : (
+        <Pressable accessibilityRole="button" accessibilityLabel={`${routine.name} 바로 추가`}
+          onPress={() => onQuickAdd(routine)} style={styles.action}>
+          {({ pressed }) => (
+            <View style={[styles.circle, { backgroundColor: pressed ? colors.border : colors.surfaceMuted, borderColor: colors.border }]}>
+              <Icon name="plus" size={16} color={colors.accentText} />
+            </View>
+          )}
         </Pressable>
       )}
-    </Pressable>
+    </>
   );
 });
 
-/** 습관 갤러리: ready-made habits by category. Tap `+` to add immediately, or tap a card to customize or inspect it. */
 export default function Routines() {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
@@ -91,8 +86,12 @@ export default function Routines() {
   useScreenContext('routines', isFocused);
   const { data: habits } = useHabits();
   const actions = useHabitActions();
-  const [category, setCategory] = useState(galleryCategories[0].title);
+  const [category, setCategory] = useState(0);
+  const { scrollProps, onItemLayout } = useChoiceRail(category);
+  const { items } = galleryCategories[category];
   const scrollRef = useRef<ScrollViewInstance>(null);
+  const focusedRow = useRef<ViewInstance>(null);
+  const viewport = useRef({ y: 0, height: 0 });
   const added = useRef(new Set<string>());
   // Once the list has the new habit, `ownedByKey` speaks for it (and a habit deleted since can be added again).
   useEffect(() => { added.current.clear(); }, [habits]);
@@ -105,7 +104,6 @@ export default function Routines() {
     }
     return map;
   }, [habits]);
-  const shown = useMemo(() => galleryCategories.find((item) => item.title === category) ?? galleryCategories[0], [category]);
 
   const open = useCallback((routine: Routine) => {
     const existingId = ownedByKey.get(routineKey(routine.name));
@@ -163,20 +161,29 @@ export default function Routines() {
     });
   }, [ownedByKey, actions]);
 
-  const cursor = useListCursor(shown.items, routineName, {
-    enabled: isFocused,
-    scrollRef,
-    estimatedRowHeight: 62,
-  });
+  const cursor = useListCursor(items, routineName, { enabled: isFocused });
+  const reveal = useCallback(() => {
+    const list = scrollRef.current;
+    const content = list?.getInnerViewRef();
+    const row = focusedRow.current;
+    if (!list || !content || !row) return;
+    row.measureLayout(content, (_x, top, _width, height) => {
+      const { y, height: visible } = viewport.current;
+      if (row !== focusedRow.current || !visible || (top >= y && top + height <= y + visible)) return;
+      list.scrollTo({ y: Math.max(0, top - Math.max(0, visible - height) / 2), animated: false });
+    });
+  }, []);
+  useLayoutEffect(() => { if (cursor.focusedId) reveal(); }, [cursor.focusedId, reveal]);
 
-  const switchCategory = (delta: -1 | 1) => {
-    const idx = galleryCategories.findIndex((item) => item.title === category);
-    const current = idx >= 0 ? idx : 0;
-    const next = (current + delta + galleryCategories.length) % galleryCategories.length;
-    haptic.tap();
-    setCategory(galleryCategories[next].title);
+  const chooseCategory = (index: number) => {
+    if (index === category) return;
+    setCategory(index);
     cursor.clear();
     scrollRef.current?.scrollTo({ y: 0, animated: false });
+  };
+  const switchCategory = (delta: -1 | 1) => {
+    haptic.tap();
+    chooseCategory((category + delta + galleryCategories.length) % galleryCategories.length);
   };
 
   const create = () => router.push('/habit/new');
@@ -222,38 +229,48 @@ export default function Routines() {
         title="추천 습관"
         left={<IconButton name="arrow-left" label="뒤로" onPress={safeBack} />}
         right={<IconButton name="plus" label="직접 만들기" onPress={create} color={colors.textMuted} />} />
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filters} style={{ flexGrow: 0, flexShrink: 0 }}>
-        {galleryCategories.map((item) => (
-          <Chip key={item.title} icon={item.icon} label={item.title} selected={category === item.title} onPress={() => setCategory(item.title)} />
+      <ScrollView {...scrollProps} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filters} style={{ flexGrow: 0, flexShrink: 0 }}>
+        {galleryCategories.map((item, index) => (
+          <View key={item.title} onLayout={event => onItemLayout(index, event)} style={styles.filter}>
+            <Chip icon={item.icon} label={item.title} selected={category === index} onPress={() => chooseCategory(index)} />
+          </View>
         ))}
       </ScrollView>
       <ScrollView
         ref={scrollRef}
         style={{ flex: 1 }}
-        contentContainerStyle={{ padding: space.lg, paddingTop: space.sm, paddingBottom: insets.bottom + space.xl, gap: space.sm }}>
-        {shown.items.map((routine) => (
-          <PresetCard
-            key={routine.name}
-            routine={routine}
-            added={ownedByKey.has(routineKey(routine.name))}
-            focused={cursor.focusedId === routine.name}
-            onOpen={open}
-            onQuickAdd={quickAdd}
-          />
-        ))}
+        onLayout={event => { viewport.current.height = event.nativeEvent.layout.height; reveal(); }}
+        onContentSizeChange={reveal}
+        onScroll={event => { viewport.current.y = event.nativeEvent.contentOffset.y; }} scrollEventThrottle={16}
+        contentContainerStyle={{ paddingTop: space.sm, paddingBottom: insets.bottom + space.xl }}>
+        {items.length ? (
+          <SectionCard>
+            {items.map((routine, index) => {
+              const focused = cursor.focusedId === routine.name;
+              return (
+                <Fragment key={routine.name}>
+                  {index ? <Divider inset={space.lg + AVATAR + space.md} /> : null}
+                  <View ref={focused ? focusedRow : undefined} style={[styles.row, focused && { backgroundColor: colors.accentSoft }]}>
+                    <PresetRow routine={routine} added={ownedByKey.has(routineKey(routine.name))} onOpen={open} onQuickAdd={quickAdd} />
+                    {focused ? <View pointerEvents="none" style={[styles.focusBar, { backgroundColor: colors.accent }]} /> : null}
+                  </View>
+                </Fragment>
+              );
+            })}
+          </SectionCard>
+        ) : null}
       </ScrollView>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  filters: { gap: 6, paddingHorizontal: space.lg, paddingBottom: space.sm, alignItems: 'center' },
-  card: {
-    flexDirection: 'row', alignItems: 'center', gap: space.sm + 2, paddingVertical: space.sm + 2, paddingHorizontal: space.md,
-    borderRadius: radius.lg, borderWidth: 1,
-  },
-  addedMark: { flexDirection: 'row', minWidth: 34, height: 34, gap: 2, alignItems: 'center', justifyContent: 'center' },
-  quickAddBtn: {
-    width: 34, height: 34, borderRadius: 17, borderWidth: 1, alignItems: 'center', justifyContent: 'center',
-  },
+  filters: { gap: 6, paddingHorizontal: space.lg, alignItems: 'center' },
+  filter: { minHeight: 46, justifyContent: 'center' },
+  row: { flexDirection: 'row', paddingRight: space.sm },
+  main: { flex: 1, flexDirection: 'row', alignItems: 'center', paddingLeft: space.lg },
+  words: { flex: 1, marginLeft: space.md, marginRight: space.sm, paddingVertical: 10, gap: 2 },
+  action: { width: 48, minHeight: 48, flexDirection: 'row', gap: 2, alignItems: 'center', justifyContent: 'center' },
+  circle: { width: 34, height: 34, borderRadius: radius.pill, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  focusBar: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 3 },
 });

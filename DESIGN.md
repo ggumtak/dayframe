@@ -137,7 +137,7 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   habit with steps adds `n단계 시작`. Settled rows stay in place in quiet ink. Habits that are off today fold into one line
   at the bottom. The week squares, timer, amount and steps live on the habit's page, the day bars in 기록 한눈에 보기, and
   the view filter, 오늘 남은 습관, 순서 바꾸기, 보관한 습관 and routine runs under ⋯. Text here is 20, 16 and 13 only. Keep the list mounted
-  during a switch so the scroll position, filter, selection and active routine survive. Load skincare only on demand.
+  during a switch so the scroll position, filter, selection and active routine survive. 추천 습관 uses one card per category, frequency below each name and a separate 48 dp add button. Load skincare only on demand.
   The 피부 section opens on today's logical weekday and shows morning and evening products together. The current
   period uses the accent. Whole rows toggle today's checks. Other weekdays and the week overview are read-only.
   자세히 shows the original steps, notes, references and saved versions. Narrow tables repeat each column heading.
@@ -188,7 +188,7 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   routine default separately. Routine edits show removable chips below the note, hiding the 대체: line.
   Reorder views have drag and labelled arrows.
 - **AI 비서** opens from all eight tabs, 피부, task and habit detail, and settings. Its first card shows the source,
-  local 화면 찾기 and the prompt. Recent conversations and a two-column grid of tools follow. The composer
+  local 화면 찾기 and one connection prompt without a key. With a key, show the prompt and recent chats. Four tagged tools follow in two columns. The composer
   shows the source and a one-request writing attachment. Edits have selectable previews and deletes have a separate confirmation.
 - **기록** uses a fixed `관찰일기 · 실수노트 · 우정잉 일기` strip. 모아보기 opens 깨달음 or 버킷리스트.
   관찰일기 at rest has one filled button, `10:00 기록 남기기`. The writing keys (the time and `내리기`, nothing else) come with the cursor, in a bar that

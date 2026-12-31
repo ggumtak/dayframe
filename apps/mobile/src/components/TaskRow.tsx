@@ -486,7 +486,7 @@ export const TaskRow = memo(function TaskRow({
           { color: checked ? colors.textMuted : colors.text },
           checked && { textDecorationLine: 'line-through' },
         ]}>
-        {mark ? <Text style={[styles.mark, { color: colors.textMuted }]}>{mark + ' '}</Text> : null}
+        {mark ? <Text style={[styles.mark, markColor]}>{mark + ' '}</Text> : null}
         {task.title}
       </Text>
       {details}

@@ -4,15 +4,19 @@
 // (hub → key screen → 저장 → back) and then moves on by tapping, never by reloading. Requests to
 // api.anthropic.com are answered by mock-anthropic.mjs; nothing reaches Anthropic.
 
+import assert from 'node:assert/strict';
+
+import { AI_ROUTES } from '../../src/features/ai/routes.ts';
 import { ids, MORNING, USER_ID } from './fixtures.mjs';
-import { releases, rpc } from './record-preview.mjs';
+import { phoneSizes, releases, rpc } from './record-preview.mjs';
 
 export const KEY = 'sk-ant-api03-preview' + 'x'.repeat(60) + 'abcd';
 const WRONG_KEY = 'sk-ant-api03-wrong' + 'x'.repeat(60) + 'zzzz';
 const NO_FALLBACK_KEY = 'sk-ant-api03-nofallback' + 'x'.repeat(60) + 'abcd';
+const connect = '먼저 AI 연결 키를 저장해 주세요';
 
 export const saveKey = (key = KEY) => [
-  { click: { label: '먼저 AI 연결 키를 저장해 주세요' } },
+  { click: { label: connect } },
   { fill: { label: 'AI 연결 키', value: key } },
   { click: { label: '저장' } },
   { wait: 300 },
@@ -104,6 +108,61 @@ const inFront = [go('/bucket-list'), { wait: 800 }, { measure: page => page.goBa
 const leaveAndOpen = [tap('뒤로'), { wait: 800 }, tap('자유 대화'), { wait: 800 }];
 const reopen = [tap('대화 관리'), { wait: 400 }, tap(FIRST + ' 열기'), { wait: 500 }];
 
+const tools = [
+  ['메모 정리', '메모 → 할 일', AI_ROUTES.organize], ['AI 하루 계획', '빈 시간에 넣기', AI_ROUTES.plan],
+  ['큰 일 쪼개기', '단계 나누기', AI_ROUTES.breakdown], ['주간 돌아보기', '7일 요약', AI_ROUTES.review],
+];
+const hubLayout = (connected, scale = 1) => ({ measure: async page => {
+  const buttons = page.getByRole('button').filter({ visible: true });
+  const explanation = '대화와 AI 도구에는 AI 연결 키가 필요해요.';
+  assert.equal(await page.getByText(explanation, { exact: true }).filter({ visible: true }).count(), connected ? 0 : 1);
+  assert.equal(await page.getByText('AI 연결 키 필요').filter({ visible: true }).count(), 0);
+  if (!connected) {
+    const labels = await buttons.evaluateAll(els => els.map(el => el.getAttribute('aria-label')));
+    assert.deepEqual(labels.sort(), ['뒤로', '에일리 설정', '화면 찾기', connect, ...tools.map(t => t[0])].sort());
+    const primary = await page.getByLabel(connect).evaluate(el => getComputedStyle(el).backgroundColor);
+    assert.equal(await buttons.evaluateAll((els, fill) => els.filter(el => getComputedStyle(el).backgroundColor === fill).length, primary), 1);
+    for (const label of ['화면 찾기', connect]) {
+      const box = await page.getByLabel(label, { exact: true }).boundingBox();
+      assert.ok(box.x >= 0 && box.x + box.width <= page.viewportSize().width, label);
+    }
+  }
+  const cards = [];
+  for (const [name, tag] of tools) {
+    const card = page.getByRole('button', { name, exact: true });
+    for (const [text, size] of [[name, 16], [tag, 13]]) {
+      const fits = await card.getByText(text, { exact: true }).evaluate((el, px) =>
+        Math.abs(parseFloat(getComputedStyle(el).fontSize) - px) < 0.1 && el.scrollWidth <= el.clientWidth + 1
+          && el.scrollHeight <= el.clientHeight + 1, size * scale);
+      assert.ok(fits, text);
+    }
+    cards.push(await card.boundingBox());
+  }
+  const gap = connected ? 8 : 10;
+  for (const [a, b] of [[cards[0], cards[1]], [cards[2], cards[3]]]) {
+    assert.deepEqual([a.y, a.width, a.height], [b.y, b.width, b.height]);
+    assert.ok(a.x >= 0 && b.x + b.width <= page.viewportSize().width && b.x - a.x - a.width === gap);
+  }
+  assert.equal(cards[2].y - cards[0].y - cards[0].height, gap);
+} });
+const hubRoutes = connected => ({ measure: async page => {
+  const destinations = [[connected ? '자유 대화' : connect, '', AI_ROUTES.ask], ...tools];
+  const visit = async (action, path) => {
+    await action;
+    await page.waitForURL(url => url.pathname === path, { timeout: 5000 });
+    await page.goBack();
+    await page.waitForURL(url => url.pathname === AI_ROUTES.hub, { timeout: 5000 });
+    await page.getByLabel('메모 정리', { exact: true }).waitFor({ timeout: 5000 });
+    await page.waitForTimeout(400);
+  };
+  await visit(page.getByLabel('에일리 설정').click(), AI_ROUTES.key);
+  for (const [i, [name, , route]] of destinations.entries()) {
+    const path = connected ? route : AI_ROUTES.key;
+    await visit(page.getByLabel(name, { exact: true }).click(), path);
+    await visit(page.keyboard.press(String(i + 1)), path);
+  }
+} });
+
 export default [
   ...privatePaths.map(([name, path, send, text]) => ({ name: 'ai-private-' + name, path: '/assistant', steps: [
     ...saveKey(), tap('자유 대화'), ...(name === 'room' ? [write(FIRST), tap('보내기'), { wait: 1500 }, tap('새 대화'), { wait: 300 }, ...toRoom(FIRST)] : []),
@@ -179,10 +238,23 @@ export default [
     { click: { label: '뒤로' } }, { click: { label: '뒤로' } }, { click: { label: '종이행성 시작' } },
     { expectText: '지난번: 별빛이 고르게 번졌다.' }, { expectText: '팁: 별을 천천히 돌리기' },
   ] },
-  { name: 'ai-hub-no-key', path: '/assistant' },
+  { name: 'ai-hub-no-key', path: '/assistant', steps: [hubLayout(false), { snap: 'top' }, hubRoutes(false)] },
+  ...phoneSizes.map(({ suffix, viewport, scale, text, steps }) => {
+    // Coming from Today adds a date and the long guide to the first card.
+    const fromToday = viewport.width === 360;
+    return { name: 'ai-hub-no-key-' + suffix, path: fromToday ? '/' : '/assistant', viewport, initScript: rpc + releases + text,
+      steps: [...steps, ...(fromToday ? [tap('AI 비서 에일리 열기')] : []), hubLayout(false, scale), { snap: 'top' },
+        { measure: page => page.getByLabel('주간 돌아보기', { exact: true }).scrollIntoViewIfNeeded() }] };
+  }),
   { name: 'ai-from-focus', path: '/focus', steps: [{ click: { label: 'AI 비서 에일리 열기' } }, ...saveKey()] },
   { name: 'ai-find-screen', path: '/assistant', steps: [
+    network('fail'), tap('화면 찾기'), { fill: { label: '기능 또는 설정 검색', value: '추천 습관' } }, tap('추천 습관 화면 열기'),
+    { measure: page => page.waitForURL(/\/routines$/, { timeout: 5000 }) }, { expectText: '물 2리터 마시기' }, tap('뒤로'),
     { click: { label: '화면 찾기' } }, { fill: { label: '기능 또는 설정 검색', value: '알림' } },
+    { measure: async page => {
+      assert.ok(await page.getByLabel('새 습관 화면 열기', { exact: true }).isVisible());
+      assert.deepEqual(net.sent, []);
+    } },
   ] },
   { name: 'ai-change-tabs', path: '/', steps: [
     { click: { label: 'AI 비서 에일리 열기' } }, ...saveKey(),
@@ -212,7 +284,7 @@ export default [
   { name: 'ai-key-checked', path: '/ai-key', steps: [
     { fill: { label: 'AI 연결 키', value: KEY } }, { click: { label: '저장' } }, { wait: 300 }, { click: { label: '연결 확인' } }, { wait: 400 },
   ] },
-  { name: 'ai-hub', path: '/assistant', steps: saveKey() },
+  { name: 'ai-hub', path: '/assistant', steps: [...saveKey(), { expectText: '최근 대화' }, hubLayout(true), { snap: 'top' }, hubRoutes(true)] },
   { name: 'ai-ask-long', path: '/assistant', viewport: { width: 320, height: 800 }, steps: [
     ...saveKey(), { fill: { label: '무엇을 도와드릴까요?', value: '아침 루틴을 지키는 다짐을 제안해 줘' } },
     { click: { label: '자유 대화' } }, { wait: 600 }, { scroll: 600 },
@@ -243,6 +315,8 @@ export default [
     ...saveKey(), { fill: { label: '무엇을 도와드릴까요?', value: '내일 오후 3시 치과 예약 추가해줘' } },
     { click: { label: '자유 대화' } }, { wait: 600 },
     { click: { label: '뒤로' } }, { wait: 400 },
+    { expectText: '최근 대화' }, hubLayout(true),
+    { measure: page => page.getByLabel(FIRST + ' 열기', { exact: true }).waitFor({ timeout: 5000 }) },
   ] },
   { name: 'ai-organize-need-key', path: '/assistant/organize' },
   { name: 'ai-organize-input', path: '/assistant', steps: [...saveKey(), { click: { label: '메모 정리' } }, { fill: { label: '메모', value: MEMO } }] },
