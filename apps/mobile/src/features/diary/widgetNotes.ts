@@ -5,7 +5,7 @@ import { flushRecordEditors } from '@/features/sync/storage';
 
 import widget from '../../../modules/widget-quick-add';
 import { logicalToday } from '../../lib/dayMath.ts';
-import { addDiaryNote } from './store';
+import { addDiaryNote, seenDiaryNote } from './store';
 
 // In the diary since this run began. One that Android's side could not let go of is not added again.
 const added = new Set<string>();
@@ -30,15 +30,21 @@ export function takeDiaryNotes(account: string, dayStartHour: number): Promise<v
 async function take(account: string, dayStartHour: number): Promise<void> {
   // Asking also gives this account what was written while nobody was signed in.
   if (!widget || claimedAccountId() !== account) return;
-  for (const { id, text, at, zone, tried } of await widget.diaryNotes(account)) {
+  for (const { id, text, at, zone, seen: before } of await widget.diaryNotes(account)) {
     if (claimedAccountId() !== account) return;
     if (!added.has(id)) {
-      if (!tried) await widget.tryDiaryNote(id);
-      if (claimedAccountId() !== account) return;
       const day = logicalToday(zone, dayStartHour, Temporal.Instant.fromEpochMilliseconds(at)).toString();
       // Words still being typed there come first, or this would take their place.
       flushRecordEditors();
-      await addDiaryNote(day, text, tried);
+      const seen = before ?? await seenDiaryNote(day, text);
+      if (before === null) await widget.tryDiaryNote(id, seen);
+      if (claimedAccountId() !== account) return;
+      flushRecordEditors();
+      await addDiaryNote(day, text, before).catch(() => {
+        // A sync that lands meanwhile ends the wait though the note may be in. Asked again, it is added only if it is not.
+        if (claimedAccountId() !== account) throw new Error('Signed out');
+        return addDiaryNote(day, text, seen);
+      });
       added.add(id);
     }
     await widget.dropDiaryNotes([id]);

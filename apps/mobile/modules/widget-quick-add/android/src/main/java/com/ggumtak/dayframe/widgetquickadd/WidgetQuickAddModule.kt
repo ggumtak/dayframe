@@ -41,11 +41,11 @@ class WidgetQuickAddModule : Module() {
     AsyncFunction("diaryNotes") { account: String, promise: Promise ->
       file(promise) { app ->
         DiaryNotes.signedIn(app, account).map {
-          mapOf("id" to it.id, "text" to it.text, "at" to it.at.toDouble(), "zone" to it.zone, "tried" to it.tried)
+          mapOf("id" to it.id, "text" to it.text, "at" to it.at.toDouble(), "zone" to it.zone, "seen" to it.seen)
         }
       }
     }
-    AsyncFunction("tryDiaryNote") { id: String, promise: Promise -> file(promise) { DiaryNotes.tried(it, id) } }
+    AsyncFunction("tryDiaryNote") { id: String, seen: Int, promise: Promise -> file(promise) { DiaryNotes.tried(it, id, seen) } }
     AsyncFunction("dropDiaryNotes") { ids: List<String>, promise: Promise -> file(promise) { DiaryNotes.drop(it, ids) } }
     AsyncFunction("leaveDiary") { promise: Promise -> file(promise) { DiaryNotes.signedOut(it) } }
   }

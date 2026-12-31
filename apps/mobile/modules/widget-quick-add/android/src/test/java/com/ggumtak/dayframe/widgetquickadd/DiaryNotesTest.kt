@@ -38,6 +38,19 @@ class DiaryNotesTest {
     assertEquals("가의 새 글\n\n나중", back.signedOut().withDraft(null, "나중").signedIn("A").draft("A"))
   }
 
+  @Test fun aWindowOfNobodyGoesOnInTheAccountThatSignedInMeanwhile() {
+    val pad = DiaryPad().withDraft("A", "가의 글").filed(null, "", "abc").signedIn("A")
+    assertEquals("가의 글\n\nabc", pad.draft("A"))
+    val more = pad.filed(null, "abc", "abcdef")
+    assertEquals("가의 글\n\nabcdef", more.draft("A"))
+    assertEquals("", more.draft(null))
+    val saved = more.saved(note("1", null, "abcdefg"), "abcdef")!!
+    assertEquals("가의 글", saved.draft("A"))
+    assertEquals(listOf("1"), saved.of("A").map { it.id })
+    assertEquals("", DiaryPad().filed(null, "", "abc").signedIn("A").saved(note("1", null, "abc"), "abc")!!.draft("A"))
+    assertEquals("abc", DiaryPad().signedIn("A").filed(null, "", "abc").draft("A"))
+  }
+
   @Test fun whatComesNeverPushesOutWhatWaits() {
     var pad = DiaryPad("A")
     repeat(DiaryPad.MAX_WAITING) { pad = pad.saved(note("$it", "A"))!! }
@@ -46,8 +59,8 @@ class DiaryNotesTest {
   }
 
   @Test fun aNoteIsMarkedAndDroppedByItsId() {
-    val pad = DiaryPad("A").saved(note("1", "A"))!!.saved(note("2", "A"))!!.tried("1")
-    assertEquals(listOf(true, false), pad.of("A").map { it.tried })
+    val pad = DiaryPad("A").saved(note("1", "A"))!!.saved(note("2", "A"))!!.tried("1", 2)
+    assertEquals(listOf(2, null), pad.of("A").map { it.seen })
     assertEquals(listOf("2"), pad.without(listOf("1", "gone")).of("A").map { it.id })
   }
 }

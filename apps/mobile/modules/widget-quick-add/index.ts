@@ -1,7 +1,10 @@
 import { requireOptionalNativeModule } from 'expo';
 
-/** `at` (ms) and `zone`: when and where it was written. `tried`: it may be in the diary already. */
-export interface DiaryNote { id: string; text: string; at: number; zone: string; tried: boolean }
+/**
+ * `at` (ms) and `zone`: when and where it was written. `seen`: set once the app began to put it in the diary, so it may be
+ * there already. How often its day held the same words before that.
+ */
+export interface DiaryNote { id: string; text: string; at: number; zone: string; seen: number | null }
 
 export interface WidgetQuickAddNativeModule {
   isAvailable(): boolean;
@@ -12,7 +15,7 @@ export interface WidgetQuickAddNativeModule {
    */
   diaryNotes(account: string): Promise<DiaryNote[]>;
   /** Called before a note is put in the diary, so that a run that is cut off is known the next time. */
-  tryDiaryNote(id: string): Promise<void>;
+  tryDiaryNote(id: string, seen: number): Promise<void>;
   dropDiaryNotes(ids: string[]): Promise<void>;
   /** Signed out. What waits and what is half written stays that account's. */
   leaveDiary(): Promise<void>;

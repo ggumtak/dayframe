@@ -1,5 +1,6 @@
 package com.ggumtak.dayframe.widgetquickadd
 
+import android.content.Context
 import android.content.Intent
 import android.graphics.Typeface
 import android.os.Bundle
@@ -32,6 +33,9 @@ class DiaryNoteActivity : OverlayActivity() {
   /** Whose text is in the window. */
   private var owner: String? = null
   private var saving = false
+
+  /** What the window last filed as its draft. Only [DiaryNotes.filing] touches it once the window is open. */
+  @Volatile private var filed = ""
   private val keepDraft = Runnable { fileDraft() }
   private val tick = Runnable { showTime() }
 
@@ -64,7 +68,10 @@ class DiaryNoteActivity : OverlayActivity() {
       minLines = 4
       maxLines = 9
       isVerticalScrollBarEnabled = true
-      filters = arrayOf(InputFilter.LengthFilter(MAX_CHARS))
+      filters = arrayOf(InputFilter.LengthFilter(MAX_CHARS), InputFilter { _, _, _, dest, start, end ->
+        // What is on its way to the disk stays as it is: a letter added now would be in neither the note nor the draft.
+        if (saving) dest.subSequence(start, end) else null
+      })
       isFocusableInTouchMode = true
     }
     card.addView(inputField)
@@ -93,9 +100,13 @@ class DiaryNoteActivity : OverlayActivity() {
       addView(saveButton)
     })
 
-    val pad = runCatching { DiaryNotes.pad(this) }.getOrNull()
+    // In its turn: a window opened anew while the last one saves (dark mode, a quick second tap) must not bring the saved
+    // text back as a draft.
+    val pad = runCatching { DiaryNotes.filing.submit<DiaryPad> { DiaryNotes.pad(applicationContext) }.get(1, TimeUnit.SECONDS) }
+      .recoverCatching { DiaryNotes.pad(this) }.getOrNull()
     owner = pad?.account
-    show(pad?.draft(owner).orEmpty())
+    filed = pad?.draft(owner).orEmpty()
+    show(filed)
     val cursor = savedInstanceState?.getInt(STATE_CURSOR, -1) ?: -1
     if (cursor in 0..inputField.length()) inputField.setSelection(cursor)
     // After the draft is in, so that opening the window writes nothing.
@@ -104,6 +115,7 @@ class DiaryNoteActivity : OverlayActivity() {
       override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
       override fun afterTextChanged(s: Editable?) {
         refreshSave()
+        if (saving) return
         inputField.removeCallbacks(keepDraft)
         inputField.postDelayed(keepDraft, DRAFT_DELAY)
       }
@@ -122,7 +134,8 @@ class DiaryNoteActivity : OverlayActivity() {
     val pad = runCatching { DiaryNotes.pad(this) }.getOrNull() ?: return
     if (pad.account == owner || saving) return
     owner = pad.account
-    show(pad.draft(owner))
+    filed = pad.draft(owner)
+    show(filed)
     inputField.removeCallbacks(keepDraft)
   }
 
@@ -191,7 +204,13 @@ class DiaryNoteActivity : OverlayActivity() {
 
   private fun fileDraft() = (applicationContext to inputField.text?.toString().orEmpty()).let { (app, text) ->
     val whose = owner
-    DiaryNotes.filing.submit { runCatching { DiaryNotes.setDraft(app, whose, text) } }
+    DiaryNotes.filing.submit { keep(app, whose, text) }
+  }
+
+  private fun keep(app: Context, whose: String?, text: String) {
+    // Also when the disk refuses it: it counts in memory then.
+    runCatching { DiaryNotes.setDraft(app, whose, filed, text) }
+    filed = text
   }
 
   private fun save() {
@@ -205,7 +224,9 @@ class DiaryNoteActivity : OverlayActivity() {
     val at = System.currentTimeMillis()
     val zone = TimeZone.getDefault().id
     DiaryNotes.filing.execute {
-      val kept = runCatching { DiaryNotes.save(app, whose, text, at, zone) }.getOrDefault(false)
+      val kept = runCatching { DiaryNotes.save(app, whose, filed, text, at, zone) }.getOrDefault(false)
+      // The last letters may not have been filed yet, and the window may be closed already.
+      if (kept) filed = "" else keep(app, whose, text)
       runOnUiThread {
         Toast.makeText(app, if (kept) R.string.dayframe_diary_saved else R.string.dayframe_diary_failed, if (kept) Toast.LENGTH_SHORT else Toast.LENGTH_LONG).show()
         if (kept) {
