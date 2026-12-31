@@ -150,6 +150,9 @@ const config: ExpoConfig = {
         name: 'Resolution', previewImage: './assets/widgets/resolution.webp', label: '다짐', description: '홈 화면에 다짐이 보여요. 저녁에는 하루 한 줄을 남길 수 있어요.',
         // No updatePeriodMillis, which wakes the phone: modules/resolution-wall redraws it at 21:00 and when the day turns.
         minWidth: '180dp', minHeight: '110dp', targetCellWidth: 4, targetCellHeight: 2, resizeMode: 'horizontal|vertical',
+      }, {
+        name: 'Diary', previewImage: './assets/widgets/diary.webp', label: '관찰일기 쓰기', description: '홈 화면에서 앱을 열지 않고 오늘 관찰일기에 기록을 추가할 수 있어요.',
+        minWidth: '110dp', minHeight: '40dp', targetCellWidth: 2, targetCellHeight: 1, resizeMode: 'horizontal',
       }],
     }],
   ],

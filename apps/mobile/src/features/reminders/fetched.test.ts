@@ -14,7 +14,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   export const state = {};
   const read = async key => { if (state.unreadable === key) throw new Error('SQLITE_BUSY'); return state.disk.get(key) ?? null; };
   const write = async (key, value) => { state.disk.set(key, value); }, remove = async key => { state.disk.delete(key); };
-  export default { getItem: read, setItem: write, removeItem: remove, multiGet: keys => Promise.all(keys.map(async key => [key, await read(key)])),
+  export default { leaveDiary: async () => {}, getItem: read, setItem: write, removeItem: remove, multiGet: keys => Promise.all(keys.map(async key => [key, await read(key)])),
     forget: async () => { state.asked++; await state.forgetting; return state.cleared; }, setTurns: async () => {},
     dismiss() { state.live = false; }, defineTask: (_, run) => { state.button = run; }, disarmIdleInstall: () => { state.disarmed++; } };
   export const defineTask = (_, run) => { state.button = run; };
@@ -34,7 +34,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   export { quiet as setNotificationChannelAsync, quiet as setNotificationCategoryAsync, quiet as registerTaskAsync,
     noop as setNotificationHandler, noop as onRecordChange, noop as showToast, noop as setFocusSessionMod,
     noop as moveFocusEnd, noop as startClosedFocus, noop as endLinkedRest, noop as cancelAlert, noop as scheduleAlert, noop as releaseFocus,
-    noop as calendarWidget, noop as focusWidget, noop as habitsWidget, noop as quickAddWidget, noop as resolutionWidget, noop as todayWidget };
+    noop as calendarWidget, noop as focusWidget, noop as habitsWidget, noop as diaryWidget, noop as quickAddWidget, noop as resolutionWidget, noop as todayWidget };
   export const upcomingWidget = ({ rows }) => rows.flatMap(row => row.id ?? row.task?.id ?? []);
   export const registerWidgetTaskHandler = run => { state.widget = run; };
   export const AndroidImportance = {}, AndroidNotificationVisibility = {}, SchedulableTriggerInputTypes = {}, AppState = { addEventListener() {} },

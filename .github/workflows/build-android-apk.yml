@@ -148,10 +148,10 @@ jobs:
         run: npx expo prebuild --platform android --clean --no-install
 
       # The player's arithmetic and the rules of the live notification, with its workout buttons. The emulator below
-      # proves the rest of the player against Android itself.
-      - name: Test the meditation player and the live notification
+      # proves the rest of the player against Android itself. Then what the widgets keep until the app takes it.
+      - name: Test the meditation player, the live notification and what the widgets keep
         working-directory: apps/mobile/android
-        run: ./gradlew :meditation-audio:testDebugUnitTest :focus-live-notification:testDebugUnitTest --no-daemon "-PreactNativeArchitectures=$ANDROID_ABIS"
+        run: ./gradlew :meditation-audio:testDebugUnitTest :focus-live-notification:testDebugUnitTest :widget-quick-add:testDebugUnitTest :resolution-wall:testDebugUnitTest --no-daemon "-PreactNativeArchitectures=$ANDROID_ABIS"
 
       - name: Prepare the signing key
         env:

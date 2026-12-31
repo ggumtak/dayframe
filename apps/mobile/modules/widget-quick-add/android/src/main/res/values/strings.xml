@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dayframe_diary_title">오늘 관찰일기에 추가</string>
+    <string name="dayframe_diary_hint">지금 떠오른 생각을 편하게 적어 보세요.</string>
+    <string name="dayframe_diary_save">저장</string>
+    <string name="dayframe_diary_time">현재 시간 넣기, %1$s</string>
+    <string name="dayframe_diary_close">창 닫기, 작성 중인 글은 그대로 남아요</string>
+    <string name="dayframe_diary_saved">오늘 관찰일기에 저장했어요.</string>
+    <string name="dayframe_diary_failed">저장 공간이 부족하거나 오류가 생겨 저장하지 못했어요. 글은 그대로 남아 있어요.</string>
+</resources>

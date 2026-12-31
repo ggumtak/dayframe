@@ -34,6 +34,7 @@ import { type DiaryPromptsReply, diaryPromptSchema } from '@/features/ai/schemas
 import { nowContext } from '@/features/ai/time';
 import { useAiRequest } from '@/features/ai/useAiRequest';
 import { usePersonalPrefs } from '@/features/settings/prefsStore';
+import { onRecordFlush } from '@/features/sync/storage';
 import { useMinute } from '@/lib/clock';
 import { showCopied } from '@/lib/copiedToast';
 import { Temporal } from '@/lib/dates';
@@ -1180,8 +1181,11 @@ export function ThoughtDiaryView({
     const sub = AppState.addEventListener('change', (nextState) => {
       if (nextState !== 'active') flushAllBlocks();
     });
+    // Another writer, such as the widget, adds to a day only after the words being typed there are saved.
+    const stop = onRecordFlush(flushAllBlocks);
     if (Platform.OS === 'web') window.addEventListener('pagehide', flushAllBlocks);
     return () => {
+      stop();
       if (Platform.OS === 'web') window.removeEventListener('pagehide', flushAllBlocks);
       sub.remove();
       flushAllBlocks();

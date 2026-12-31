@@ -16,6 +16,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
     async setItem(key, value) { state.write(key); state.disk.set(key, value); },
     async removeItem(key) { state.disk.delete(key); },
     setFocusUntil(at) { state.android.push(['block', at]); },
+    async leaveDiary() { state.diaryLeft = (state.diaryLeft ?? 0) + 1; if (state.diaryFails) throw new Error('ENOSPC'); },
     setFocusQuietUntil() { throw new Error('gone'); },
     setBreakBanners(json) { state.android.push(['banners', json]); },
     dismiss() { state.android.push(['live']); },
@@ -36,7 +37,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
   export const cancelOccurrence = async () => { await state.withdraw?.(); };
   export { noop as movedOccurrenceSlot, noop as nextOccurrence, noop as occurrenceFloor, noop as recurrence, noop as setFocusSessionMod, noop as moveFocusEnd, noop as startClosedFocus, noop as endLinkedRest,
     noop as cancelHabitAlert, noop as cancelAlert, noop as scheduleAlert,
-    same as calendarWidget, noop as focusWidget, same as habitsWidget, noop as quickAddWidget, same as todayWidget, noop as upcomingWidget };
+    same as calendarWidget, noop as focusWidget, same as habitsWidget, noop as diaryWidget, noop as quickAddWidget, same as todayWidget, noop as upcomingWidget };
   export const AppState = { addEventListener() {} }, EMPTY_SESSION_MOD = {}, getCalendars = () => [{ timeZone: state.zone ?? 'Asia/Seoul' }];
 `);
 const mocked = new Set(['@react-native-async-storage/async-storage', 'react-native-android-widget', 'expo-localization', 'react-native', '../../../modules/widget-quick-add', '../../../modules/resolution-wall',
@@ -244,7 +245,10 @@ test('an account that leaves takes its whole snapshot and its lock screen with i
     calendar: { '2026-12-29': 2 }, resolution: words('A') });
   state.disk.set('dayframe-widget', mine);
   state.read = breaks('dayframe-widget');
+  Object.assign(state, { diaryLeft: 0, diaryFails: true });
   assert.equal(await render.leaveAccount(), true);
+  assert.equal(state.diaryLeft, 1, 'the next one never sees what this account was writing in the 관찰일기 widget');
+  state.diaryFails = false;
   assert.deepEqual(snapshot(), { signedIn: false, tasks: [] });
   // Each time anew: the launcher may have missed the last one.
   const seen = drawings();

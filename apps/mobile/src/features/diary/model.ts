@@ -432,6 +432,37 @@ export function insertDiaryTime(
   return { text: nextText, cursor: before.length + fitted.length };
 }
 
+/**
+ * How often a day holds a note as paragraphs of its own. Part of a sentence is not it: `약 먹음` is not in `감기약 먹음`.
+ */
+export function countDiaryNote(map: DiaryMap, date: string, note: string): number {
+  const entry = map[date];
+  const text = note.trim();
+  if (!entry || !text) return 0;
+  const whole = `\n\n${entry.content.trim()}\n\n`, part = `\n\n${text}\n\n`;
+  let count = entry.otherTexts?.includes(text) ? 1 : 0;
+  // Two in a row share the empty line between them.
+  for (let at = whole.indexOf(part); at >= 0; at = whole.indexOf(part, at + part.length - 2)) count++;
+  return count;
+}
+
+/**
+ * The day with a note at its end. A full day keeps it beside its text, under 이 날짜의 다른 기록. `seen`: how often the day
+ * held it before an earlier try, which may have added it. Null on the first try.
+ */
+export function withDiaryNote(map: DiaryMap, date: string, note: string, seen: number | null, nowIso: string): DiaryMap {
+  const text = note.trim();
+  if (!text) return map;
+  const entry = map[date];
+  if (seen !== null && countDiaryNote(map, date, text) > seen) return map;
+  const next = joinDiaryText(entry?.content ?? '', text);
+  if (next !== null) return upsertDiaryEntry(map, date, next, nowIso);
+  return { ...map, [date]: {
+    ...(entry ?? { date, content: '', promptUsed: null, createdAt: nowIso }), updatedAt: nowIso,
+    otherTexts: [...new Set([...(entry?.otherTexts ?? []), text])],
+  } };
+}
+
 /** Whether every 일기 쓰기 of one 에일리 batch fits its day, in the order they are written. */
 export function diaryWritesFit(
   map: DiaryMap,

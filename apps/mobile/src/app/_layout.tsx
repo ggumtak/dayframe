@@ -36,6 +36,7 @@ import { PlanningBridge } from '@/features/planning/PlanningBridge';
 import { FAB_SIZE, hasQuickAddFab, QuickAddProvider, useQuickAdd } from '@/features/quick-add/QuickAdd';
 import { BackgroundSync } from '@/features/reminders/BackgroundSync';
 import { noteTextFocus } from '@/features/voice/useVoice';
+import { DiaryBridge } from '@/features/widget/DiaryBridge';
 import { ResolutionBridge } from '@/features/widget/ResolutionBridge';
 import { purgeRetiredRecords } from '@/features/sync/purgeRetired';
 import { AutoUpdate } from '@/features/update/AutoUpdate';
@@ -143,6 +144,7 @@ function SignedInShell() {
       <RoutineReconcile />
       <PlanningBridge />
       <ResolutionBridge />
+      <DiaryBridge />
       <MeditationTopBar />
       <PlanningActiveBanner belowTopBar={topBarVisible} />
       <View style={{ flex: 1 }}>

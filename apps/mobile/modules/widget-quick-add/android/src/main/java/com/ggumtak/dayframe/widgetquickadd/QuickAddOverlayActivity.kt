@@ -1,16 +1,10 @@
 package com.ggumtak.dayframe.widgetquickadd
 
-import android.app.Activity
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
-import android.content.Context
 import android.content.Intent
-import android.content.res.Configuration
-import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.text.Editable
 import android.text.InputType
@@ -21,18 +15,12 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
-import android.view.WindowInsets
-import android.view.WindowManager
-import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.EditorInfo
-import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
-import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
-import com.ggumtak.dayframe.apkinstaller.OpenScreens
 import java.util.Calendar
 import java.util.Locale
 
@@ -41,38 +29,15 @@ import java.util.Locale
  * Dispatches QUICK_ADD / QUICK_ADD_HABIT broadcasts directly to the installed Dayframe
  * AppWidgetProvider without pulling MainActivity to the foreground or requesting SYSTEM_ALERT_WINDOW.
  */
-class QuickAddOverlayActivity : Activity() {
-  private data class Palette(
-    val isDark: Boolean,
-    val cardBg: Int,
-    val border: Int,
-    val inputBg: Int,
-    val text: Int,
-    val muted: Int,
-    val accent: Int,
-    val onAccent: Int,
-    val chipBg: Int,
-    val chipBorder: Int,
-    val accentSoftBg: Int,
-    val accentSoftBorder: Int,
-    /** 낮음, 중간, 높음 (the overlay's levels 2–4): outline, mark text and wash, as in the app's PriorityPicker. */
-    val priority: List<PriorityTone>
-  )
-
-  private data class PriorityTone(val mark: Int, val text: Int, val soft: Int)
-
+class QuickAddOverlayActivity : OverlayActivity() {
   private data class DateOption(
     val value: String,
     val label: String
   )
 
-  private lateinit var palette: Palette
-  private lateinit var rootContainer: FrameLayout
-  private lateinit var cardContainer: MaxWidthLinearLayout
   private lateinit var titleView: TextView
   private lateinit var subtitleView: TextView
   private lateinit var detailButton: TextView
-  private lateinit var inputField: EditText
   private lateinit var chipScrollView: HorizontalScrollView
   private lateinit var chipRow: LinearLayout
   private lateinit var keepOpenChip: TextView
@@ -88,22 +53,12 @@ class QuickAddOverlayActivity : Activity() {
   private var selectedDate: String = DATE_TODAY
   private var priority: Int = PRIORITY_NORMAL
   private var keepOpen: Boolean = false
-  private var initialFocusRequested: Boolean = false
-  private var openedAt: Long = 0L
 
-  override fun onCreate(savedInstanceState: Bundle?) {
-    super.onCreate(savedInstanceState)
-    // The text lives only here and in Android's saved state: no update installs by itself until this is finished.
-    openedAt = OpenScreens.opened(this, SCREEN)
+  // The text lives only here and in Android's saved state.
+  override val screen = "quick-add"
+  override val closeLabel = "빠른 추가 닫기"
 
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-      overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
-      overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
-    }
-
-    configureWindow()
-    palette = buildPalette()
-
+  override fun buildCard(savedInstanceState: Bundle?) {
     applyUriParams(intent?.data)
     if (savedInstanceState != null) {
       kind = savedInstanceState.getString(STATE_KIND, kind)
@@ -123,18 +78,6 @@ class QuickAddOverlayActivity : Activity() {
       inputField.setSelection(savedText.length)
     }
     updateSubmitButtonState()
-
-    // Subtle calm lift-in over the dimmed wallpaper.
-    cardContainer.alpha = 0f
-    cardContainer.translationY = dp(12).toFloat()
-    cardContainer.animate()
-      .alpha(1f)
-      .translationY(0f)
-      .setDuration(140L)
-      .setInterpolator(DecelerateInterpolator())
-      .start()
-
-    focusInputAndShowKeyboard()
   }
 
   override fun onNewIntent(intent: Intent?) {
@@ -149,19 +92,6 @@ class QuickAddOverlayActivity : Activity() {
     focusInputAndShowKeyboard()
   }
 
-  override fun onWindowFocusChanged(hasFocus: Boolean) {
-    super.onWindowFocusChanged(hasFocus)
-    if (hasFocus && !initialFocusRequested) {
-      initialFocusRequested = true
-      focusInputAndShowKeyboard()
-    }
-  }
-
-  override fun onDestroy() {
-    if (isFinishing) OpenScreens.closed(this, SCREEN, openedAt)
-    super.onDestroy()
-  }
-
   override fun onSaveInstanceState(outState: Bundle) {
     super.onSaveInstanceState(outState)
     outState.putString(STATE_KIND, kind)
@@ -170,89 +100,7 @@ class QuickAddOverlayActivity : Activity() {
     outState.putString(STATE_SELECTED_DATE, selectedDate)
     outState.putInt(STATE_PRIORITY, priority)
     outState.putBoolean(STATE_KEEP_OPEN, keepOpen)
-    if (::inputField.isInitialized) {
-      outState.putString(STATE_INPUT_TEXT, inputField.text?.toString().orEmpty())
-    }
-  }
-
-  override fun dispatchKeyEvent(event: KeyEvent?): Boolean {
-    if (event != null && event.keyCode == KeyEvent.KEYCODE_ESCAPE) {
-      if (event.action == KeyEvent.ACTION_UP) {
-        dismissOverlay()
-      }
-      return true
-    }
-    return super.dispatchKeyEvent(event)
-  }
-
-  private fun configureWindow() {
-    window?.apply {
-      addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-      setDimAmount(0.38f)
-      setSoftInputMode(
-        WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE or
-          WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
-      )
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        setDecorFitsSystemWindows(false)
-      }
-    }
-  }
-
-  private fun buildPalette(): Palette {
-    val isDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-      Configuration.UI_MODE_NIGHT_YES
-    val prefs = getSharedPreferences(WidgetQuickAddModule.PREFS_NAME, Context.MODE_PRIVATE)
-    val defaultAccentHex = if (isDark) DEFAULT_ACCENT_DARK else DEFAULT_ACCENT_LIGHT
-    val prefKey = if (isDark) WidgetQuickAddModule.KEY_ACCENT_DARK else WidgetQuickAddModule.KEY_ACCENT_LIGHT
-    val accent = parseColorOrNull(prefs.getString(prefKey, null))
-      ?: Color.parseColor(defaultAccentHex)
-
-    // The app's tokens (src/theme/tokens.ts: surfaceElevated, border, surfaceMuted, text, textMuted, onAccent and the
-    // priority colours), copied because this screen is drawn natively, outside React and the theme. Change them together.
-    fun hex(value: String) = Color.parseColor(value)
-    return if (isDark) {
-      Palette(
-        isDark = true,
-        cardBg = hex("#25272E"),
-        border = hex("#323540"),
-        inputBg = hex("#2C2F38"),
-        text = hex("#F2F4F8"),
-        muted = hex("#A6ADBC"),
-        accent = accent,
-        // Accent fills are light in the dark mode, so the ink on them is the canvas.
-        onAccent = hex("#121316"),
-        chipBg = hex("#2C2F38"),
-        chipBorder = hex("#323540"),
-        accentSoftBg = withAlpha(accent, 56),
-        accentSoftBorder = withAlpha(accent, 145),
-        priority = listOf(
-          PriorityTone(mark = hex("#5C85FF"), text = hex("#7DA0FF"), soft = hex("#1D2947")),
-          PriorityTone(mark = hex("#FFB830"), text = hex("#FFC554"), soft = hex("#362A16")),
-          PriorityTone(mark = hex("#FF5C63"), text = hex("#FF757B"), soft = hex("#381E22")),
-        )
-      )
-    } else {
-      Palette(
-        isDark = false,
-        cardBg = hex("#FEFEFF"),
-        border = hex("#E2E5EC"),
-        inputBg = hex("#EBEDF2"),
-        text = hex("#181A20"),
-        muted = hex("#464C5C"),
-        accent = accent,
-        onAccent = hex("#FEFEFF"),
-        chipBg = hex("#EBEDF2"),
-        chipBorder = hex("#E2E5EC"),
-        accentSoftBg = withAlpha(accent, 30),
-        accentSoftBorder = withAlpha(accent, 115),
-        priority = listOf(
-          PriorityTone(mark = hex("#3B66F0"), text = hex("#2B53D6"), soft = hex("#EBF0FF")),
-          PriorityTone(mark = hex("#C07302"), text = hex("#9B5903"), soft = hex("#FEF5E4")),
-          PriorityTone(mark = hex("#D62828"), text = hex("#C92424"), soft = hex("#FDECEE")),
-        )
-      )
-    }
+    outState.putString(STATE_INPUT_TEXT, inputField.text?.toString().orEmpty())
   }
 
   private fun applyUriParams(uri: Uri?) {
@@ -280,57 +128,6 @@ class QuickAddOverlayActivity : Activity() {
   }
 
   private fun buildUi() {
-    val outerHorizontal = dp(16)
-    val outerVertical = dp(14)
-
-    rootContainer = FrameLayout(this).apply {
-      layoutParams = ViewGroup.LayoutParams(
-        ViewGroup.LayoutParams.MATCH_PARENT,
-        ViewGroup.LayoutParams.MATCH_PARENT
-      )
-      setPadding(outerHorizontal, outerVertical, outerHorizontal, outerVertical)
-      isClickable = true
-      isFocusable = false
-      contentDescription = "빠른 추가 닫기"
-      setOnClickListener { dismissOverlay() }
-    }
-
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-      rootContainer.setOnApplyWindowInsetsListener { view, insets ->
-        val barsAndIme = insets.getInsets(
-          WindowInsets.Type.systemBars() or
-            WindowInsets.Type.ime() or
-            WindowInsets.Type.displayCutout()
-        )
-        view.setPadding(
-          outerHorizontal + barsAndIme.left,
-          outerVertical + barsAndIme.top,
-          outerHorizontal + barsAndIme.right,
-          outerVertical + barsAndIme.bottom
-        )
-        WindowInsets.CONSUMED
-      }
-    }
-
-    cardContainer = MaxWidthLinearLayout(this, dp(MAX_CARD_WIDTH_DP)).apply {
-      orientation = LinearLayout.VERTICAL
-      layoutParams = FrameLayout.LayoutParams(
-        FrameLayout.LayoutParams.MATCH_PARENT,
-        FrameLayout.LayoutParams.WRAP_CONTENT,
-        Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-      )
-      setPadding(dp(16), dp(14), dp(16), dp(12))
-      background = roundedRect(
-        fillColor = palette.cardBg,
-        strokeColor = palette.border,
-        strokeWidthPx = dp(1),
-        radiusPx = dp(20).toFloat()
-      )
-      elevation = dp(12).toFloat()
-      isClickable = true
-      isFocusable = true
-    }
-
     // Header row
     val headerRow = LinearLayout(this).apply {
       orientation = LinearLayout.HORIZONTAL
@@ -388,7 +185,7 @@ class QuickAddOverlayActivity : Activity() {
 
     headerRow.addView(titleColumn)
     headerRow.addView(detailButton)
-    cardContainer.addView(headerRow)
+    card.addView(headerRow)
 
     // Input field
     inputField = EditText(this).apply {
@@ -399,12 +196,7 @@ class QuickAddOverlayActivity : Activity() {
         topMargin = dp(10)
       }
       setPadding(dp(14), dp(12), dp(14), dp(12))
-      background = roundedRect(
-        fillColor = palette.inputBg,
-        strokeColor = palette.border,
-        strokeWidthPx = dp(1),
-        radiusPx = dp(12).toFloat()
-      )
+      background = inputBackground()
       setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
       setTextColor(palette.text)
       setHintTextColor(withAlpha(palette.muted, 190))
@@ -447,7 +239,7 @@ class QuickAddOverlayActivity : Activity() {
         }
       })
     }
-    cardContainer.addView(inputField)
+    card.addView(inputField)
 
     // Interactive chips row (date chips + priority pill, shown for tasks)
     chipScrollView = HorizontalScrollView(this).apply {
@@ -470,7 +262,7 @@ class QuickAddOverlayActivity : Activity() {
       )
     }
     chipScrollView.addView(chipRow)
-    cardContainer.addView(chipScrollView)
+    card.addView(chipScrollView)
 
     // Bottom action row
     val actionRow = LinearLayout(this).apply {
@@ -512,32 +304,13 @@ class QuickAddOverlayActivity : Activity() {
       setOnClickListener { dismissOverlay() }
     }
 
-    submitButton = TextView(this).apply {
-      text = "추가"
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-      setTypeface(Typeface.DEFAULT_BOLD)
-      setTextColor(palette.onAccent)
-      gravity = Gravity.CENTER
-      setPadding(dp(18), dp(9), dp(18), dp(9))
-      background = roundedRect(
-        fillColor = palette.accent,
-        strokeColor = Color.TRANSPARENT,
-        strokeWidthPx = 0,
-        radiusPx = dp(999).toFloat()
-      )
-      isClickable = true
-      isFocusable = true
-      setOnClickListener { submitIfValid() }
-    }
+    submitButton = primaryButton("추가") { submitIfValid() }
 
     actionRow.addView(keepOpenChip)
     actionRow.addView(spacer)
     actionRow.addView(cancelButton)
     actionRow.addView(submitButton)
-    cardContainer.addView(actionRow)
-
-    rootContainer.addView(cardContainer)
-    setContentView(rootContainer)
+    card.addView(actionRow)
   }
 
   private fun refreshUiForState() {
@@ -727,9 +500,7 @@ class QuickAddOverlayActivity : Activity() {
         updatePriorityChipStyle()
       }
       updateSubmitButtonState()
-      // Reset active IME composing buffer so Hangul syllables do not carry over to the next entry.
-      val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-      imm?.restartInput(inputField)
+      restartInput()
       focusInputAndShowKeyboard()
     } else {
       dismissOverlay()
@@ -790,81 +561,7 @@ class QuickAddOverlayActivity : Activity() {
     dismissOverlay()
   }
 
-  private fun focusInputAndShowKeyboard() {
-    inputField.requestFocus()
-    inputField.post {
-      if (isFinishing || isDestroyed) return@post
-      inputField.requestFocus()
-      val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-      imm?.showSoftInput(inputField, InputMethodManager.SHOW_IMPLICIT)
-    }
-  }
-
-  private fun hideKeyboard() {
-    val token = if (::inputField.isInitialized) inputField.windowToken else window?.decorView?.windowToken
-    if (token != null) {
-      val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-      imm?.hideSoftInputFromWindow(token, 0)
-    }
-  }
-
-  private fun dismissOverlay() {
-    hideKeyboard()
-    finish()
-  }
-
-  @Suppress("DEPRECATION")
-  override fun finish() {
-    super.finish()
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-      overridePendingTransition(0, 0)
-    }
-  }
-
-  private fun roundedRect(
-    fillColor: Int,
-    strokeColor: Int,
-    strokeWidthPx: Int,
-    radiusPx: Float
-  ): GradientDrawable {
-    return GradientDrawable().apply {
-      shape = GradientDrawable.RECTANGLE
-      cornerRadius = radiusPx
-      setColor(fillColor)
-      if (strokeWidthPx > 0) {
-        setStroke(strokeWidthPx, strokeColor)
-      }
-    }
-  }
-
-  private fun dp(value: Int): Int {
-    return TypedValue.applyDimension(
-      TypedValue.COMPLEX_UNIT_DIP,
-      value.toFloat(),
-      resources.displayMetrics
-    ).toInt()
-  }
-
-  private class MaxWidthLinearLayout(
-    context: Context,
-    private val maxWidthPx: Int
-  ) : LinearLayout(context) {
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-      val widthSize = MeasureSpec.getSize(widthMeasureSpec)
-      val widthMode = MeasureSpec.getMode(widthMeasureSpec)
-      val clampedSpec = if (maxWidthPx > 0 && widthSize > maxWidthPx) {
-        val nextMode = if (widthMode == MeasureSpec.UNSPECIFIED) MeasureSpec.AT_MOST else widthMode
-        MeasureSpec.makeMeasureSpec(maxWidthPx, nextMode)
-      } else {
-        widthMeasureSpec
-      }
-      super.onMeasure(clampedSpec, heightMeasureSpec)
-    }
-  }
-
   private companion object {
-    private const val MAX_CARD_WIDTH_DP = 460
-
     private const val KIND_TASK = "task"
     private const val KIND_HABIT = "habit"
     private const val DEFAULT_WIDGET = "Today"
@@ -882,36 +579,16 @@ class QuickAddOverlayActivity : Activity() {
     private const val ACTION_QUICK_ADD = "QUICK_ADD"
     private const val ACTION_QUICK_ADD_HABIT = "QUICK_ADD_HABIT"
 
-    // The default 블루 accent (src/features/settings/palettes.ts), until the app has synced the chosen one.
-    private const val DEFAULT_ACCENT_LIGHT = "#3B66F0"
-    private const val DEFAULT_ACCENT_DARK = "#638CFF"
-
     private const val STATE_KIND = "kind"
     private const val STATE_WIDGET = "widget"
     private const val STATE_EXPLICIT_DATE = "explicit_date"
     private const val STATE_SELECTED_DATE = "selected_date"
     private const val STATE_PRIORITY = "priority"
     private const val STATE_KEEP_OPEN = "keep_open"
-    private const val SCREEN = "quick-add"
     private const val STATE_INPUT_TEXT = "input_text"
 
     private val ISO_DATE_REGEX = Regex("^\\d{4}-\\d{2}-\\d{2}$")
     private val KOREAN_WEEKDAYS = arrayOf("", "일", "월", "화", "수", "목", "금", "토")
-
-    private fun parseColorOrNull(hex: String?): Int? {
-      val trimmed = hex?.trim()
-      if (trimmed.isNullOrEmpty()) return null
-      return runCatching { Color.parseColor(trimmed) }.getOrNull()
-    }
-
-    private fun withAlpha(color: Int, alpha: Int): Int {
-      return Color.argb(
-        alpha.coerceIn(0, 255),
-        Color.red(color),
-        Color.green(color),
-        Color.blue(color)
-      )
-    }
 
     private fun priorityLabel(level: Int): String = when (level) {
       PRIORITY_LOW_HIGH -> "! 낮음"
