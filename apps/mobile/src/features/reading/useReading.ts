@@ -9,7 +9,7 @@ import { showToast } from '@/lib/toast';
 import * as c from './copy';
 import { ebookKey, type EbookNote, ebookPage, type EbookReplica, noteEbooks } from './ebook';
 import {
-  finishEvent, type ReadingPage, readingStamp, readingView, type ReadingWrite, saveChanges,
+  finishEvent, moveBookmark, type ReadingPage, readingStamp, readingView, type ReadingWrite, saveChanges,
 } from './model';
 import { ReadingChanged, readingPrefix, type ReadingReplica } from './state';
 
@@ -54,13 +54,21 @@ export function useEbooks(owner: string) {
 export const ebookFor = (owner: string, book: EbookReplica | null, id: string) =>
   !book || ebookProtection(owner)?.has(ebookKey(id)) ? null : ebookPage(book, id);
 
+const sameDay = (day: string) => logicalToday(deviceTimeZone(), getPersonalPrefs().dayStartHour).toString() === day;
+
+/** One tap on the bookmark. It waits for the saves before it, so each tap counts from the page the last one left. */
+export const moveReading = (owner: string, day: string, id: string, to: (at: number) => number) => accessReading(owner, replica => {
+  if (!sameDay(day)) throw new ReadingChanged();
+  return moveBookmark(replica, id, day, newStamp(day), to);
+});
+
 // Called only by a user save or an explicitly approved assistant preview.
 // Neither mounting an already-finished book nor receiving a sync can cheer.
 export async function persistReading(owner: string, day: string, writes: ReadingWrite[], guard?: ReadingPage[],
   notes: EbookNote[] = [], quiet = false) {
   let before: ReadingReplica | undefined;
   const change = (replica: ReadingReplica) => {
-    if (logicalToday(deviceTimeZone(), getPersonalPrefs().dayStartHour).toString() !== day) throw new ReadingChanged();
+    if (!sameDay(day)) throw new ReadingChanged();
     before = replica;
     return saveChanges(replica, writes, guard);
   };

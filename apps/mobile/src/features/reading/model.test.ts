@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import { book, edition, id, mark, plan, stamp } from '../../../../../tests/readingFixtures.ts';
 import {
-  bookProgress, editReadingBook, editReadingPlan, finishEvent, type ReadingBookPage, type ReadingPage,
+  bookProgress, editReadingBook, editReadingPlan, finishEvent, moveBookmark, type ReadingBookPage, type ReadingPage,
   readingKey, readingView, readReading, READING_LIMITS, saveChanges,
 } from './model.ts';
 import { readingChoices } from './review.ts';
@@ -115,4 +115,36 @@ test('oversized histories have a distinct, retriable read failure and the origin
   assert.equal(readReading(readingKey(b), b), b);
   for (const [date, cell] of Object.entries(b.marks)) cell.copies.push({ ...stamp(date, 99999), value: 0 });
   assert.throws(() => readReading(readingKey(b), b), RangeError);
+});
+
+test('quick steps add up from the saved page, stay inside the book and its days, and keep every other field', () => {
+  const first = mark(book(), '2028-04-09', 7);
+  const before = snapshot(plan(), first, book(2));
+  let n = 300;
+  const at = (r: ReadingReplica) => bookProgress(readingView(r, day).books.get(id(1))!, day).atDate;
+  const step = (r: ReadingReplica, by: number) => moveBookmark(r, id(1), day, stamp(day, n++), page => page + by);
+  const after = [10, 10, 1, -10].reduce(step, before);
+  assert.equal(at(after), 18);
+  const saved = readingView(after, day).books.get(id(1))!;
+  assert.deepEqual({ ...saved, marks: { ...saved.marks, [day]: undefined } }, { ...first, marks: { ...first.marks, [day]: undefined } });
+  assert.equal(saved.marks['2028-04-09'].head.value, 7);
+  // Yesterday's record is the floor and the last page the ceiling. The last page does not finish the book.
+  const low = step(after, -100);
+  assert.equal(at(low), 7);
+  assert.strictEqual(step(low, -1), low);
+  const end = step(after, 1000);
+  assert.equal(at(end), 300);
+  assert.equal(readingView(end, day).books.get(id(1))!.finishedOn.head.value, null);
+  assert.strictEqual(step(end, 1), end);
+  assert.equal(bookProgress(readingView(moveBookmark(before, id(1), day, stamp(day, 400), () => 67), day).books.get(id(1))!, day).atDate, 67);
+});
+
+test('a step never touches a book that was finished, paused or removed meanwhile, or a page in conflict', () => {
+  for (const page of [finish(book()), shelf(book(), 'paused'), shelf(book(), 'removed')]) {
+    assert.throws(() => moveBookmark(snapshot(page), id(1), day, stamp(day, 300), n => n + 1), ReadingChanged);
+  }
+  assert.throws(() => moveBookmark(snapshot(), id(1), day, stamp(day, 300), n => n + 1), ReadingChanged);
+  const torn = mark(book(), day, 20);
+  torn.marks[day].copies.push({ ...stamp(day, 301), value: 30 });
+  assert.throws(() => moveBookmark(snapshot(torn), id(1), day, stamp(day, 302), n => n + 1), ReadingChanged);
 });

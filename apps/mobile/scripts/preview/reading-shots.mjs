@@ -155,6 +155,29 @@ const emptyPage = { measure: async page => {
     throw Error('Not an empty e-book side: ' + read + ' of ' + total);
   }
 } };
+/** The page in the box of the steps, and the same page on the device. */
+const bookmark = page => ({ measure: async view => {
+  await view.waitForFunction(value => Object.keys(localStorage).some(key => key.includes('reading-v1-book')
+    && localStorage.getItem(key).includes('"value":' + value + '}')), page, { timeout: 4000 });
+  const shown = await view.getByLabel(c.stepPage, { exact: true }).inputValue();
+  if (shown !== String(page)) throw Error('Shown ' + shown + ', saved ' + page);
+} });
+/** Every step stands whole on the screen, at least 44 high, and none lies over another. */
+const stepsFit = { measure: async page => {
+  const boxes = [];
+  for (const label of [...[-10, -1, 1, 10].map(c.stepLabel), c.stepPage]) {
+    const box = await page.getByLabel(label, { exact: true }).boundingBox();
+    if (!box || box.x < 0 || box.x + box.width > page.viewportSize().width) throw Error('Off the screen: ' + label);
+    if (label !== c.stepPage && (box.height < 44 || box.width < 44)) throw Error('Too small: ' + label);
+    boxes.push(box);
+  }
+  if (boxes.some((a, i) => boxes.some((b, j) => i < j && a.x < b.x + b.width && b.x < a.x + a.width
+    && a.y < b.y + b.height && b.y < a.y + a.height))) throw Error('Steps overlap');
+} };
+const quick = (...steps) => ({ measure: async page => {
+  // All in one go, faster than a save: none may be lost.
+  await page.evaluate(labels => labels.forEach(label => document.querySelector('[aria-label="' + label + '"]').click()), steps.map(c.stepLabel));
+} });
 const sizes = [320, 360].flatMap(width => [false, true].map(large => ({ width, large })));
 
 export default [
@@ -258,6 +281,21 @@ export default [
       shot('form-' + name, 'ebook-saved', '/reading', [tap(c.manageBook(book)), tap(c.editBook), fits], size),
     ];
   }),
+  shot('steps', 'active', '/reading', [stepsFit, bookmark(127), tap(c.stepLabel(1)), bookmark(128), quick(10, 10, 1, 1, -10, -1), bookmark(139)]),
+  shot('steps-floor', 'active', '/reading', [quick(-10, -10), bookmark(115), { measure: async page => {
+    if (!await page.getByLabel(c.stepLabel(-1), { exact: true }).isDisabled()) throw Error('Below the first page');
+  } }]),
+  shot('steps-typed', 'active', '/reading', [fill(c.stepPage, '131'), { press: 'Enter' }, bookmark(131),
+    // A step while a number is typed counts from that number.
+    fill(c.stepPage, '140'), tap(c.stepLabel(1)), bookmark(141)]),
+  shot('steps-bad', 'active', '/reading', [fill(c.stepPage, '3'), { press: 'Enter' }, { measure: async page => {
+    await page.getByText('115쪽부터').waitFor({ timeout: 3000 });
+  } }, bookmark(127)]),
+  shot('steps-left', 'active', '/growth', [tap(c.open), fill(c.stepPage, '133'), tap(c.back), { measure: async page => {
+    await page.waitForFunction(() => Object.keys(localStorage).some(key => key.includes('reading-v1-book')
+      && localStorage.getItem(key).includes('"value":133}')), undefined, { timeout: 4000 });
+  } }]),
+  ...sizes.map(size => shot('steps-' + size.width + (size.large ? '-large' : ''), 'active', '/reading', [stepsFit], size)),
   shot('reorder', 'active', '/reading', [tap(c.reorder), tap(c.up('오늘도 맑은 바다')), text(c.reorderDone)]),
   shot('finish', 'unknown', '/reading', [log, tap(c.finish), text(c.finished), { snap: 'said' }, text(c.status.complete)]),
   shot('conflict', 'conflict', '/reading', [{ click: { text: c.review } }, text(c.keep)]),
