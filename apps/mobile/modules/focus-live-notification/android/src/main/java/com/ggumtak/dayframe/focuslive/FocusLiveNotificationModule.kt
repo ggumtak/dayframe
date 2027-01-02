@@ -30,11 +30,14 @@ class FocusLivePayload : Record {
   @Field var accentColor: String = ""
   /** The session or break shown, so a tap answered later reaches no other one. Empty before app code sent it. */
   @Field var session: String = ""
+  /** What follows by itself (FocusSteps). Empty before app code sent it. */
+  @Field var next: String = ""
 
   internal fun toState() = LiveState(
     phase = phase, isCountdown = isCountdown, targetEpochMs = targetEpochMs.toLong(), pausedText = pausedText,
     title = title, badgeText = badgeText, subtitle = subtitle, progress = progress, progressMax = progressMax,
     canExtend = canExtend, accentColor = accentColor, session = session,
+    next = parseNext(next),
   )
 }
 
@@ -100,6 +103,11 @@ class FocusLiveNotificationModule : Module() {
 
     Function("show") { payload: FocusLivePayload ->
       runCatching { FocusLiveRenderer.show(context, payload.toState()) }
+    }
+
+    // When this round or break, one of `next`, took its place on the phone while JavaScript slept; 0 if it did not.
+    Function("followed") { session: String ->
+      runCatching { FocusLiveRenderer.followed(context, session).toDouble() }.getOrDefault(0.0)
     }
 
     Function("dismiss") {
@@ -192,10 +200,10 @@ class FocusLiveNotificationModule : Module() {
     }
   }
 
-  private fun emitAction(action: String): Boolean {
+  private fun emitAction(action: String, session: String): Boolean {
     if (!observing) return false
     return runCatching {
-      sendEvent(EVENT_ACTION, mapOf("action" to action))
+      sendEvent(EVENT_ACTION, mapOf("action" to action, "session" to session))
       true
     }.getOrDefault(false)
   }
@@ -257,8 +265,8 @@ class FocusLiveNotificationModule : Module() {
     @Volatile
     private var activeInstance: WeakReference<FocusLiveNotificationModule>? = null
 
-    fun dispatchAction(action: String): Boolean {
-      return activeInstance?.get()?.emitAction(action) ?: false
+    fun dispatchAction(action: String, session: String): Boolean {
+      return activeInstance?.get()?.emitAction(action, session) ?: false
     }
 
     /** Nobody there: the app asks for it as it starts. */

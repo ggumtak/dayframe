@@ -168,7 +168,7 @@ export interface FocusRestState {
 export const REST_EXPIRED_GRACE_MS = 30 * 60_000;
 
 /** Parses persisted Pomodoro break state, preserving switched `taskId`/`habitId` even when `sessionStartedAt` is absent. */
-export function parseFocusRestState(raw: string, now = Date.now()): FocusRestState | null {
+export function parseFocusRestState(raw: string, now = Date.now(), followed: (id: string) => number = () => 0): FocusRestState | null {
   const parsed = JSON.parse(raw) as Partial<FocusRestState> | null;
   if (
     !parsed
@@ -181,7 +181,9 @@ export function parseFocusRestState(raw: string, now = Date.now()): FocusRestSta
     return null;
   }
   const autoNextFocus = parsed.autoNextFocus !== false;
-  if (parsed.endsAt <= now && (!autoNextFocus || now - parsed.endsAt > REST_EXPIRED_GRACE_MS)) {
+  if (parsed.endsAt <= now && (!autoNextFocus || (now - parsed.endsAt > REST_EXPIRED_GRACE_MS
+    // Its next round began without the app, and is to be recorded.
+    && !(typeof parsed.nextSessionId === 'string' && followed(parsed.nextSessionId))))) {
     return null;
   }
   const hasTaskId = typeof parsed.taskId === 'string' && parsed.taskId.length > 0;

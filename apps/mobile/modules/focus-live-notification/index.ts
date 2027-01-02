@@ -27,6 +27,8 @@ export interface FocusLiveNotificationPayload {
   accentColor: string;
   /** The session or break shown (`liveSession`), for a tap the app answers later. Ignored by 3.9.0 and older. */
   session?: string;
+  /** What follows by itself (`nextText`), which Android shows at its time without the app. Ignored by 3.14.0 and older. */
+  next?: string;
 }
 
 /** The running workout. Android draws the rest and the workout time from these moments by itself (epoch ms). */
@@ -89,6 +91,8 @@ interface FocusLiveNotificationNativeModule {
   isAvailable(): boolean;
   show(payload: FocusLiveNotificationPayload): void;
   dismiss(): void;
+  /** When this round or break, one of `next`, was shown by itself while the app slept, or 0. Missing in 3.14.0 and older. */
+  followed?(session: string): number;
   /** The workout's own notification, apart from the timer's above. Missing in 3.9.2 and older. */
   /** False: the phone allows no such notification now. */
   showWorkout?(payload: WorkoutLivePayload): boolean;
@@ -121,7 +125,8 @@ interface FocusLiveNotificationNativeModule {
   openOverlaySettings?(): void;
   addListener(
     eventName: 'onFocusLiveAction',
-    listener: (event: { action: FocusLiveAction }) => void,
+    /** `session`: what was shown as it was tapped. Missing in 3.14.0 and older. */
+    listener: (event: { action: FocusLiveAction; session?: string }) => void,
   ): FocusLiveSubscription;
   /** `workoutPresses` has a new one. Never sent where that is missing. */
   addListener(eventName: 'onWorkoutPress', listener: () => void): FocusLiveSubscription;

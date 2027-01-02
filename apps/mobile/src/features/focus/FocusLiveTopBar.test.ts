@@ -20,7 +20,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
     getQueryCache: () => ({ subscribe(fn) { state.listener = fn; return () => { state.listener = null; }; } }),
   };
   export const claimedAccountId = () => 'A', useFocusStatus = () => ({ activeMod: { extraSeconds: 0 } }), useTheme = () => ({ colors: {} });
-  export const taskRun = { useHydrated: noop }, metaStore = taskRun;
+  export const taskRun = { useHydrated: noop }, metaStore = { useHydrated: noop, useValue: () => ({ active: null }) };
   export const StyleSheet = { create: Object }, space = {}, radius = {}, elevation = {};
   export const liveNotificationSyncKey = () => 'none';
   export { noop as hasUnpublishedStart, noop as MeditationPill, noop as meditating, noop as useLiveId, noop as useMeditation,
@@ -28,7 +28,7 @@ const mock = 'data:text/javascript,' + encodeURIComponent(`
     noop as GestureDetector, noop as cancelAnimation, noop as FadeIn, noop as FadeInUp, noop as FadeOut,
     noop as LinearTransition, noop as useAnimatedStyle, noop as useSharedValue, noop as withRepeat, noop as withSequence,
     noop as withSpring, noop as withTiming, noop as useSafeAreaInsets, noop as Circle, noop as Icon, noop as Txt,
-    noop as formatDuration, noop as haptic, noop as useLayout, noop as registerAccountStoreReset, noop as showToast,
+    noop as formatDuration, noop as focusCatchUp, noop as haptic, noop as useLayout, noop as registerAccountStoreReset, noop as showToast,
     noop as SPRING_GENTLE, noop as SPRING_SNAPPY, noop as useMotion, noop as buildFocusLivePayload, noop as liveSession,
     noop as DISMISS_TARGET_BOTTOM_OFFSET, noop as DISMISS_TARGET_SIZE, noop as focusPillSessionKey, noop as isInsideDismissZone,
     noop as isPillDismissedForSession, noop as PILL_AUTO_COLLAPSE_MS, noop as shouldResetDismissedPill,

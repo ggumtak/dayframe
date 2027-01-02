@@ -8,11 +8,14 @@
     <!-- text, textMuted -->
     <color name="dayframe_focus_text">#181A20</color>
     <color name="dayframe_focus_muted">#464C5C</color>
-    <!-- The clock: ink while focusing, accentText on a break, textMuted while paused. -->
+    <!-- The clock: ink while focusing, 민트 on a break, textMuted while paused. -->
     <color name="dayframe_focus_timer">#181A20</color>
-    <color name="dayframe_focus_timer_break">#2B53D6</color>
+    <color name="dayframe_focus_timer_break">#0C6B65</color>
+    <color name="dayframe_focus_break">#107E77</color>
+    <!-- The rest of a workout, as before breaks had a colour of their own. -->
+    <color name="dayframe_focus_timer_rest">#2B53D6</color>
     <color name="dayframe_focus_timer_paused">#464C5C</color>
-    <!-- The phase badge: accent (focus, break) or textFaint (paused), with onAccent on it. -->
+    <!-- The phase badge: accent (focus), 민트 (break) or textFaint (paused), with onAccent on it. -->
     <color name="dayframe_focus_accent">#3B66F0</color>
     <color name="dayframe_focus_badge_paused">#616879</color>
     <color name="dayframe_focus_badge_text">#FEFEFF</color>

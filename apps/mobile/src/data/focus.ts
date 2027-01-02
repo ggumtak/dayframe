@@ -203,8 +203,8 @@ export function useFocusActions() {
   const { mutate: start } = useMutation<FocusSession, Error, StartFocusVars>({ mutationKey: writes.startFocus });
   const { mutate: finish } = useMutation<FocusSession, Error, FinishFocusVars>({ mutationKey: writes.finishFocus });
   return useMemo(() => ({
-    start: (vars: Omit<StartFocusVars, 'id' | 'started_at'> & { id?: string }) =>
-      start({ ...vars, id: vars.id ?? uuid(), started_at: new Date().toISOString() }),
+    start: (vars: Omit<StartFocusVars, 'id' | 'started_at'> & { id?: string; started_at?: string }) =>
+      start({ ...vars, id: vars.id ?? uuid(), started_at: vars.started_at ?? new Date().toISOString() }),
     finish,
   }), [start, finish]);
 }

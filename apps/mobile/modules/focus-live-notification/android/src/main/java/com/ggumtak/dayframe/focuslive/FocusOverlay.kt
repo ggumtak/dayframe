@@ -258,6 +258,7 @@ internal object FocusOverlay {
 
   private fun place(app: Context) {
     if (state == null && !appVisible) runCatching { FocusLiveRenderer.returnPill(app) }
+    if (state?.let { !it.routine && pillEnded(it, System.currentTimeMillis()) } == true) runCatching { FocusLiveRenderer.advance(app) }
     state?.takeIf { !appVisible && pillEnded(it, System.currentTimeMillis()) }?.let { ended ->
       runCatching { FocusLiveRenderer.handOver(app, ended) }
     }
@@ -462,7 +463,7 @@ internal object FocusOverlay {
    */
   private fun palette(context: Context, state: LiveState): Tone {
     fun color(id: Int) = ContextCompat.getColor(context, id)
-    val accent = FocusLiveRenderer.accentInt(context, state.accentColor)
+    val accent = FocusLiveRenderer.accentInt(context, state)
     val bg = color(R.color.dayframe_focus_pill)
     val muted = color(R.color.dayframe_focus_muted)
     val track = color(R.color.dayframe_focus_track)

@@ -1,3 +1,4 @@
+import { type FollowingStep, nextText } from './chain.ts';
 import type { FocusMode } from './model.ts';
 
 export interface FocusLivePayloadInput {
@@ -22,6 +23,10 @@ export interface FocusLivePayloadInput {
   targetName: string | undefined;
   nowMs: number;
   accentColor: string;
+  /** What goes on by itself after this. */
+  following?: readonly FollowingStep[];
+  /** For the breaks in it. */
+  autoNextFocus?: boolean;
 }
 
 export interface FocusLiveNotificationSpec {
@@ -37,6 +42,8 @@ export interface FocusLiveNotificationSpec {
   canExtend: boolean;
   accentColor: string;
   session: string;
+  /** What Android shows after this without the app (`nextText`). */
+  next?: string;
 }
 
 /** What the notification shows, by name: the running session, or this break. A tap kept for later is answered by it only. */
@@ -72,6 +79,18 @@ function modeName(mode: FocusMode): string {
  * notification. Returns `null` when nothing is running.
  */
 export function buildFocusLivePayload(input: FocusLivePayloadInput): FocusLiveNotificationSpec | null {
+  const spec = specOf(input);
+  if (!spec || spec.phase === 'paused' || !spec.isCountdown || !input.following?.length) return spec;
+  // Each as it would be built at its own start.
+  const specs = input.following.map(step => specOf({
+    ...input, activeMod: { pausedAt: null, pausedMs: 0, extraSeconds: 0 }, isRunningStopwatch: false, activeMode: 'pomodoro', nowMs: step.from,
+    running: step.kind === 'focus' ? { id: step.id, started_at: new Date(step.from).toISOString(), planned_seconds: step.seconds } : null,
+    rest: step.kind === 'break' ? { ...step, autoNextFocus: input.autoNextFocus ?? input.rest?.autoNextFocus } : null,
+  }));
+  return { ...spec, next: nextText(specs.filter(item => item !== null)) };
+}
+
+function specOf(input: FocusLivePayloadInput): FocusLiveNotificationSpec | null {
   const { running, activeMod, isRunningStopwatch, activeMode, rest, targetName, nowMs, accentColor } = input;
   const session = liveSession(running, rest);
 
@@ -140,7 +159,8 @@ export function buildFocusLivePayload(input: FocusLivePayloadInput): FocusLiveNo
     };
   }
 
-  if (rest && rest.endsAt > nowMs) {
+  // One that is over goes along with what follows it: Android has gone on by itself, and would lose its place.
+  if (rest && (rest.endsAt > nowMs || input.following?.length)) {
     const remainingSec = Math.max(0, (rest.endsAt - nowMs) / 1000);
     const ratio = Math.min(1, Math.max(0, 1 - remainingSec / Math.max(1, rest.seconds)));
     const breakLabel = rest.long ? '긴 휴식' : '휴식 중';
@@ -185,5 +205,6 @@ export function liveNotificationSyncKey(spec: FocusLiveNotificationSpec | null):
     spec.canExtend ? '1' : '0',
     spec.accentColor,
     progressBucket,
+    spec.next ?? '',
   ].join('|');
 }

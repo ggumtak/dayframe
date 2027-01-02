@@ -2,7 +2,7 @@ import { blockMeditation } from '@/features/meditation/transport';
 import { isMeditation } from '@/features/meditation/state';
 import { appointmentDecision, dayAppointments, nextAppointment, observeRun, occurrence } from '@/features/taskRun/appointments';
 import { liveKinds, refreshKinds, TaskKinds, useKindProjection } from '@/features/tasks/useTaskKinds';
-import { useIsRestoring } from '@tanstack/react-query';
+import { onlineManager, useIsRestoring } from '@tanstack/react-query';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { router } from 'expo-router';
 import { createContext, memo, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -11,6 +11,7 @@ import { AppState, Platform, View } from 'react-native';
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { Button, Sheet, Txt } from '@/components/ui';
 import { claimedAccountId, queryClient } from '@/data/client';
+import { mayRereadFocus } from '@/data/focusRefetch';
 import { keys } from '@/data/keys';
 import { TaskRunProvider } from '@/features/taskRun/controller';
 import { runCopy } from '@/features/taskRun/copy';
@@ -61,7 +62,10 @@ import { isRoutineRunActive, useRoutineRun } from '@/features/routineRun/run';
 import { breakBannerSchedule } from './breakPopupModel';
 import { resolveHabitFocusLaunch, resolveTaskFocusLaunch, type TargetMode, targetModeFor } from './focusLaunch';
 import { showBreakPopup } from './PomodoroBreakPopup';
-import { type FocusRestState, restStore } from './rest';
+import { focusCatchUp } from './catchUp';
+import { type FollowingStep, roundAfterBreak, stepsAfter } from './chain';
+import { liveSession } from './liveNotificationModel';
+import { followed, type FocusRestState, restStore } from './rest';
 import { focusSetCount } from './setCount';
 import { followsPlan, type OpenSets, openSetsOf, type OwnSets, setsForStart, takesCount } from './setCountModel';
 import { TaskFocusCompletion } from './TaskFocusCompletion';
@@ -114,6 +118,12 @@ const openListenerAccess = () => {
 function tellBreakEnd(message: string): void {
   if (toastOverSheet()) showToast(message, { why: 'background' });
 }
+
+/** Later than this, Android's own banner and sound have announced a break or a round that it began. */
+const TOLD_MS = 1_500;
+/** One answer of the server does for all the rounds caught up at a time. */
+const ASK_AGAIN_MS = 60_000;
+const ASK_WAIT_MS = 5_000;
 
 registerAccountStoreReset(() => {
   setFocusSessionMod(EMPTY_SESSION_MOD);
@@ -180,6 +190,9 @@ export interface FocusStatusValue {
   activeMode: FocusMode;
   rest: FocusRestState | null;
   onBreak: boolean;
+  /** What goes on by itself after the running round or break. */
+  following: readonly FollowingStep[];
+  autoNextFocus: boolean;
   target: FocusTarget;
   /** Effective target for the running session (respecting mid-session switches) or the idle/break selection. */
   activeTarget: FocusTarget;
@@ -679,6 +692,56 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
   const isFinalFiniteRound = !!running && (endsWithSet || (roundsLeft === undefined ? savedRun?.session === running.id : roundsLeft === 1));
   const earnedBreak = useMemo(() => nextBreak(activeSessionPrefs, pomodoroRoundsToday, isFinalFiniteRound),
     [isFinalFiniteRound, activeSessionPrefs, pomodoroRoundsToday]);
+  const autoNextFocus = running ? activeSessionPrefs.autoNextFocus : rest?.autoNextFocus !== false;
+  const appointmentSchedule = useMemo(() => {
+    if (!savedRun?.session || savedRun.date !== todayKey || !tasksLoaded) return null;
+    const step = savedRun.steps[savedRun.index];
+    if (kinds.checks.has(step.id)) return null;
+    // The task run has no inter-step rest. A future owned rest must explicitly reserve its next session ID.
+    const from = running
+      ? (savedRun.session === running.id && running.task_id === step.id
+        && activeTarget?.kind === 'task' && activeTarget.id === step.id ? Date.parse(running.started_at) : null)
+      : rest?.nextSessionId === savedRun.session && rest.taskId === step.id ? rest.endsAt - rest.seconds * 1000 : null;
+    if (from === null) return null;
+    const start = logicalDayStart(day, timeZone, personalPrefs.dayStartHour).epochMilliseconds;
+    const end = logicalDayStart(day.add({ days: 1 }), timeZone, personalPrefs.dayStartHour).epochMilliseconds;
+    return { from, start, end, run: savedRun, session: savedRun.session,
+      byId, checks: kinds.checks, dayStartHour: personalPrefs.dayStartHour };
+  }, [savedRun, todayKey, kinds, tasksLoaded, running, activeTarget, rest, day, timeZone, personalPrefs.dayStartHour, byId]);
+  // An appointment of the run may park its task before all the sets are done.
+  const appointed = useMemo(() => !!appointmentSchedule && !!nextAppointment(dayAppointments(appointmentSchedule.byId.values(),
+    appointmentSchedule.checks, appointmentSchedule.start, appointmentSchedule.end, appointmentSchedule.from, appointmentSchedule.dayStartHour),
+  appointmentSchedule.run, appointmentSchedule.from), [appointmentSchedule]);
+  // The round after the break is known. A task run decides its next task only then, and another task's plan its own sets.
+  const nextKnown = running
+    ? (savedRun?.session !== running.id || (roundsLeft !== undefined && !appointed))
+      && !(activeTarget?.kind === 'task' && activeTarget.id !== running.task_id && !!pomos[activeTarget.id])
+    : savedRun?.session !== rest?.nextSessionId || (rest?.remainingRounds !== undefined && !appointed);
+  // For a widget's +5분 while the app is closed (`extend.ts`).
+  useEffect(() => {
+    if (!running || meta.active?.id !== running.id) return;
+    const done = nextKnown ? pomodoroRoundsToday : undefined;
+    if (meta.active.done !== done) metaStore.set(prev => (prev.active?.id === running.id ? { ...prev, active: { ...prev.active, done } } : prev));
+  }, [running, meta.active, nextKnown, pomodoroRoundsToday]);
+  // What Android goes on to show by itself.
+  const following = useMemo<FollowingStep[]>(() => {
+    if (running) {
+      if (activeMode !== 'pomodoro' || activeMod.pausedAt !== null || endsWithSet || !earnedBreak) return [];
+      const end = Date.parse(running.started_at) + activeMod.pausedMs + (running.planned_seconds + activeMod.extraSeconds) * 1000;
+      return stepsAfter({
+        id: running.id, prefs: activeSessionPrefs, done: pomodoroRoundsToday, left: roundsLeft,
+        seconds: (clampDurationMinutes(Math.round(running.planned_seconds / 60)) ?? activeSessionPrefs.focusMinutes) * 60,
+        breakOnly: !nextKnown,
+      }, end);
+    }
+    if (!rest?.nextSessionId || rest.autoNextFocus === false) return [];
+    return roundAfterBreak({
+      id: rest.nextSessionId, done: pomodoroRoundsToday, left: rest.remainingRounds, seconds: (rest.nextFocusMinutes ?? prefs.focusMinutes) * 60,
+      prefs: { ...prefs, mode: 'pomodoro', autoNextFocus: true, shortBreakMinutes: rest.shortBreakMinutes ?? prefs.shortBreakMinutes,
+        ...(holdsPlan(rest) ? noLongBreak : {}) },
+      breakOnly: !nextKnown,
+    }, rest.endsAt);
+  }, [running, rest, activeMode, activeMod, endsWithSet, earnedBreak, activeSessionPrefs, pomodoroRoundsToday, roundsLeft, nextKnown, prefs]);
   const until = useMemo(() => guardDeadline(running, activeMode, activeMod,
     earnedBreak, rest), [running, activeMode, activeMod, earnedBreak, rest]);
   const sessionsLoaded = sessions !== undefined;
@@ -891,6 +954,8 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     totalRounds?: number | null;
     sessionId?: string;
     roundsBefore?: number;
+    /** It began then, while the app slept. */
+    startedAt?: number;
     /** The place in the count of the set just left for this one. */
     held?: OpenSets | null;
   }) => {
@@ -999,7 +1064,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     if (!isStopwatch) {
       // Final round of a finite Pomodoro habit earns no trailing rest alert.
       scheduleRunningAlert(
-        seconds,
+        seconds - (override?.startedAt === undefined ? 0 : (Date.now() - override.startedAt) / 1000),
         seconds,
         remainingRounds === 1 ? { ...runPrefs, mode: 'timer' } : runPrefs,
         roundsBefore,
@@ -1007,6 +1072,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     }
     actions.start({
       id: override?.sessionId,
+      ...(override?.startedAt === undefined ? {} : { started_at: new Date(override.startedAt).toISOString() }),
       planned_seconds: seconds,
       ...(useTarget?.kind === 'task' ? { task_id: useTarget.id } : useTarget?.kind === 'habit' ? { habit_id: useTarget.id } : {}),
     });
@@ -1073,9 +1139,12 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     const resolvedTarget = taskMissing ? null : nextTarget;
     const nowMs = Date.now();
     // If the round and its break both ended shortly before waking up (within 30 min), auto-continue into next focus.
-    if (endsAt <= nowMs) {
-      if (runPrefs.autoNextFocus && !taskMissing && nowMs - endsAt <= REST_EXPIRED_GRACE_MS) {
+    // One that Android has begun meanwhile goes on from there, as it was shown.
+    const begun = followed(nextSessionId, from);
+    if (begun || endsAt <= nowMs) {
+      if (runPrefs.autoNextFocus && !taskMissing && (begun || nowMs - endsAt <= REST_EXPIRED_GRACE_MS)) {
         return start({
+          ...(begun ? { startedAt: begun } : {}),
           mode: 'pomodoro',
           target: resolvedTarget,
           minutes: sets.nextFocusMinutes,
@@ -1101,11 +1170,14 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       ...(resolvedTarget?.kind === 'habit' ? { habitId: resolvedTarget.id } : {}),
     });
     void scheduleRestAlert(endsAt, earned.long, autoNextFocus);
-    showBreakPopup({
-      event: 'start',
-      long: earned.long,
-      minutes: earned.minutes,
-    });
+    // Android has told about one it began long ago.
+    if (!followed(liveSession(null, restStore.get())) || nowMs - from < TOLD_MS) {
+      showBreakPopup({
+        event: 'start',
+        long: earned.long,
+        minutes: earned.minutes,
+      });
+    }
     return 'resting';
   }, [byId, start, tasksLoaded]);
 
@@ -1239,22 +1311,6 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
   useEffect(() => () => setFocusClockTicking(false), []);
 
   // Exact deadline timeout for countdown/break auto-transitions (zero periodic polling in FocusRuntimeProvider!).
-  const appointmentSchedule = useMemo(() => {
-    if (!savedRun?.session || savedRun.date !== todayKey || !tasksLoaded) return null;
-    const step = savedRun.steps[savedRun.index];
-    if (kinds.checks.has(step.id)) return null;
-    // The task run has no inter-step rest. A future owned rest must explicitly reserve its next session ID.
-    const from = running
-      ? (savedRun.session === running.id && running.task_id === step.id
-        && activeTarget?.kind === 'task' && activeTarget.id === step.id ? Date.parse(running.started_at) : null)
-      : rest?.nextSessionId === savedRun.session && rest.taskId === step.id ? rest.endsAt - rest.seconds * 1000 : null;
-    if (from === null) return null;
-    const start = logicalDayStart(day, timeZone, personalPrefs.dayStartHour).epochMilliseconds;
-    const end = logicalDayStart(day.add({ days: 1 }), timeZone, personalPrefs.dayStartHour).epochMilliseconds;
-    return { from, start, end, run: savedRun, session: savedRun.session,
-      byId, checks: kinds.checks, dayStartHour: personalPrefs.dayStartHour };
-  }, [savedRun, todayKey, kinds, tasksLoaded, running, activeTarget, rest, day, timeZone, personalPrefs.dayStartHour, byId]);
-
   const focusDeadline = useMemo(() => {
     if (running && !isRunningStopwatch && !isPaused) {
       const planned = running.planned_seconds + activeMod.extraSeconds;
@@ -1266,9 +1322,14 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     return null;
   }, [running, isRunningStopwatch, isPaused, activeMod.extraSeconds, activeMod.pausedMs, sessionsLoaded, breakEndsAt]);
 
+  const askingRef = useRef(false);
+  const askedAtRef = useRef(0);
+  const unbound = !!running && meta.active?.id !== running.id;
   useEffect(() => {
     // The ordered disk reads also restore pause/extension state before an overdue timer can finish.
     if (!metaReady || !runReady) return;
+    // A round caught up late can be over at once: its sets and breaks are written down first (above).
+    if (unbound) return;
     const schedule = appointmentSchedule;
     const now = Date.now();
     const observation = schedule && observeRun(schedule.run, dayAppointments(schedule.byId.values(),
@@ -1290,6 +1351,29 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       const time = Date.now();
       const state = latestRef.current;
       const session = state.running;
+      // Android went on with the rounds after this one. Another device may have ended it meanwhile, which only the server
+      // knows: that answer comes first. Without one (offline, or with a start still to be sent) they count as shown, as they do
+      // for a button tapped on the pill over another app: no timer could end a wait there.
+      const nextId = session ? nextRoundId(session.id) : restStore.get()?.nextSessionId;
+      if (focusDeadline !== null && time - focusDeadline >= TOLD_MS && time - askedAtRef.current > ASK_AGAIN_MS
+        && AppState.currentState === 'active' && onlineManager.isOnline() && mayRereadFocus(queryClient) && followed(nextId)) {
+        if (askingRef.current) return;
+        askingRef.current = true;
+        let done = false;
+        const settle = () => {
+          if (done) return;
+          done = true;
+          clearTimeout(wait);
+          askingRef.current = false;
+          askedAtRef.current = Date.now();
+          focusCatchUp.run();
+        };
+        const wait = setTimeout(settle, ASK_WAIT_MS);
+        queryClient.refetchQueries({ queryKey: keys.focus, exact: true }).then(settle, settle);
+        return;
+      }
+      // Ended or deleted by that answer: the screens follow, and this runs again with them.
+      if (session && !queryClient.getQueryData<FocusSession[]>(keys.focus)?.some(s => s.id === session.id && s.status === 'running')) return;
       if (schedule && next && time >= next.at
         && (focusDeadline === null || (session ? time < focusDeadline : next.at <= focusDeadline))) {
         const { run, from, start, end } = schedule;
@@ -1401,7 +1485,9 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
             return;
           }
           // The phone slept through the end: hours later nothing starts by itself, as after a restart.
-          if (finishedRest?.autoNextFocus !== false && time - state.breakEndsAt <= REST_EXPIRED_GRACE_MS) {
+          // A round Android has begun meanwhile goes on from there, as it was shown.
+          const begun = followed(finishedRest?.nextSessionId, state.breakEndsAt);
+          if (finishedRest?.autoNextFocus !== false && (begun || time - state.breakEndsAt <= REST_EXPIRED_GRACE_MS)) {
             const nextTarget: FocusTarget = finishedRest?.taskId
               ? { kind: 'task', id: finishedRest.taskId }
               : finishedRest?.habitId
@@ -1409,6 +1495,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
                 : state.target;
             const started = state.start({
               sessionId: finishedRest?.nextSessionId,
+              ...(begun ? { startedAt: begun } : {}),
               mode: 'pomodoro',
               target: nextTarget,
               minutes: finishedRest?.nextFocusMinutes ?? null,
@@ -1425,6 +1512,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
               }
               return;
             }
+            if (begun && time - begun >= TOLD_MS) return;
             showBreakPopup({ event: 'end', long: wasLong, detail: '다음 집중을 자동으로 시작해요.' });
             tellBreakEnd(
               wasLong
@@ -1445,6 +1533,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     };
 
     checkDeadline();
+    focusCatchUp.run = checkDeadline;
     const appSub = Platform.OS !== 'web'
       ? AppState.addEventListener('change', (nextState) => {
         if (nextState === 'active') {
@@ -1458,9 +1547,10 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       : null;
     return () => {
       if (timer) clearTimeout(timer);
+      if (focusCatchUp.run === checkDeadline) focusCatchUp.run = () => {};
       appSub?.remove();
     };
-  }, [focusDeadline, appointmentSchedule, metaReady, runReady, sessionsLoaded]);
+  }, [focusDeadline, appointmentSchedule, metaReady, runReady, sessionsLoaded, unbound]);
 
   // Only keep the screen awake while a focus session is actively running and the user opted in.
   const shouldKeepAwake = !!running && !isPaused && personalPrefs.focusKeepAwake;
@@ -1784,6 +1874,8 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     activeMode,
     rest,
     onBreak,
+    following,
+    autoNextFocus,
     target,
     activeTarget,
     durationOverride,
@@ -1815,7 +1907,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     completeFromPill,
     endRest,
   }), [
-    running, activeMod, isActive, isPaused, isRunningStopwatch, activeMode, rest, onBreak, target, activeTarget,
+    running, activeMod, isActive, isPaused, isRunningStopwatch, activeMode, rest, onBreak, following, autoNextFocus, target, activeTarget,
     durationOverride, effectiveMinutes, plan, skipPlan, planSet, countedSets, runningSet, day, timeZone, todayStats, pomodoroRoundsToday, targetName,
     pickTargetPending, clearPickTargetPending, nameOf, setTarget, setDurationOverride, targetMode, setTargetMode, startByHand, startFor,
     togglePause, extendFiveMin, shortenFiveMin, extendBreak, stop, completeFromPill, endRest,
@@ -1903,6 +1995,8 @@ export function useFocusStatus(): FocusStatusValue {
       activeMode: 'pomodoro',
       rest: null,
       onBreak: false,
+      following: [],
+      autoNextFocus: true,
       target: null,
       activeTarget: null,
       durationOverride: null,
