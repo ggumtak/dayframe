@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 
+import { ScreenKeyboardAvoid } from '@/components/ScreenKeyboardAvoid';
 import { Button, Card, Divider, Header, Icon, IconButton, ProgressBar, Row, safeBack, Screen, Txt } from '@/components/ui';
 import { AssistantButton } from '@/features/ai/assistantSource';
 import { Action } from '@/features/growth/controls';
@@ -11,6 +12,7 @@ import { space, useTheme } from '@/theme';
 
 import * as c from './copy';
 import { readingBook, type ReadingBookPage, type ReadingSummary, type ReadingView } from './model';
+import { PageSteps } from './PageSteps';
 import { Heading, type Panel, ReadingState, s } from './parts';
 import { ReadingSheet } from './ReadingSheet';
 import { useReading } from './useReading';
@@ -47,7 +49,7 @@ function MonthCard({ summary, open }: { summary: ReadingSummary; open: Open }) {
   </Card>;
 }
 
-function DailyCard({ view, open }: { view: ReadingView; open: Open }) {
+function DailyCard({ owner, view, open }: { owner: string; view: ReadingView; open: Open }) {
   const { summary, recent } = view;
   if (!summary || !recent || summary.status === 'complete') return null;
   const { target, creditedPages, left, pace } = summary;
@@ -72,6 +74,7 @@ function DailyCard({ view, open }: { view: ReadingView; open: Open }) {
       </Txt>
     </View>
     {target ? <ProgressBar value={creditedPages / target} height={4} /> : null}
+    <PageSteps key={book.id} owner={owner} day={view.day} book={recent} />
     {left > through - book.currentPage && measurable && !review
       ? <Txt variant="small" tone="muted">{c.split(left - (through - book.currentPage))}</Txt> : null}
     {summary.status === 'unknownTotal' ? <Txt variant="small" tone="muted">{c.unknownHelp}</Txt>
@@ -102,14 +105,14 @@ function BookRow({ page, open }: { page: ReadingBookPage; open: Open }) {
   </View>;
 }
 
-function Dashboard({ view, show }: { view: ReadingView; show: Open }) {
+function Dashboard({ owner, view, show }: { owner: string; view: ReadingView; show: Open }) {
   const { colors } = useTheme();
   const { summary, active, paused, conflicts, finished } = view;
   const [limit, more] = useState(10);
   const add = () => show({ kind: 'add' });
   useAddShortcut(add);
   const [pausedLimit, morePaused] = useState(10);
-  return <ScrollView contentContainerStyle={s.screen}>
+  return <ScreenKeyboardAvoid><ScrollView contentContainerStyle={s.screen} keyboardShouldPersistTaps="handled">
     {conflicts.length ? <Card style={s.compact}>
       <Row icon="copy" label={c.review} detail={String(conflicts.length)} onPress={() => show({ kind: 'review' })} />
     </Card> : null}
@@ -118,7 +121,7 @@ function Dashboard({ view, show }: { view: ReadingView; show: Open }) {
       <Txt variant="heading">{c.summaryEmpty}</Txt>
       <Button label={c.startGoal} onPress={() => show({ kind: 'goal' })} />
     </Card>}
-    <DailyCard view={view} open={show} />
+    <DailyCard owner={owner} view={view} open={show} />
     {!active.length ? <Card style={s.stack}>
       <Txt variant="bodyStrong">{summary ? c.queue : c.firstBook}</Txt>
       {summary?.status !== 'complete' ? <Txt tone="muted">{c.noBooks}</Txt> : null}
@@ -144,7 +147,7 @@ function Dashboard({ view, show }: { view: ReadingView; show: Open }) {
     </Card> : null}
     <Card style={s.compact}><Row label={c.history} icon="clock" detail={c.finished + ' ' + c.bookCount(finished.length)}
       onPress={() => show({ kind: 'history' })} /></Card>
-  </ScrollView>;
+  </ScrollView></ScreenKeyboardAvoid>;
 }
 
 /** `bookId`: opened by a search result, with that book's sheet up. */
@@ -165,7 +168,7 @@ export function ReadingScreen({ owner, bookId }: { owner: string; bookId?: strin
         {state.view ? <IconButton name="clock" label={c.allHistory} onPress={() => show({ kind: 'history' })} color={colors.textMuted} /> : null}
         <AssistantButton />
       </View>} />
-    {state.view ? <Dashboard view={state.view} show={show} /> :
+    {state.view ? <Dashboard owner={owner} view={state.view} show={show} /> :
       <View style={s.screen}><ReadingState state={state} /></View>}
     {sheet && state.view ? <ReadingSheet owner={owner} {...sheet} close={() => setSheet(undefined)} /> : null}
   </Screen>;

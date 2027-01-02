@@ -133,6 +133,8 @@ test('every other text box was checked for text that outlives it', () => {
     'features/diary/MistakeNoteView.tsx': 3, 'features/diary/RewriteEditor.tsx': 1, 'features/diary/RewriteHappiness.tsx': 1,
     'features/diary/ThoughtDiaryView.tsx': 1, 'features/insights/InsightView.tsx': 2, 'features/insights/TodayResolution.tsx': 1,
     'features/insights/DraftBox.tsx': 1, 'features/notes/NoteScreen.tsx': 2, 'features/planning/ScheduleFeedbackCard.tsx': 1,
+    // Saved as its box goes away.
+    'features/reading/PageSteps.tsx': 1,
     // Goes away with its box, or with the sheet around both.
     'features/dayType/DayKindEditor.tsx': 1, 'features/dayType/DayKindSettings.tsx': 1, 'features/focus/MinuteControl.tsx': 1,
     'features/growth/PracticeEditor.tsx': 4, 'features/growth/SessionEditor.tsx': 6, 'features/growth/Week.tsx': 1,

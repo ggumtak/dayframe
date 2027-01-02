@@ -1,5 +1,5 @@
-import type { ReadingBookPage, ReadingDay, ReadingPage, ReadingPlanPage, ReadingStamp } from '../../../../../packages/shared/reading.ts';
-import { readingBook } from '../../../../../packages/shared/readingEdits.ts';
+import { type ReadingBookPage, type ReadingDay, type ReadingPage, type ReadingPlanPage, type ReadingStamp, READING_LIMITS } from '../../../../../packages/shared/reading.ts';
+import { editReadingBook, readingBook } from '../../../../../packages/shared/readingEdits.ts';
 import { readingMonth, type ReadingSummary } from '../../../../../packages/shared/readingMonth.ts';
 import { mostRecentReading } from '../../../../../packages/shared/readingPlan.ts';
 import { same } from '../sync/records.ts';
@@ -77,6 +77,18 @@ export function saveChanges(replica: ReadingReplica, changes: ReadingWrite[], gu
     return !same(current, page);
   }))) throw new ReadingChanged();
   return changes.reduce((next, { before, after, resolving }) => saveReading(next, before, after, resolving), replica);
+}
+
+/**
+ * Moves today's bookmark of a book being read, counted from the page that is saved now. It stays between the days around
+ * it, as the editor of a record does. The same page writes nothing.
+ */
+export function moveBookmark(replica: ReadingReplica, id: string, day: string, stamp: ReadingStamp, to: (at: number) => number) {
+  const book = readingPage(replica, readingKey({ kind: 'book', id }));
+  if (book?.kind !== 'book' || book.finishedOn.head.value || book.shelf.head.value !== 'active') throw new ReadingChanged();
+  const { atDate, lower, upper } = bookProgress(book, day);
+  const through = Math.max(lower, Math.min(upper ?? READING_LIMITS.pages, to(atDate)));
+  return through === atDate ? replica : saveReading(replica, book, editReadingBook(book, stamp, { mark: { day, through } }));
 }
 
 export function finishEvent(before: ReadingReplica, after: ReadingReplica, day: string, writes: ReadingWrite[]) {
