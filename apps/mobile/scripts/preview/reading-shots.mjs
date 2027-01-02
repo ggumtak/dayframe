@@ -71,7 +71,7 @@ function data(mode, date = now) {
   }, { startedOn: initialPage ? start : null, initialPage });
   const goal = editReadingPlan(undefined, date.with({ day: 1 }).toString(), stamp(start, 11),
     { target: mode === 'unknown' ? 1 : 3, minimum: 5 });
-  if (mode !== 'new') put(goal);
+  if (mode !== 'new' && mode !== 'no-goal') put(goal);
   if (mode === 'new' || mode === 'empty') return storage;
   if (mode === 'oversized') {
     const large = add(1, '천 개의 산책길', 2000);
@@ -130,8 +130,19 @@ function shot(name, mode, path, steps, view = {}) {
 
 // The first label in the page also matches a button behind the sheet. Take the one on top.
 const last = label => ({ measure: page => page.getByLabel(label, { exact: true }).last().click({ timeout: 3000 }) });
-const log = tap(c.log);
 const book = '여름의 작은 도서관';
+// 독서 계획 shows the page and its steps. The form with every way to record is behind the book's ⋯.
+const form = name => [tap(c.manageBook(name)), { measure: page => page.getByText(c.otherWays, { exact: true }).last().click({ timeout: 3000 }) }];
+const log = form(book);
+const openHistory = { click: { text: c.history } };
+const openGoal = { click: { text: c.monthGoal } };
+/** The page in the box of the steps on the screen in front. */
+const page = value => ({ measure: async view => {
+  const box = view.getByLabel(c.stepPage, { exact: true }).filter({ visible: true }).first();
+  for (let i = 0; i < 30 && await box.inputValue() !== String(value); i++) await view.waitForTimeout(100);
+  if (await box.inputValue() !== String(value)) throw Error('Shown ' + await box.inputValue() + ', not ' + value);
+} });
+const part = value => ({ measure: view => view.getByText(value).filter({ visible: true }).first().waitFor({ timeout: 3000 }) });
 const todayLog = [c.recordLabel(book, now.toString()), '오늘 · ' + c.logDelta(12, 127)];
 // Every way label and box title must be fully visible at any width and text size.
 const fits = { measure: async page => {
@@ -166,7 +177,7 @@ const bookmark = page => ({ measure: async view => {
 const stepsFit = { measure: async page => {
   const boxes = [];
   for (const label of [...[-10, -1, 1, 10].map(c.stepLabel), c.stepPage]) {
-    const box = await page.getByLabel(label, { exact: true }).boundingBox();
+    const box = await page.getByLabel(label, { exact: true }).filter({ visible: true }).first().boundingBox();
     if (!box || box.x < 0 || box.x + box.width > page.viewportSize().width) throw Error('Off the screen: ' + label);
     if (label !== c.stepPage && (box.height < 44 || box.width < 44)) throw Error('Too small: ' + label);
     boxes.push(box);
@@ -178,19 +189,25 @@ const quick = (...steps) => ({ measure: async page => {
   // All in one go, faster than a save: none may be lost.
   await page.evaluate(labels => labels.forEach(label => document.querySelector('[aria-label="' + label + '"]').click()), steps.map(c.stepLabel));
 } });
+/** What can be pressed on 독서 계획, rows of other books aside. */
+const few = { measure: async page => {
+  const seen = await page.evaluate(() => [...document.querySelectorAll('[role=button], input')]
+    .filter(el => el.offsetParent && !el.closest('[aria-hidden=true]')).map(el => el.getAttribute('aria-label') ?? el.textContent));
+  if (seen.length > 13) throw Error(seen.length + ' things to press: ' + seen.join(' / '));
+} };
 const sizes = [320, 360].flatMap(width => [false, true].map(large => ({ width, large })));
 
 export default [
-  shot('growth', 'active', '/growth', [text(c.plans), text('수채화 그리기')]),
-  shot('on-track', 'active', '/reading', [text(c.status.onTrack)]),
-  shot('behind', 'behind', '/reading', [tap(c.status.behind), text(c.goalName), oneLine]),
+  shot('growth', 'active', '/growth', [page(127), text(book), text('수채화 그리기')]),
+  shot('on-track', 'active', '/reading', [text(c.toGo(18)), few]),
+  shot('behind', 'behind', '/reading', [text(c.status.behind), openGoal, text(c.goalName), oneLine]),
   shot('empty', 'empty', '/reading', [text(c.status.chooseBook)]),
-  shot('unknown', 'unknown', '/reading', [text(c.unknownPages)]),
+  shot('unknown', 'unknown', '/reading', [part(c.unknownPages), text(c.fillTotal)]),
   shot('today', 'active', '/', [text(c.quietPage(145)), checkStrip]),
   shot('progress', 'active', '/', [tap(c.todayOpen), text(c.todayComplete(145))]),
   // More pages can still be recorded from 할 일 once today's are read.
   shot('logged', 'active', '/', [tap(c.todayOpen), tap(c.todayComplete(145)), recorded(145), text(c.todayDoneShort)]),
-  shot('today-link', 'active', '/', [tap(c.todayOpen), text(c.open), { snap: 'sheet' }, tap(c.open), text(c.todayPages)]),
+  shot('today-link', 'active', '/', [tap(c.todayOpen), text(c.open), { snap: 'sheet' }, tap(c.open), text(c.nextBooks)]),
   // Leaving would drop a typed page, so the way out waits until it is saved or undone.
   shot('typed-page', 'active', '/', [tap(c.todayOpen), text(c.open), fill(c.inputPage, '130'), { rejectText: c.open }, { snap: 'typed' },
     fill(c.inputPage, '127'), text(c.open), fill(c.inputPage, '130'), tap(c.save), recorded(130), text(c.quietPage(145))]),
@@ -248,41 +265,58 @@ export default [
     } }, tap(c.save), recorded(130)])),
   shot('new-goal', 'new', '/reading', [tap(c.startGoal), fill(c.target, '4'), text(c.goalChoice(1, 4))]),
   shot('setup', 'new', '/reading', [tap(c.startGoal), fill(c.target, '4'), tap(c.goalChoice(1, 4)),
-    text(c.quota(0, 1)), tap(c.addBook), fill(c.bookTitle, '하늘 정원'), fill(c.total, '200'), last(c.addBook),
-    text(c.amount(0, 200)), log, tap(c.ways.percent), fill(c.inputPercent, '15'),
-    text(c.converted(30)), tap(c.save), text(c.amount(30, 200))]),
+    part(c.quota(0, 1)), tap(c.addBook), fill(c.bookTitle, '하늘 정원'), fill(c.total, '200'), last(c.addBook),
+    part(c.wholeBook(200)), ...form('하늘 정원'), tap(c.ways.percent), fill(c.inputPercent, '15'),
+    text(c.converted(30)), tap(c.save), page(30)]),
   shot('book', 'empty', '/reading', [tap(c.addBook), fill(c.bookTitle, '나무와 산책하는 시간')]),
   shot('editions', 'empty', '/reading', [tap(c.addBook), fill(c.bookTitle, '가을의 우체국'), tap(c.findBook),
     { click: { text: '테스트 작가' } }, text(c.bookLine('가을의 우체국', 310)), text(c.bookLine('가을의 우체국', 280))]),
-  shot('history', 'active', '/reading', [tap(c.allHistory), text(todayLog[1])]),
-  shot('corrected', 'active', '/reading', [tap(c.allHistory), tap(todayLog.join(', ')),
-    fill(c.inputPage, '121'), tap(c.save), text(c.amount(6, 30))]),
-  shot('ebook-first', 'ebook-new', '/reading', [log, { snap: 'before' }, tap(c.ways.ebook), text(c.ebookSetup), { snap: 'switched' },
+  shot('history', 'active', '/reading', [openHistory, text(todayLog[1])]),
+  shot('corrected', 'active', '/reading', [openHistory, tap(todayLog.join(', ')),
+    fill(c.inputPage, '121'), tap(c.save), text(c.toGo(24))]),
+  shot('ebook-first', 'ebook-new', '/reading', [...log, { snap: 'before' }, tap(c.ways.ebook), text(c.ebookSetup), { snap: 'switched' },
     fill(c.ebookInput, '40'), fill(c.ebookTotalShort, '200'), text(c.ebookConverted(20)), { snap: 'typed' }, tap(c.save),
-    text(c.amount(20, 100)), log, text(c.amount(20, 100) + ' · ' + c.ebookAt(40, 200)), text(c.todayCompleteEbook(80))]),
-  shot('ebook-goal', 'ebook-new', '/reading', [log, tap(c.ways.ebook), fill(c.ebookInput, '40'), fill(c.ebookTotalShort, '200'),
-    tap(c.todayCompleteEbook(80)), text(c.amount(40, 100)), log, text(c.ebookInput), emptyPage]),
-  ...[80, 120].map(total => shot('ebook-paper-corrected-' + total, 'ebook-paper-' + total, '/reading', [log, text(c.ebookInput), emptyPage,
+    page(20), ...log, text(c.amount(20, 100) + ' · ' + c.ebookAt(40, 200)), text(c.todayCompleteEbook(80))]),
+  shot('ebook-goal', 'ebook-new', '/reading', [...log, tap(c.ways.ebook), fill(c.ebookInput, '40'), fill(c.ebookTotalShort, '200'),
+    tap(c.todayCompleteEbook(80)), page(40), ...log, text(c.ebookInput), emptyPage]),
+  ...[80, 120].map(total => shot('ebook-paper-corrected-' + total, 'ebook-paper-' + total, '/reading', [...log, text(c.ebookInput), emptyPage,
     { rejectText: c.correction }, { rejectText: c.finish }])),
-  shot('ebook-over', 'ebook-saved', '/reading', [log, fill(c.ebookInput, '240'), text(c.ebookOver(200))]),
-  shot('ebook-resized', 'ebook-saved', '/reading', [log, fill(c.ebookTotalShort, '400'), { rejectText: c.ebookConverted(10) }, { snap: 'typed' },
-    fill(c.ebookInput, '120'), text(c.ebookConverted(30)), tap(c.save), text(c.amount(30, 100))]),
-  shot('ebook-total-done', 'ebook-new', '/reading', [log, tap(c.ways.ebook), fill(c.ebookInput, '40'), fill(c.ebookTotalShort, '200'),
-    { press: 'Enter' }, text(c.amount(20, 100))]),
-  shot('ebook-paper', 'ebook-saved', '/reading', [log, tap(c.ways.through), fill(c.inputPage, '30'), tap(c.save), text(c.amount(30, 100))]),
-  shot('ebook-unknown', 'ebook-unknown', '/reading', [log, tap(c.ways.ebook), text(c.ebookUnknown), { snap: 'asked' }, tap(c.fillTotal), text(c.ebookTotalHelp)]),
+  shot('ebook-over', 'ebook-saved', '/reading', [tap(c.ebookLog), fill(c.ebookInput, '240'), text(c.ebookOver(200))]),
+  shot('ebook-resized', 'ebook-saved', '/reading', [...log, fill(c.ebookTotalShort, '400'), { rejectText: c.ebookConverted(10) }, { snap: 'typed' },
+    fill(c.ebookInput, '120'), text(c.ebookConverted(30)), tap(c.save), page(30)]),
+  shot('ebook-total-done', 'ebook-new', '/reading', [...log, tap(c.ways.ebook), fill(c.ebookInput, '40'), fill(c.ebookTotalShort, '200'),
+    { press: 'Enter' }, page(20)]),
+  shot('ebook-paper', 'ebook-saved', '/reading', [...log, tap(c.ways.through), fill(c.inputPage, '30'), tap(c.save), page(30)]),
+  shot('ebook-unknown', 'ebook-unknown', '/reading', [...log, tap(c.ways.ebook), text(c.ebookUnknown), { snap: 'asked' }, last(c.fillTotal), text(c.ebookTotalHelp)]),
   shot('ebook-edit', 'ebook-saved', '/reading', [tap(c.manageBook(book)), tap(c.editBook), { snap: 'saved' }, fill(c.ebookTotal, '0'), tap(c.save), text(c.ebookTotalError)]),
   ...sizes.flatMap(size => {
     const name = size.width + (size.large ? '-large' : '');
     return [
-      shot('ways-' + name, 'ebook-new', '/reading', [log, text(c.wayTitle), fits, { snap: 'paper' }, tap(c.ways.more), fits, { snap: 'more' },
+      shot('ways-' + name, 'ebook-new', '/reading', [...log, text(c.wayTitle), fits, { snap: 'paper' }, tap(c.ways.more), fits, { snap: 'more' },
         tap(c.ways.percent), fits, { snap: 'percent' }, tap(c.ways.ebook), fits], size),
-      shot('ways-ebook-' + name, 'ebook-saved', '/reading', [log, text(c.ebookConverted(20)), fits, ...(size.large ? [] : [oneLine])], size),
+      shot('ways-ebook-' + name, 'ebook-saved', '/reading', [...log, text(c.ebookConverted(20)), fits, ...(size.large ? [] : [oneLine])], size),
       shot('form-' + name, 'ebook-saved', '/reading', [tap(c.manageBook(book)), tap(c.editBook), fits], size),
     ];
   }),
+  // Today's share in one tap, and its undo.
+  shot('reach', 'active', '/reading', [tap(c.reach(145)), bookmark(145), text(c.todayDone), { snap: 'done' }, tap(c.undo), bookmark(127)]),
+  shot('finish-now', 'ebook-new', '/reading', [fill(c.stepPage, '100'), { press: 'Enter' }, text(c.status.confirmFinish), { snap: 'last' },
+    tap(c.finishNow), text(c.finished), { snap: 'said' }]),
+  // Another book comes up with one tap. Recording it keeps it there, also back on the page it began with.
+  shot('pick', 'active', '/reading', [tap(c.pickBook('오늘도 맑은 바다')), page(21), tap(c.pickBook(book)), page(127), tap(c.pickBook('오늘도 맑은 바다')),
+    tap(c.stepLabel(1)), bookmark(22), tap(c.stepLabel(-1)), page(21), { measure: async view => {
+      await view.waitForTimeout(300);
+      if (await view.getByLabel(c.stepPage, { exact: true }).inputValue() !== '21') throw Error('The book changed under the finger');
+    } }]),
+  // A page still being typed is saved as another book takes its place, and that book stays.
+  shot('pick-typing', 'active', '/reading', [fill(c.stepPage, '131'), text(c.save), { snap: 'typing' }, tap(c.pickBook('오늘도 맑은 바다')), page(21),
+    { measure: view => view.waitForTimeout(400) }, page(21), tap(c.pickBook(book)), page(131)]),
+  shot('typed-save', 'active', '/reading', [fill(c.stepPage, '140'), tap(c.save), bookmark(140), text(c.reach(145))]),
+  // Without a goal the page still moves.
+  shot('no-goal', 'no-goal', '/reading', [text(c.startGoal), tap(c.stepLabel(10)), page(137)]),
+  shot('growth-steps', 'active', '/growth', [stepsFit, tap(c.stepLabel(10)), bookmark(137), text(c.toGo(8))]),
   shot('steps', 'active', '/reading', [stepsFit, bookmark(127), tap(c.stepLabel(1)), bookmark(128), quick(10, 10, 1, 1, -10, -1), bookmark(139)]),
-  shot('steps-floor', 'active', '/reading', [quick(-10, -10), bookmark(115), { measure: async page => {
+  shot('steps-floor', 'active', '/reading', [quick(-10, -10), page(115), { measure: async page => {
     if (!await page.getByLabel(c.stepLabel(-1), { exact: true }).isDisabled()) throw Error('Below the first page');
   } }]),
   shot('steps-typed', 'active', '/reading', [fill(c.stepPage, '131'), { press: 'Enter' }, bookmark(131),
@@ -295,13 +329,14 @@ export default [
     await page.waitForFunction(() => Object.keys(localStorage).some(key => key.includes('reading-v1-book')
       && localStorage.getItem(key).includes('"value":133}')), undefined, { timeout: 4000 });
   } }]),
+  ...sizes.map(size => shot('growth-' + size.width + (size.large ? '-large' : ''), 'active', '/growth', [stepsFit], size)),
   ...sizes.map(size => shot('steps-' + size.width + (size.large ? '-large' : ''), 'active', '/reading', [stepsFit], size)),
-  shot('reorder', 'active', '/reading', [tap(c.reorder), tap(c.up('오늘도 맑은 바다')), text(c.reorderDone)]),
-  shot('finish', 'unknown', '/reading', [log, tap(c.finish), text(c.finished), { snap: 'said' }, text(c.status.complete)]),
+  shot('reorder', 'active', '/reading', [tap(c.manageBook(book)), tap(c.reorder), tap(c.up('오늘도 맑은 바다')), text(c.reorderDone)]),
+  shot('finish', 'unknown', '/reading', [...form('별자리 정원'), tap(c.finish), text(c.finished), { snap: 'said' }, text(c.status.complete)]),
   shot('conflict', 'conflict', '/reading', [{ click: { text: c.review } }, text(c.keep)]),
   shot('resolved', 'conflict', '/reading', [{ click: { text: c.review } }, { click: { text: c.marks(123) } },
-    tap(c.keep), text(c.amount(8, 30)), { rejectText: c.review }]),
+    tap(c.keep), text(c.toGo(22)), { rejectText: c.review }]),
   shot('protected', 'protected', '/reading', [text(c.protectedTitle)]),
   shot('oversized', 'oversized', '/reading', [tap(c.retry), text(c.tooLarge)]),
-  shot('journal-error', 'broken', '/growth', [text('연습 기록을 열 수 없어요.'), tap(c.open), text(c.todayPages)]),
+  shot('journal-error', 'broken', '/growth', [text('연습 기록을 열 수 없어요.'), tap(c.open), text(c.nextBooks)]),
 ];

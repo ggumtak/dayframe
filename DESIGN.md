@@ -131,6 +131,11 @@ Every place that shows a priority uses the same four colours (`priorityTone` / `
   leave it intact. Resume from the last written cue, see one weekly commitment and compare dated records under
   처음과 지금. Keep measurements neutral. Linked practice details stay local to the app's views. The calendar
   uses the title 이번 주 연습. Wishes stay in 기록 with a link in each direction.
+  Its first card is the book being read: its page moves right there, and the title opens 독서 계획.
+- **독서 계획** is one book at a time. Its card has the pages left today, the bar, `−10` `−1` the page `+1` `+10` (the page is a
+  number box, every tap is saved) and one button that changes with the day: `오늘 145쪽까지 기록하기`, then `이 책 다 읽었어요`.
+  Everything else about the book is behind its one ⋯, the other ways to record and the order of the books too. Under
+  `다음에 읽을 책` a tap brings a book up to the card. The goal and the records are two quiet lines at the bottom.
 - **습관** is for recording today. Under the header and the 습관 · 피부 strip: `기록 보기` with this week's %, `어제 빠진
   습관 n개` only when a daily habit was due yesterday and has nothing recorded, then today's habits by time of day. A row
   is the name (opens the habit), one grey line (streak, week count, sets or steps) and one ring that records a unit; a

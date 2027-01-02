@@ -1,5 +1,4 @@
 // Reading copy, including accessibility labels and Ailey preview text.
-export const plans = '계획';
 export const reading = '독서';
 export const title = '독서 계획';
 export const back = '뒤로';
@@ -7,7 +6,6 @@ export const open = '독서 계획 열기';
 export const todayOpen = '오늘 독서 기록하기';
 export const quietTitle = '읽을 책';
 export const quietPage = (n: number) => quietTitle + ' ' + n + '쪽까지';
-export const todayPages = '오늘 읽을 쪽수';
 export const todayDone = '오늘 분량을 다 읽었어요';
 export const todayComplete = (n: number) => '오늘 분량, ' + n + '쪽까지 다 읽었어요';
 export const todayReview = '오늘 분량 보기';
@@ -38,16 +36,13 @@ export const paused = '잠시 쉬는 책';
 export const monthPages = (n: number) => '총 ' + n + '쪽 읽음';
 export const moreHistory = '이전 기록 더 보기';
 export const moreBooks = '책 더 보기';
-export const allHistory = '독서 기록 모두 보기';
-export const reorder = '순서 바꾸기';
+export const reorder = '읽을 순서 바꾸기';
 export const reorderDone = '순서 저장';
 export const firstBook = '읽을 책을 골라 보세요';
 export const noBooks = '책을 추가하면 오늘 읽을 쪽수를 알려 줘요.';
 export const complete = '이번 달 목표를 채웠어요';
 export const unknown = '쪽수를 몰라도 기록할 수 있어요';
-export const unknownHelp = '전체 쪽수를 적기 전까지는 하루 최소 쪽수로 계산해요.';
 export const unknownPages = '전체 쪽수 안 적음';
-export const missingHelp = '전체 쪽수가 있는 책만 날짜별로 나눴어요. 나머지 책은 읽을 날짜를 비워 뒀어요.';
 export const outsidePlan = '이번 달 읽을 순서에 없는 책이에요. 기록은 남지만 오늘 분량에는 포함되지 않아요.';
 export const unmeasured = '종이책 전체 쪽수를 적어 두면 오늘 분량에 포함돼요.';
 export const split = (n: number) => '이 책을 다 읽고 나면 다른 책에서 ' + n + '쪽 더 읽어요.';
@@ -55,10 +50,20 @@ export const status = {
   onTrack: '계획대로 잘 읽고 있어요', caution: '조금 밀렸지만 계속 이어가요', behind: '꽤 밀렸어요. 계획 조정할까요?',
   complete, chooseBook: firstBook, unknownTotal: unknown, confirmFinish: '마지막 쪽까지 읽었어요',
 } as const;
-export const gentleStart = '오늘부터 가볍게 시작해요';
 export const log = '읽은 곳 기록하기';
 export const editLog = '그날 독서 기록 수정';
 export const progress = '읽은 곳 기록하기';
+export const undo = '실행 취소';
+export const reach = (n: number) => '오늘 ' + n + '쪽까지 기록하기';
+export const reachEnd = (n: number) => '마지막 ' + n + '쪽까지 기록하기';
+export const reached = (n: number) => n + '쪽까지 기록했어요';
+export const finishNow = '이 책 다 읽었어요';
+export const ebookLog = '전자책 쪽수로 기록하기';
+export const wholeBook = (n: number) => '전체 ' + n + '쪽';
+export const todayUntil = (n: number) => '오늘은 ' + n + '쪽까지 읽으면 돼요';
+export const otherWays = '다른 방법으로 기록하기';
+export const nextBooks = '다음에 읽을 책';
+export const pickBook = (name: string) => name + ', 지금 읽는 책으로 바꾸기';
 export const stepFace = (by: number) => (by < 0 ? '−' : '+') + Math.abs(by);
 export const stepLabel = (by: number) => Math.abs(by) + '쪽 ' + (by < 0 ? '빼기' : '더하기');
 export const stepPage = '지금 읽은 쪽';
@@ -184,23 +189,19 @@ export const quota = (n: number, total: number) => n + ' / ' + total + '권';
 export const pageTo = (n: number) => n + '쪽까지 읽기';
 export const toGo = (n: number) => n + '쪽 남았어요';
 export const bookCount = (n: number) => n + '권';
-export const unchosen = (n: number) => '이번 달 목표 중 ' + n + '권 아직 안 골랐어요';
 export const month = (day: string) => Number(day.slice(5, 7)) + '월';
 export const date = (day: string) => month(day) + ' ' + Number(day.slice(8, 10)) + '일';
-export const remainingDays = (n: number) => '오늘 포함 ' + n + '일 남음';
 export const monthProgress = (n: number, target: number) => '이번 달 ' + target + '권 중 ' + n + '권';
 export const goalChoice = (n: number, later: number) => '이번 달 ' + n + '권, 다음 달부터 ' + later + '권';
 export const fullChoice = (n: number) => '이번 달도 그대로 ' + n + '권';
 export const scheduled = (n: number) => '다음 달 목표는 ' + n + '권이에요.';
 export const goalHint = (n: number) => '매달 ' + n + '권';
-export const capped = (required: number, cap: number) => '원래 하루 ' + required + '쪽이 필요하지만, 오늘은 ' + cap + '쪽만 읽으면 돼요.';
 export const bookmark = (n: number) => '책갈피 ' + n + '쪽';
 export const converted = (n: number) => '책갈피가 ' + n + '쪽으로 바뀌어요';
 export const bounds = (min: number, max: number) => min + '쪽부터 ' + max + '쪽 사이로 적어 주세요.';
 export const logDelta = (n: number, end: number) => n + '쪽 읽고 ' + end + '쪽까지 갔어요';
 export const todayCompleteEbook = (n: number) => '오늘 전자책 ' + n + '쪽까지 마쳤어요';
 export const fullBookEbook = (n: number) => '전자책 ' + n + '쪽, 끝까지 읽었어요';
-export const todayRange = (from: number, to: number) => '지금 ' + from + '쪽, 오늘은 ' + to + '쪽까지예요';
 export const aiMove = (from: number, to: number) => '책갈피를 ' + from + '쪽에서 ' + to + '쪽으로 옮겨요';
 export const todayDoneShort = '오늘 분량 완료';
 export const up = (name: string) => name + ' 위로 옮기기';
@@ -210,8 +211,8 @@ export const finishToast = (name: string) => '『' + name + '』 완독했어요
 export const monthToast = (name: string, n: number) => '『' + name + '』 완독하고, 이번 달 목표 ' + n + '권도 채웠어요';
 export const recordLabel = (name: string, day: string) => name + ', ' + date(day) + ' 기록 수정';
 export const bookLine = (name: string, total: number | null) => name + ' · ' + (total ? marks(total) : unknownPages);
-export const guideLocation = '성장 → 계획';
-export const guideDescription = '매달 몇 권 읽을지, 하루에 적어도 몇 쪽 읽을지 정해 둘 수 있어요. 책을 추가하고 종이책 몇 쪽, 전자책 몇 쪽, 이번에 읽은 쪽수, 전체 몇 % 중 편한 방법으로 어디까지 읽었는지 기록해요. 전자책으로 기록하면 종이책 기준으로 바꿔 줘요. 에일리에게 물어볼 때는 자료 → 독서를 첨부해 주세요.';
+export const guideLocation = '성장 → 독서';
+export const guideDescription = '매달 몇 권 읽을지, 하루에 적어도 몇 쪽 읽을지 정해 둘 수 있어요. 책을 추가하면 성장 탭에서 바로 쪽수를 더하고 빼거나 적을 수 있어요. 종이책 몇 쪽, 전자책 몇 쪽, 이번에 읽은 쪽수, 전체 몇 % 중 편한 방법으로 어디까지 읽었는지 기록해요. 전자책으로 기록하면 종이책 기준으로 바꿔 줘요. 에일리에게 물어볼 때는 자료 → 독서를 첨부해 주세요.';
 export const guideSearch = '독서 책 읽기 쪽수 페이지 완독 독서량 독서 목표 책갈피 전자책 이북 리더기';
 
 export const readingLabels = {

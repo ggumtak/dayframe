@@ -131,6 +131,9 @@ test('quick steps add up from the saved page, stay inside the book and its days,
   // Yesterday's record is the floor and the last page the ceiling. The last page does not finish the book.
   const low = step(after, -100);
   assert.equal(at(low), 7);
+  // Back where the day began, nothing was read today: no record of 0 pages stays behind.
+  assert.equal(readingView(low, day).books.get(id(1))!.marks[day].head.value, null);
+  assert.equal(at(step(low, 1)), 8);
   assert.strictEqual(step(low, -1), low);
   const end = step(after, 1000);
   assert.equal(at(end), 300);

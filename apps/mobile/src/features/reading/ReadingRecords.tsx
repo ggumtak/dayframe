@@ -50,7 +50,9 @@ export function BookActions({ owner, view, close, show, book, ebooks }: EditorPr
       <Button label={c.remove} loading={saving} onPress={() => update('removed')} />
       <Button kind="ghost" label={c.cancel} onPress={() => remove(false)} />
     </> : <View>
-      {!info.finishedOn && <Row icon="bookmark" label={c.log} onPress={() => show({ kind: 'log', bookId: book.id })} />}
+      {!info.finishedOn && <Row icon="bookmark" label={c.otherWays} onPress={() => show({ kind: 'log', bookId: book.id })} />}
+      {info.status !== 'paused' && !info.finishedOn && view.active.length > 1
+        ? <Row icon="list" label={c.reorder} onPress={() => show({ kind: 'order' })} /> : null}
       <Row icon="edit-2" label={c.editBook} onPress={() => show({ kind: 'edit', bookId: book.id })} />
       {info.finishedOn ? <>
         <Row icon="refresh-cw" label={c.reread} onPress={reread} />

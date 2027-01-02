@@ -81,14 +81,15 @@ export function saveChanges(replica: ReadingReplica, changes: ReadingWrite[], gu
 
 /**
  * Moves today's bookmark of a book being read, counted from the page that is saved now. It stays between the days around
- * it, as the editor of a record does. The same page writes nothing.
+ * it, as the editor of a record does. The same page writes nothing, and back on the page the day began with, nothing was
+ * read today: no record of 0 pages is left behind.
  */
 export function moveBookmark(replica: ReadingReplica, id: string, day: string, stamp: ReadingStamp, to: (at: number) => number) {
   const book = readingPage(replica, readingKey({ kind: 'book', id }));
   if (book?.kind !== 'book' || book.finishedOn.head.value || book.shelf.head.value !== 'active') throw new ReadingChanged();
   const { atDate, lower, upper } = bookProgress(book, day);
   const through = Math.max(lower, Math.min(upper ?? READING_LIMITS.pages, to(atDate)));
-  return through === atDate ? replica : saveReading(replica, book, editReadingBook(book, stamp, { mark: { day, through } }));
+  return through === atDate ? replica : saveReading(replica, book, editReadingBook(book, stamp, { mark: { day, through: through > lower ? through : null } }));
 }
 
 export function finishEvent(before: ReadingReplica, after: ReadingReplica, day: string, writes: ReadingWrite[]) {
