@@ -15,6 +15,8 @@ export interface ActiveSessionMeta {
   prefs: FocusPrefs;
   remainingRounds?: number;
   totalRounds?: number;
+  /** The rounds finished today before this one. Missing where the round after the break is not known yet. */
+  done?: number;
   targetOverride?: TargetOverride;
 }
 
@@ -78,6 +80,7 @@ export const metaStore = createLocalStore<FocusMetaStoreState>({
         prefs: { ...normalizeFocusPrefs(rawActive.prefs), ...(rawActive.prefs?.roundsBeforeLongBreak === 0 ? noLongBreak : {}) },
         ...(remainingRounds !== undefined ? { remainingRounds } : {}),
         ...(totalRounds !== undefined ? { totalRounds } : {}),
+        ...(Number.isInteger(rawActive.done) ? { done: rawActive.done } : {}),
         ...(targetOverride ? { targetOverride } : {}),
       }
       : null;

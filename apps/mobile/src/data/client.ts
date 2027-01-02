@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo from '@react-native-community/netinfo';
 import {
-  defaultShouldDehydrateQuery, dehydrate, focusManager, MutationCache, onlineManager, QueryCache, QueryClient, useIsMutating,
+  defaultShouldDehydrateQuery, dehydrate, focusManager, MutationCache, notifyManager, onlineManager, QueryCache, QueryClient, useIsMutating,
 } from '@tanstack/react-query';
 import type { PersistQueryClientOptions } from '@tanstack/react-query-persist-client';
 import { useSyncExternalStore } from 'react';
@@ -36,6 +36,12 @@ const WEEK = 7 * 24 * 60 * 60 * 1000;
 function handleFailure(error: unknown) {
   // A rejected refresh token cannot recover on its own; return to the sign-in screen.
   if (error instanceof ApiFailure && error.status === 401) void auth.signOut({ scope: 'local' });
+}
+
+// Android stops the timers of an app that is not in front, and with them the library's own word to the screens: a button
+// tapped on the focus pill over another app changed the session, and the pill did not follow until the app was opened.
+if (Platform.OS === 'android') {
+  notifyManager.setScheduler(tell => { if (AppState.currentState === 'active') setTimeout(tell, 0); else queueMicrotask(tell); });
 }
 
 /** Reads that reach the Dayframe server (the app-update check may answer from GitHub instead). */

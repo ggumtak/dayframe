@@ -12,6 +12,7 @@ import { cancelAlert, scheduleAlert, setQuietAlerts, waitingAlerts } from '@/lib
 import guard from '../../../modules/focus-app-guard';
 import live from '../../../modules/focus-live-notification';
 import { breakBannerSchedule } from './breakPopupModel';
+import { breakAfter, stepsAfter } from './chain';
 import { chimeTimes } from './chimes';
 import { buildFocusLivePayload } from './liveNotificationModel';
 import { type ActiveSessionMeta, type FocusTarget, metaStore, withMode } from './meta';
@@ -39,18 +40,25 @@ const readSettings = (...more: string[]) => AsyncStorage.multiGet(['dayframe-per
   .then((rows): Record<string, string | null> => Object.fromEntries(rows), () => null);
 
 /** Hands Android what the timer would (focus/runtime.tsx), by the same rules, for a session no screen of the app is up for. */
-function handOver({ running, mode, prefs, mod, earned, personal, stored, name }: {
+function handOver({ running, mode, prefs, mod, earned, done, left, personal, stored, name }: {
   running: { id: string; started_at: string; planned_seconds: number };
   mode: FocusMode; prefs: FocusPrefs; mod: FocusSessionMod;
   earned: { minutes: number; seconds: number; long: boolean } | null;
+  /** The app's own count of the rounds before this one and of those left, where the rounds after it are known. */
+  done?: number; left?: number;
   personal: PersonalPrefs; stored: Record<string, string | null>; name: string | undefined;
 }): void {
   const accent = accentPalette(parseAccent(stored['dayframe-accent']));
   const theme = parseThemeMode(stored['dayframe-theme']);
   const dark = theme === 'system' ? Appearance.getColorScheme() === 'dark' : theme === 'dark';
+  const followingBreak = (end: number) => done === undefined ? [breakAfter(end, earned!)]
+    : stepsAfter({ id: running.id, prefs, done, left, seconds: running.planned_seconds }, end);
   const payload = buildFocusLivePayload({
     running, activeMod: mod, isRunningStopwatch: false, activeMode: mode, rest: null, nowMs: Date.now(),
     targetName: name, accentColor: (dark ? accent.dark : accent.light).accent,
+    following: earned && mod.pausedAt === null ? followingBreak(
+      Date.parse(running.started_at) + mod.pausedMs + (running.planned_seconds + mod.extraSeconds) * 1000) : [],
+    autoNextFocus: prefs.autoNextFocus,
   });
   for (const set of [
     () => guard?.setFocusUntil(guardDeadline(running, mode, mod, earned, null)),
@@ -127,7 +135,7 @@ async function move({ id, startedAt, plannedSeconds, mod, addedMs, linked, nameO
     const earned = rest && near(rest.at - oldEnd, minutes * 60_000) ? { minutes, seconds: minutes * 60, long } : null;
     handOver({
       running: { id, started_at: startedAt, planned_seconds: plannedSeconds - mod.extraSeconds }, mode: active.mode, prefs: active.prefs,
-      mod, earned, personal, stored, name: nameOf(active.targetOverride ? active.targetOverride.target : linked),
+      mod, earned, done: active.done, left: active.remainingRounds, personal, stored, name: nameOf(active.targetOverride ? active.targetOverride.target : linked),
     });
   }
 

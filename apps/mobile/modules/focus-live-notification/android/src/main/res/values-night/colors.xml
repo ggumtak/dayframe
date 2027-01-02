@@ -4,7 +4,10 @@
     <color name="dayframe_focus_text">#F2F4F8</color>
     <color name="dayframe_focus_muted">#A6ADBC</color>
     <color name="dayframe_focus_timer">#F2F4F8</color>
-    <color name="dayframe_focus_timer_break">#82A4FF</color>
+    <color name="dayframe_focus_timer_break">#72E0D5</color>
+    <color name="dayframe_focus_break">#4CD3C6</color>
+    <!-- The rest of a workout, as before breaks had a colour of their own. -->
+    <color name="dayframe_focus_timer_rest">#82A4FF</color>
     <color name="dayframe_focus_timer_paused">#A6ADBC</color>
     <color name="dayframe_focus_accent">#638CFF</color>
     <color name="dayframe_focus_badge_paused">#7E8594</color>

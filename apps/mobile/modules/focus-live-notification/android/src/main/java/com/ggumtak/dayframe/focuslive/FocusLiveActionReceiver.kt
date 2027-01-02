@@ -22,6 +22,10 @@ class FocusLiveActionReceiver : BroadcastReceiver() {
       FocusOverlay.lookAgain(context)
       return
     }
+    if (intent?.action == ACTION_PHASE) {
+      runCatching { FocusLiveRenderer.advance(context) }
+      return
+    }
     if (intent?.action == ACTION_WORKOUT_TICK) {
       WorkoutLive.redraw(context, goAsync()::finish)
       return
@@ -32,6 +36,7 @@ class FocusLiveActionReceiver : BroadcastReceiver() {
     }
     // Android forgets alarms with a restart of the phone, and some phones with an update of the app.
     if (intent?.action == Intent.ACTION_BOOT_COMPLETED || intent?.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+      if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) runCatching { FocusLiveRenderer.advance(context) }
       WorkoutLive.restarted(context, goAsync()::finish)
       return
     }
@@ -97,6 +102,8 @@ class FocusLiveActionReceiver : BroadcastReceiver() {
   companion object {
     const val EXTRA_ACTION = "dayframe_focus_live_action"
     const val ACTION_TICK = "com.ggumtak.dayframe.focuslive.TICK"
+    /** The focus round or break shown is over. */
+    const val ACTION_PHASE = "com.ggumtak.dayframe.focuslive.PHASE"
     const val ACTION_WORKOUT_TICK = "com.ggumtak.dayframe.focuslive.WORKOUT_TICK"
     /** Followed by the word of its PressKind. */
     const val ACTION_WORKOUT_PRESS = "com.ggumtak.dayframe.focuslive.WORKOUT_PRESS_"

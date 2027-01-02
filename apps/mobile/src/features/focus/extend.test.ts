@@ -74,9 +74,9 @@ test('two quick taps on +5분 add ten minutes', async () => {
 
 const MOD = { id: 'f', pausedAt: null, pausedMs: 0, extraSeconds: 0 };
 /** What the app leaves behind when it is closed ten minutes into a 25-minute round with a short break. */
-async function round({ mode = 'pomodoro', restMinutes = 5, long = false, mod = {}, id = 'f', personal = {}, habits = [] as object[], target = null as object | null } = {}) {
+async function round({ mode = 'pomodoro', restMinutes = 5, long = false, mod = {}, id = 'f', personal = {}, habits = [] as object[], target = null as object | null, counted = {} } = {}) {
   const prefs = { mode, focusMinutes: 25, timerMinutes: 25, shortBreakMinutes: 5, longBreakMinutes: 15, roundsBeforeLongBreak: 4, autoNextFocus: true };
-  state.disk.set('dayframe-focus-meta-v1', JSON.stringify({ active: { id, mode, prefs, ...(target ? { targetOverride: { target, linkedAt: new Date().toISOString() } } : {}) }, modes: {}, cut: {} }));
+  state.disk.set('dayframe-focus-meta-v1', JSON.stringify({ active: { id, mode, prefs, ...counted, ...(target ? { targetOverride: { target, linkedAt: new Date().toISOString() } } : {}) }, modes: {}, cut: {} }));
   state.disk.set('dayframe-focus-session-mod', JSON.stringify({ ...MOD, ...mod }));
   state.disk.set('dayframe-personal-prefs-v1', JSON.stringify({ focusQuiet: 'silent', focusQuietBreaks: true, focusSound: 'earphones', ...personal }));
   if (habits.length) state.disk.set('dayframe-widget', JSON.stringify({ ...saved('dayframe-widget'), habits }));
@@ -95,6 +95,21 @@ test('+5분 with the app closed moves blocking, quiet time, chimes, banners and 
     assert.equal(state.android.live.targetEpochMs, at(end));
     assert.deepEqual([state.alerts.focus.at, state.alerts.rest.at], [at(end), at(end + 5)]);
   }
+});
+
+test('+5분 with the app closed moves what follows the round along, as far as the app knew it', async () => {
+  const shown = () => (state.android.live.next ?? '').split('\n').filter(Boolean).map((line: string) => line.split(',').slice(0, 2).join(' '));
+  await round();
+  await tap('EXTEND_FOCUS');
+  assert.deepEqual(shown(), [`break ${at(35)}`]);
+  beforeRound();
+  await round({ counted: { done: 1, remainingRounds: 2, totalRounds: 3 } });
+  await tap('EXTEND_FOCUS');
+  assert.deepEqual(shown(), [`break ${at(35)}`, `focus ${at(60)}`]);
+  beforeRound();
+  await round({ restMinutes: 0, counted: { done: 1, remainingRounds: 1, totalRounds: 3 } });
+  await tap('EXTEND_FOCUS');
+  assert.deepEqual(shown(), []);
 });
 
 test('a break that is long, over or unknown never lengthens the block', async () => {

@@ -12,6 +12,7 @@ import type { FocusSession } from '@/lib/shared';
 import { useTheme } from '@/theme';
 
 import FocusLiveNotification, { type FocusLiveAction } from '../../../modules/focus-live-notification';
+import { focusCatchUp } from './catchUp';
 import { buildFocusLivePayload, liveNotificationSyncKey, liveSession } from './liveNotificationModel';
 import { metaStore } from './meta';
 import { useFocusSessionModReady } from './prefs';
@@ -75,7 +76,7 @@ function FocusLiveNotificationBridgeInner() {
   const { colors } = useTheme();
   const {
     running, activeMod, isPaused, isRunningStopwatch, activeMode, rest, onBreak, targetName,
-    togglePause, extendFiveMin, stop, completeFromPill, endRest,
+    togglePause, extendFiveMin, stop, completeFromPill, endRest, following, autoNextFocus,
   } = useFocusStatus();
   const [progressTick, setProgressTick] = useState(0);
 
@@ -125,9 +126,16 @@ function FocusLiveNotificationBridgeInner() {
     else if (action === 'endRest') h.endRest();
   }, []);
 
+  const sessionRef = useRef('');
+  const tappedRef = useRef<{ action: FocusLiveAction; session: string; at: number } | null>(null);
   useEffect(() => {
     if (!FocusLiveNotification) return;
-    const sub = FocusLiveNotification.addListener('onFocusLiveAction', ({ action }: { action: FocusLiveAction }) => answer(action));
+    const sub = FocusLiveNotification.addListener('onFocusLiveAction', ({ action, session: shown }: { action: FocusLiveAction; session?: string }) => {
+      if (!shown || shown === sessionRef.current) return answer(action);
+      // Tapped on a break or a round that Android began while this slept: first that one has to begin here too.
+      tappedRef.current = { action, session: shown, at: Date.now() };
+      focusCatchUp.run();
+    });
     return () => {
       sub.remove();
     };
@@ -136,14 +144,24 @@ function FocusLiveNotificationBridgeInner() {
   // A button tapped while the app was closed or swiped away opened it: it is answered once its own session is back
   // with its pauses, rounds and task run. Android hands it out once, and for about a minute only.
   const session = liveSession(running, rest);
+  const active = metaStore.useValue().active?.id;
+  // A round just begun has its sets and breaks only once they are written down for it (focus/runtime.tsx).
+  const bound = !running || active === running.id;
+  useEffect(() => {
+    sessionRef.current = session;
+    const tapped = tappedRef.current;
+    if (!bound || tapped?.session !== session) return;
+    tappedRef.current = null;
+    if (Date.now() - tapped.at < 60_000) answer(tapped.action, tapped.at);
+  }, [answer, bound, session]);
   const modReady = useFocusSessionModReady();
   const metaReady = metaStore.useHydrated();
   const runReady = taskRun.useHydrated();
   useEffect(() => {
-    if (!session || !modReady || !metaReady || !runReady) return;
+    if (!session || !bound || !modReady || !metaReady || !runReady) return;
     const kept = FocusLiveNotification?.takeAction?.(session);
     if (kept) answer(kept.action, kept.at);
-  }, [answer, metaReady, modReady, runReady, session]);
+  }, [answer, bound, metaReady, modReady, runReady, session]);
 
   const lastKeyRef = useRef<string>('none');
 
@@ -159,6 +177,7 @@ function FocusLiveNotificationBridgeInner() {
       targetName,
       nowMs: Date.now(),
       accentColor: colors.accent,
+      following, autoNextFocus,
     });
     const syncKey = liveNotificationSyncKey(payload);
     if (syncKey === lastKeyRef.current) return;
@@ -168,7 +187,7 @@ function FocusLiveNotificationBridgeInner() {
     } else {
       FocusLiveNotification.show(payload);
     }
-  }, [running, activeMod, isRunningStopwatch, activeMode, rest, targetName, colors.accent, progressTick]);
+  }, [running, activeMod, isRunningStopwatch, activeMode, rest, targetName, colors.accent, progressTick, following, autoNextFocus]);
 
   // What an earlier run of the app left up, for a session that ended elsewhere since. Only the server's own answer tells:
   // the saved list does not know a session a widget started. The widget shows one only once the server has it.

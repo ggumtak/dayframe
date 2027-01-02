@@ -45,6 +45,8 @@ internal data class LiveState(
   val savedAt: Long = 0L,
   /** The workout (WorkoutLive), which has its own saved state. Never saved or loaded here. */
   val workout: Boolean = false,
+  /** What follows by itself, each from the end of the one before: the break, the next round. See `at` (FocusSteps). */
+  val next: List<LiveState> = emptyList(),
 ) {
   val isPaused get() = phase == "paused"
   val isBreak get() = phase == "break"
@@ -56,7 +58,7 @@ internal data class LiveState(
       .putString("pausedText", pausedText).putString("title", title).putString("badgeText", badgeText)
       .putString("subtitle", subtitle).putInt("progress", progress).putInt("progressMax", progressMax)
       .putBoolean("canExtend", canExtend).putString("accentColor", accentColor).putBoolean("routine", routine)
-      .putString("session", session).putLong("savedAt", savedAt)
+      .putString("session", session).putLong("savedAt", savedAt).putString("next", nextText(next))
       .apply()
   }
 
@@ -80,6 +82,7 @@ internal data class LiveState(
         routine = prefs.getBoolean("routine", false),
         session = prefs.getString("session", null).orEmpty(),
         savedAt = prefs.getLong("savedAt", 0L),
+        next = parseNext(prefs.getString("next", null).orEmpty()),
       )
     }
   }
@@ -130,7 +133,9 @@ internal object FocusLiveRenderer {
   private const val ROUTINE_PAUSE = "com.ggumtak.dayframe.focusguard.ROUTINE_PAUSE"
   private const val ROUTINE_RESUME = "com.ggumtak.dayframe.focusguard.ROUTINE_RESUME"
   private const val REQ_ROUTINE_TOGGLE = 42109
+  private const val REQ_PHASE = 42116
   private const val KEY_ON_PILL = "onPill"
+  private const val KEY_FOLLOWED = "followed"
   private const val ANDROID_17 = 37
 
   // Undocumented One UI keys, read by its SystemUI (One UI 8.5 and 9): they let a notification that already
@@ -172,21 +177,71 @@ internal object FocusLiveRenderer {
    * What a slot shows now. Builds before the two slots kept a routine run in the focus timer's: a routine found there
    * (an update installed mid-run) is read as nothing, and taken down when the routine's own is.
    */
-  private fun loadSlot(app: Context, routine: Boolean): LiveState? =
+  private fun loadSlot(app: Context, routine: Boolean): LiveState? = savedSlot(app, routine)?.at(System.currentTimeMillis())
+
+  /** As it was saved, which may be over with the next one begun. */
+  private fun savedSlot(app: Context, routine: Boolean): LiveState? =
     LiveState.load(slotPrefs(app, routine))?.takeIf { it.routine == routine }
 
   @Synchronized
   fun show(context: Context, next: LiveState) {
     val app = context.applicationContext
-    val state = next.copy(savedAt = System.currentTimeMillis())
+    val now = System.currentTimeMillis()
+    draw(app, next.copy(savedAt = now).at(now), now)
+  }
+
+  private fun draw(app: Context, state: LiveState, now: Long) {
     shownHere += state.routine
     returned -= state.routine
     state.save(slotPrefs(app, state.routine))
     val posted = runCatching { post(app, state) }
-    planTick(app, state.savedAt)
+    planTick(app, now)
+    if (!state.routine) planPhase(app, state)
     // Also when the notification failed: the pill must not go on counting a timer that was paused.
     FocusOverlay.show(app, state)
     posted.getOrThrow()
+  }
+
+  /**
+   * The focus round or break shown is over: what follows it takes its place, without the app, which is asleep while
+   * another app is in front. It counts the same once it wakes (focus/chain.ts).
+   */
+  @Synchronized
+  fun advance(context: Context) {
+    val app = context.applicationContext
+    // What an earlier process saved no longer counts beside the app's screens.
+    if (appDraws && false !in shownHere) return
+    val saved = savedSlot(app, routine = false) ?: return
+    val now = System.currentTimeMillis()
+    if (!pillEnded(saved, now)) return planPhase(app, saved)
+    val begun = saved.begunBy(now)
+    // Nothing follows: its notification and its pill leave by themselves.
+    val state = begun.lastOrNull()?.takeIf { !pillEnded(it, now) } ?: return
+    // The app records them as they were shown.
+    val prefs = prefs(app)
+    prefs.edit().putString(KEY_FOLLOWED, keepBegun(prefs.getString(KEY_FOLLOWED, null).orEmpty(), begun)).apply()
+    draw(app, state, now)
+  }
+
+  fun followed(context: Context, session: String): Long =
+    begunAt(prefs(context.applicationContext).getString(KEY_FOLLOWED, null).orEmpty(), session)
+
+  /** Wakes the phone too: an always-on display shows the timer, and the break's own alert rings at the same moment. */
+  private fun planPhase(app: Context, state: LiveState?) {
+    val alarms = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+    val intent = PendingIntent.getBroadcast(app, REQ_PHASE,
+      Intent(app, FocusLiveActionReceiver::class.java).setAction(FocusLiveActionReceiver.ACTION_PHASE),
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    val at = state?.let(::nextPhaseAt)
+    if (at == null) {
+      runCatching { alarms.cancel(intent) }
+      return
+    }
+    val exact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarms.canScheduleExactAlarms()
+    runCatching {
+      if (exact) alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent)
+      else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent)
+    }.onFailure { runCatching { alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent) } }
   }
 
   private fun pending(context: Context): PendingAction {
@@ -199,7 +254,8 @@ internal object FocusLiveRenderer {
 
   /** Hands a tapped button to the app's screens. False when none is there: the tap is kept for the app to open. */
   fun answer(context: Context, action: String): Boolean {
-    if (FocusLiveNotificationModule.dispatchAction(action)) return true
+    val session = runCatching { loadSlot(context.applicationContext, routine = false)?.session }.getOrNull().orEmpty()
+    if (FocusLiveNotificationModule.dispatchAction(action, session)) return true
     runCatching { keepAction(context, action) }
     return false
   }
@@ -356,6 +412,7 @@ internal object FocusLiveRenderer {
   fun dismiss(context: Context, routine: Boolean = false) {
     val app = context.applicationContext
     slotPrefs(app, routine).edit().putBoolean(LiveState.KEY_SHOWN, false).remove(KEY_ON_PILL).apply()
+    if (!routine) planPhase(app, null)
     NotificationManagerCompat.from(app).cancel(notificationId(routine))
     if (routine && LiveState.load(prefs(app))?.routine == true) {
       prefs(app).edit().putBoolean(LiveState.KEY_SHOWN, false).apply()
@@ -483,7 +540,7 @@ internal object FocusLiveRenderer {
     ensureChannel(ctx)
 
     val isPaused = state.isPaused
-    val accentInt = accentInt(ctx, state.accentColor)
+    val accentInt = accentInt(ctx, state)
     val canChip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA
     val liveChip = canChip && withChip
 
@@ -677,14 +734,14 @@ internal object FocusLiveRenderer {
     }
 
     val badgeDrawable = when (state.phase) {
-      "break" -> R.drawable.bg_focus_live_badge_break
+      "break" -> if (state.workout) R.drawable.bg_focus_live_badge_focus else R.drawable.bg_focus_live_badge_break
       "paused" -> R.drawable.bg_focus_live_badge_paused
       else -> R.drawable.bg_focus_live_badge_focus
     }
     val timerColor = ContextCompat.getColor(
       ctx,
       when (state.phase) {
-        "break" -> R.color.dayframe_focus_timer_break
+        "break" -> if (state.workout) R.color.dayframe_focus_timer_rest else R.color.dayframe_focus_timer_break
         "paused" -> R.color.dayframe_focus_timer_paused
         else -> R.color.dayframe_focus_timer
       },
@@ -781,6 +838,10 @@ internal object FocusLiveRenderer {
 
   /** The last accent colour JavaScript used, so a routine's notification matches the app's theme ("" before any). */
   fun lastAccent(context: Context): String = prefs(context.applicationContext).getString("accentColor", null).orEmpty()
+
+  /** The colour of this timer: the accent, and for a pomodoro's break one that is clearly another. */
+  fun accentInt(context: Context, state: LiveState): Int =
+    accentInt(context, if (state.isBreak && !state.workout) breakAccent(state.accentColor) else state.accentColor)
 
   /** The accent JavaScript sent, or the default 블루 of res/values(-night)/colors.xml when there is none. */
   fun accentInt(context: Context, hex: String): Int =
