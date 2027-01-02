@@ -1140,7 +1140,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
     const nowMs = Date.now();
     // If the round and its break both ended shortly before waking up (within 30 min), auto-continue into next focus.
     // One that Android has begun meanwhile goes on from there, as it was shown.
-    const begun = followed(nextSessionId);
+    const begun = followed(nextSessionId, from);
     if (begun || endsAt <= nowMs) {
       if (runPrefs.autoNextFocus && !taskMissing && (begun || nowMs - endsAt <= REST_EXPIRED_GRACE_MS)) {
         return start({
@@ -1352,24 +1352,28 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
       const state = latestRef.current;
       const session = state.running;
       // Android went on with the rounds after this one. Another device may have ended it meanwhile, which only the server
-      // knows: that answer comes first. Without one (offline, or with a start still to be sent) they count as shown.
+      // knows: that answer comes first. Without one (offline, or with a start still to be sent) they count as shown, as they do
+      // for a button tapped on the pill over another app: no timer could end a wait there.
       const nextId = session ? nextRoundId(session.id) : restStore.get()?.nextSessionId;
       if (focusDeadline !== null && time - focusDeadline >= TOLD_MS && time - askedAtRef.current > ASK_AGAIN_MS
-        && onlineManager.isOnline() && mayRereadFocus(queryClient) && followed(nextId)) {
+        && AppState.currentState === 'active' && onlineManager.isOnline() && mayRereadFocus(queryClient) && followed(nextId)) {
         if (askingRef.current) return;
         askingRef.current = true;
+        let done = false;
         const settle = () => {
-          if (!askingRef.current) return;
+          if (done) return;
+          done = true;
+          clearTimeout(wait);
           askingRef.current = false;
           askedAtRef.current = Date.now();
           focusCatchUp.run();
         };
+        const wait = setTimeout(settle, ASK_WAIT_MS);
         queryClient.refetchQueries({ queryKey: keys.focus, exact: true }).then(settle, settle);
-        setTimeout(settle, ASK_WAIT_MS);
         return;
       }
-      // Ended by that answer: the screens follow, and this runs again with them.
-      if (session && queryClient.getQueryData<FocusSession[]>(keys.focus)?.some(s => s.id === session.id && s.status !== 'running')) return;
+      // Ended or deleted by that answer: the screens follow, and this runs again with them.
+      if (session && !queryClient.getQueryData<FocusSession[]>(keys.focus)?.some(s => s.id === session.id && s.status === 'running')) return;
       if (schedule && next && time >= next.at
         && (focusDeadline === null || (session ? time < focusDeadline : next.at <= focusDeadline))) {
         const { run, from, start, end } = schedule;
@@ -1482,7 +1486,7 @@ export function FocusRuntimeProvider({ children }: { children: ReactNode }) {
           }
           // The phone slept through the end: hours later nothing starts by itself, as after a restart.
           // A round Android has begun meanwhile goes on from there, as it was shown.
-          const begun = followed(finishedRest?.nextSessionId);
+          const begun = followed(finishedRest?.nextSessionId, state.breakEndsAt);
           if (finishedRest?.autoNextFocus !== false && (begun || time - state.breakEndsAt <= REST_EXPIRED_GRACE_MS)) {
             const nextTarget: FocusTarget = finishedRest?.taskId
               ? { kind: 'task', id: finishedRest.taskId }
